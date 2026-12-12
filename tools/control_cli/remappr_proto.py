@@ -59,7 +59,7 @@ CMD_GET_LINK_LIMITS = 0x09  # COMMON §8 (N6): link-profile knob min/max ranges
 LINK_PROFILE_KNOBS = [
     "usart_baud", "t_elect_ms", "elect_heartbeat_ms", "elect_miss_limit",
     "candidacy_stable_ms", "demotion_delay_ms", "handover_min_interval_ms",
-    "power_tier",
+    "power_tier", "ble_host_mode",
 ]
 CMD_UNPAIR_RADIO = 0x18  # COMMON: forget the bonded dongle, re-arm (owner-sealed)
 

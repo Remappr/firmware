@@ -62,6 +62,7 @@ static const struct remappr_link_profile_limit knob_limits[REMAPPR_LPK_COUNT] = 
 	[REMAPPR_LPK_DEMOTION_DELAY_MS]       = { 100U, 10000U },
 	[REMAPPR_LPK_HANDOVER_MIN_INTERVAL_MS] = { 100U, 20000U },
 	[REMAPPR_LPK_POWER_TIER]              = { 0U, 1U },
+	[REMAPPR_LPK_BLE_HOST_MODE]           = { 0U, 1U },
 };
 
 /* Read one knob's effective value from a resolved profile (for the range scan).
@@ -77,6 +78,7 @@ static uint32_t knob_value(const struct remappr_link_profile *p, uint8_t knob)
 	case REMAPPR_LPK_DEMOTION_DELAY_MS:      return p->demotion_delay_ms;
 	case REMAPPR_LPK_HANDOVER_MIN_INTERVAL_MS: return p->handover_min_interval_ms;
 	case REMAPPR_LPK_POWER_TIER:             return p->power_tier;
+	case REMAPPR_LPK_BLE_HOST_MODE:          return p->ble_host_mode;
 	default:                                 return 0U;
 	}
 }
@@ -101,6 +103,7 @@ apply_override(struct remappr_link_profile *p, uint8_t knob, uint32_t v)
 	case REMAPPR_LPK_DEMOTION_DELAY_MS:      p->demotion_delay_ms = (uint16_t)v; break;
 	case REMAPPR_LPK_HANDOVER_MIN_INTERVAL_MS: p->handover_min_interval_ms = (uint16_t)v; break;
 	case REMAPPR_LPK_POWER_TIER:             p->power_tier = (uint8_t)v; break;
+	case REMAPPR_LPK_BLE_HOST_MODE:          p->ble_host_mode = (uint8_t)v; break;
 	default:                                 break;
 	}
 	return REMAPPR_LINK_PROFILE_OK;
