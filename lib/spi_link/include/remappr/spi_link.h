@@ -76,6 +76,13 @@ extern "C" {
  *  older coprocessor requires (it drops any other length). */
 #define REMAPPR_SPI_LINK_CAP_KBD_EXT (1U << 2)
 
+/** The peer's SPI peripheral is re-armed within microseconds of each
+ *  transaction (the coprocessor's always-armed backend), not after a thread
+ *  wakes. The main may then shorten the gap it leaves before each write
+ *  (CONFIG_REMAPPR_RADIO_SPI_ARMED_GAP_US instead of _SEND_GAP_US). Without it
+ *  the main keeps the long gap a one-transfer-per-wakeup peripheral needs. */
+#define REMAPPR_SPI_LINK_CAP_ARMED_RX (1U << 3)
+
 /* ---- frame geometry ------------------------------------------------------- */
 
 /*

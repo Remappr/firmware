@@ -96,6 +96,41 @@ config REMAPPR_RADIO_SPI_NOP_RETRY_US
 	  Long enough for the coprocessor's SPIS loop to re-stage between
 	  transactions.
 
+config REMAPPR_RADIO_SPI_SEND_GAP_US
+	int "SPI tier: gap before each write to the coprocessor (us)"
+	depends on REMAPPR_RADIO_SPI
+	default 3000
+	range 300 20000
+	help
+	  A coprocessor with the default SPIS backend arms one transfer at a
+	  time from a thread, and is deaf until that thread runs again (up to a
+	  few ms behind a radio TX). A write that lands in that window is lost:
+	  a reply fragment drops and the relayed read is truncated. The main
+	  waits this long after any transaction before it writes. It is the
+	  largest part of a relayed request's time on this board (leg 3 of
+	  GET_RELAY_TIMING).
+
+config REMAPPR_RADIO_SPI_ARMED_GAP
+	bool "SPI tier: shorter write gap for an always-armed coprocessor"
+	depends on REMAPPR_RADIO_SPI
+	default y
+	help
+	  Offer the SPI link capability ARMED_RX. A coprocessor built with its
+	  always-armed SPIS backend (REMAPPR_COPROC_SPIS_ALWAYS_ARMED) offers it
+	  too; when both do, the main waits REMAPPR_RADIO_SPI_ARMED_GAP_US
+	  instead of REMAPPR_RADIO_SPI_SEND_GAP_US before each write. With
+	  either side off, the link keeps the long gap. n: always the long gap.
+
+config REMAPPR_RADIO_SPI_ARMED_GAP_US
+	int "SPI tier: write gap to an always-armed coprocessor (us)"
+	depends on REMAPPR_RADIO_SPI_ARMED_GAP
+	default 300
+	range 20 20000
+	help
+	  The always-armed coprocessor re-arms its SPIS in the transfer's
+	  completion interrupt, so the gap only has to cover that interrupt's
+	  latency behind the radio's.
+
 config REMAPPR_RADIO_SPI_INPUT_QUEUE
 	int "SPI tier: input reports queued for the coprocessor"
 	depends on REMAPPR_RADIO_SPI
