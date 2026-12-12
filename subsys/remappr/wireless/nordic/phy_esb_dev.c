@@ -43,6 +43,13 @@ static uint8_t cur_channel;
 static bool radio_off;
 static remappr_phy_rx_cb rx_cb;
 
+/* tx_hold(): the next bonded tx() stays PTX (hold_req); the radio is idle in
+ * PTX after such a tx() (held) until listen() or a tx() without the hold. Each
+ * PTX<->PRX flip is a full esb re-init (~0.6 ms), which capped 1 ms polls at
+ * one every ~2.3 ms on HW. */
+static bool hold_req;
+static bool held;
+
 static K_SEM_DEFINE(tx_done, 0, 1);
 /* Latched by the TX-completion IRQ, read by esb_dev_tx after tx_done: true iff
  * the dongle's PRX returned a hardware ACK (bonded-pipe liveness proof). */
@@ -179,6 +186,7 @@ static int esb_dev_init(remappr_phy_rx_cb cb)
 		return -EBUSY;
 	}
 	rx_cb = cb;
+	held = false;
 #if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
 	ptx_mode = false;
 #endif
@@ -194,6 +202,7 @@ static int esb_dev_init(remappr_phy_rx_cb cb)
 /* Back from radio_off: the full bring-up, on @p channel, receiving. */
 static int radio_back_on(uint8_t channel)
 {
+	held = false;
 	cur_channel = channel;
 	int err = radio_configure(ESB_MODE_PRX);
 
@@ -211,6 +220,13 @@ static int esb_dev_sleep(void)
 	}
 	esb_disable();
 	radio_off = true;
+	held = false;
+	return 0;
+}
+
+static int esb_dev_tx_hold(bool hold)
+{
+	hold_req = hold;
 	return 0;
 }
 
@@ -228,6 +244,13 @@ static int esb_dev_listen(uint8_t channel)
 #endif
 	if (radio_off) {
 		return radio_back_on(channel);
+	}
+	if (held) {
+		/* Idle in PTX after a held tx(): back to receive. */
+		held = false;
+		cur_channel = channel;
+		err = radio_configure(ESB_MODE_PRX);
+		return err ? err : esb_start_rx();
 	}
 	if (channel == cur_channel) {
 		return 0;
@@ -280,14 +303,23 @@ static int esb_dev_tx(uint8_t pipe, uint8_t channel,
 	}
 	memcpy(payload.data, buf, len);
 
-	(void)esb_stop_rx();
-	cur_channel = channel;
-	err = radio_configure(ESB_MODE_PTX);
-	if (err) {
-		return err;
+	if (!held) {
+		(void)esb_stop_rx();
+		cur_channel = channel;
+		err = radio_configure(ESB_MODE_PTX);
+		if (err) {
+			return err;
+		}
+	} else if (channel != cur_channel) {
+		err = esb_set_rf_channel(channel); /* PTX is idle between frames */
+		if (err) {
+			return err;
+		}
+		cur_channel = channel;
 	}
 
 	bool acked = false;
+	bool timed_out = false;
 
 	k_sem_reset(&tx_done);
 	tx_acked = false;
@@ -296,15 +328,25 @@ static int esb_dev_tx(uint8_t pipe, uint8_t channel,
 		if (k_sem_take(&tx_done, K_MSEC(5)) != 0) {
 			LOG_WRN("TX completion timeout");
 			err = -ETIMEDOUT;
+			timed_out = true;
 		} else {
 			acked = tx_acked; /* ordered after the sem give */
 		}
 	}
 
-	int back = radio_configure(ESB_MODE_PRX);
+	int back = 0;
 
-	if (back == 0) {
-		back = esb_start_rx();
+	if (hold_req && payload.pipe == 1U && !timed_out) {
+		held = true;
+		if (err == 0 && !acked) {
+			(void)esb_pop_tx(); /* ESB keeps a failed frame at the FIFO head */
+		}
+	} else {
+		held = false;
+		back = radio_configure(ESB_MODE_PRX);
+		if (back == 0) {
+			back = esb_start_rx();
+		}
 	}
 
 	/* Pairing/beacon pipe is no-ACK: keep the legacy 0-on-success contract. */
@@ -340,6 +382,7 @@ static int esb_dev_set_bond(const struct remappr_pair_link *link)
 
 	/* Re-program the radio with the new pipe (PRX restart). */
 	(void)esb_stop_rx();
+	held = false;
 
 	int err = radio_configure(ESB_MODE_PRX);
 
@@ -362,6 +405,7 @@ const struct remappr_phy_dev_api remappr_phy_dev = {
 	.tx = esb_dev_tx,
 	.set_bond = esb_dev_set_bond,
 	.sleep = esb_dev_sleep,
+	.tx_hold = esb_dev_tx_hold,
 #if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
 	.ptx_init = esb_dev_ptx_init,
 #endif

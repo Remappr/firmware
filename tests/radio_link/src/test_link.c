@@ -91,6 +91,8 @@ struct air {
 
 	uint8_t dev_listen;    /* channel the device receiver is tuned to */
 	bool dev_listening;
+	bool dev_held;         /* the last TX held the radio transmitting */
+	uint32_t held_tx;      /* TXs that asked to hold */
 
 	/* Dongle downlink queue (drained behind the next beacon). */
 	uint8_t dl[DOWNLINK_DEPTH][REMAPPR_RADIO_PKT_MAX];
@@ -196,9 +198,25 @@ static void capture_link(struct air *a, int acts,
 			 const struct remappr_link_out *out)
 {
 	zassert_true(acts >= 0, "link action err %d", acts);
+	/* The glue sends first, then retunes (radio_link.c execute_actions). A
+	 * held TX leaves the radio transmitting: deaf until a listen, or a TX
+	 * without the hold, puts it back on receive. */
+	if (acts & REMAPPR_LINK_ACT_TX) {
+		if (out->tx_hold) {
+			a->held_tx++;
+			if (!a->dev_held) {
+				a->dev_held = true;
+				a->dev_listening = false;
+			}
+		} else if (a->dev_held) {
+			a->dev_held = false;
+			a->dev_listening = true;
+		}
+	}
 	if (acts & REMAPPR_LINK_ACT_LISTEN) {
 		a->dev_listen = out->listen_channel;
 		a->dev_listening = true;
+		a->dev_held = false;
 	}
 	if (acts & REMAPPR_LINK_ACT_BOND_STORE) {
 		a->dev_bond = out->bond;
@@ -2948,7 +2966,10 @@ ZTEST(radio_link, test_poll_window_after_relayed_request)
 
 	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
 	a.ack_uplink = true;
-	remappr_link_set_poll(&a.link, 1000U, 4U * PERIOD_US);
+	/* Poll at exactly the owner-slot spacing: the case that slipped a slot. */
+	const uint32_t spacing = grid.tick_us * grid.kbd_every;
+
+	remappr_link_set_poll(&a.link, spacing, 4U * PERIOD_US);
 
 	uint8_t pipe = a.dev_bond.link.pipe;
 	const uint8_t req[] = {
@@ -2978,8 +2999,21 @@ ZTEST(radio_link, test_poll_window_after_relayed_request)
 	air_run(&a, 2);
 	const uint32_t polled = a.uplink_frames - before;
 
-	zassert_true(polled >= 2U * PERIOD_US / 1000U / 2U && polled > 4U * idle,
-		     "polling: %u uplinks in 2 periods (idle %u in 4)", polled, idle);
+	/* A poll in every owner slot (one of slack at the window edges). */
+	const uint32_t slots = 2U * grid.ticks / grid.kbd_every;
+
+	zassert_true(polled >= slots - 2U && polled > 4U * idle,
+		     "polling: %u uplinks in 2 periods of %u slots (idle %u in 4)", polled,
+		     slots, idle);
+
+	/* On HW a TX lands a little after its slot opens; a poll must still be due
+	 * at the next owner slot, not the one after. */
+	const uint32_t slot = a.link.kbd_tx.last_tx_us;
+
+	a.link.kbd_tx.last_tx_us = slot + 50U;
+	zassert_true(remappr_kbd_tx_due(&a.link.kbd_tx, slot + spacing),
+		     "a poll is due at the next owner slot after a late TX");
+	a.link.kbd_tx.last_tx_us = slot;
 
 	air_run(&a, 4); /* past the linger */
 	zassert_false(a.link.polling, "window closes after the linger");
@@ -3021,5 +3055,46 @@ ZTEST(radio_link, test_ctrl_reply_survives_fast_loss_burst)
 	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_TX_GAVE_UP], 0U, "not given up");
 	zassert_true(a.ctrl_reports > 0U, "the reply got through");
 	zassert_mem_equal(a.last_ctrl, rsp, sizeof(rsp));
+	air_teardown(&a);
+}
+
+/* S2 poll window: between beacons the radio stays transmitting (no receive /
+ * transmit re-init per poll), goes back to receive before each beacon so the
+ * link stays synced across many dwells, and is left on receive once the window
+ * closes. */
+ZTEST(radio_link, test_poll_holds_transmitter_between_beacons)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+	remappr_link_set_poll(&a.link, 1000U, 6U * REMAPPR_RADIO_HOP_PERIODS * PERIOD_US);
+
+	const uint8_t req[] = {
+		0xE2, 2, 0x00, 0x00, 0x21, 0x07, 0x00, 0x00, 0x00, 0x04, 0x55, 0x00, 0x00,
+	};
+	struct remappr_hub_out hout;
+	struct remappr_link_out lout;
+
+	air_run(&a, 2);
+	zassert_equal(remappr_hub_tx_control(&a.hub, a.dev_bond.link.pipe, req, sizeof(req),
+					     &hout),
+		      REMAPPR_HUB_ACT_TX);
+	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
+		     REMAPPR_LINK_ACT_CTRL_RX);
+
+	const uint32_t beacon_before = a.link.beacon_epoch;
+
+	air_run(&a, 4U * REMAPPR_RADIO_HOP_PERIODS);
+	zassert_true(a.held_tx > 0U, "polls held the transmitter");
+	zassert_equal(a.link.state, REMAPPR_LINK_LINKED, "still linked");
+	zassert_true(a.link.synced, "still synced");
+	zassert_true(a.link.beacon_epoch != beacon_before, "beacons heard while polling");
+	zassert_equal(a.link.stat_resync, 0U, "no resync");
+
+	air_run(&a, 4U * REMAPPR_RADIO_HOP_PERIODS); /* past the linger */
+	zassert_false(a.link.polling);
+	zassert_false(a.link.ptx_held, "released when the window closed");
+	zassert_true(a.dev_listening, "the radio is back on receive");
 	air_teardown(&a);
 }

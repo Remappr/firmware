@@ -25,7 +25,7 @@
  },
  "app.remappr.joystick.nrf52840dk.radio@nrf52840dk/nrf52840": {
   "used_ram": 59904,
-  "used_rom": 182272
+  "used_rom": 183296
  },
  "app.remappr.joystick.nrf52840dk.release@nrf52840dk/nrf52840": {
   "used_ram": 41472,
@@ -49,7 +49,7 @@
  },
  "app.remappr.keyboard.nrf52840dk.radio@nrf52840dk/nrf52840": {
   "used_ram": 85248,
-  "used_rom": 190464
+  "used_rom": 191488
  },
  "app.remappr.keyboard.nrf52840dk.release@nrf52840dk/nrf52840": {
   "used_ram": 29440,

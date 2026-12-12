@@ -106,7 +106,14 @@ void rl_poll_open(struct remappr_link *link, uint32_t now_us)
 	}
 	link->polling = true;
 	link->poll_until_us = now_us + link->cfg.poll_linger_us;
-	link->kbd_tx.poll_us = link->cfg.poll_us;
+	/* A TX lands a little after its owner slot opens, so "poll_us since the
+	 * last TX" falls just past the slot poll_us later and the poll slipped a
+	 * whole slot (HW: 1 ms polls went out every 2 ms). Half a slot spacing of
+	 * slack keeps it on the intended slot. */
+	const uint32_t half_slot = link->cfg.tdma.tick_us * link->cfg.tdma.kbd_every / 2U;
+
+	link->kbd_tx.poll_us = (link->cfg.poll_us > half_slot) ? link->cfg.poll_us - half_slot
+								: 1U;
 }
 
 void rl_poll_expire(struct remappr_link *link, uint32_t now_us)
@@ -267,6 +274,7 @@ void remappr_link_sleep(struct remappr_link *link)
 	}
 	link->asleep = true;
 	link->scan_active = false;
+	link->ptx_held = false; /* the radio is off; wake re-emits the listen */
 }
 
 void rl_drift_learn(struct remappr_link *link, uint32_t offset, uint32_t now_us)
