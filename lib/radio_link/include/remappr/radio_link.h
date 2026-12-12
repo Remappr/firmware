@@ -341,6 +341,9 @@ struct remappr_link {
 	/* ctrl_pend was this pass's uplink: a TX failure the radio reports is its. */
 	bool     ctrl_in_flight;
 	uint8_t  ctrl_pend_retries;
+	/* A reply owed a retry let a changed input state take the last slot; the
+	 * next one is the reply's (see reply_yields in link_tx.c). */
+	bool     ctrl_yielded;
 	/* S2 poll window: open from a relayed request until poll_until_us, held
 	 * open while a reply is staged; kbd_tx.poll_us is set while it is. */
 	bool     polling;
