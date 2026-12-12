@@ -14,6 +14,14 @@ tests:
     extra_args: FILE_SUFFIX=coproc
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
+  # The portable Zephyr SPIS backend (the default is the always-armed nrfx
+  # one): kept building for coprocessor MCUs without the nrfx driver.
+  app.remappr.coproc.nrf52840dk.zephyr_spis:
+    build_only: true
+    extra_args: FILE_SUFFIX=coproc
+    extra_configs: [CONFIG_REMAPPR_COPROC_SPIS_ALWAYS_ARMED=n]
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
   # The production coprocessor SoC.
   app.remappr.coproc.nrf54l15dk:
     build_only: true

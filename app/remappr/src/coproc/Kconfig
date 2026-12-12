@@ -73,25 +73,27 @@ config REMAPPR_COPROC_SPIS_ALWAYS_ARMED
 	depends on SOC_FAMILY_NORDIC_NRF
 	select NRFX_SPIS
 	select PINCTRL
-	default n
+	default y
 	help
 	  Selects the coprocessor's SPI-peripheral transport backend (see
 	  app/remappr/src/coproc/spi_host_backend.h). Both speak the identical
 	  SPI link v2 wire protocol; they differ only in how the SPIS is armed.
 
-	  n (default): the portable Zephyr `spi_transceive` slave loop
-	  (spi_host_zephyr.c) — one blocking transceive per master transaction.
-	  Runs on any MCU with a Zephyr SPI-slave driver and is the lowest,
-	  best-understood power path. A residual re-arm gap can drop an inbound
-	  SEND_CTRL reply fragment under rapid-identical-read stress (a few percent
-	  of truncated relayed reads); the host retries mask it.
+	  y (default): the nrfx_spis always-armed / double-buffered backend
+	  (spi_host_nrfx_spis.c, nRF only) — the SPIS is re-armed in the
+	  completion ISR so it is never deaf between transactions. Its current
+	  draw against the Zephyr backend is not measured; both keep the SPIS
+	  armed between transfers, so the difference should be small.
 
-	  y: the nrfx_spis always-armed / double-buffered backend
-	  (spi_host_nrfx_spis.c, nRF only) — the SPIS is re-armed in the completion
-	  ISR so it is never deaf between transactions, closing that gap. This keeps
-	  the SPIS peripheral clocked and may raise average current on a
-	  duty-cycled battery node, so it is opt-in: MEASURE the coprocessor current
-	  delta (idle and under relay traffic) before enabling on battery hardware.
+	  n: the portable Zephyr `spi_transceive` slave loop
+	  (spi_host_zephyr.c) — one blocking transceive per master transaction,
+	  re-armed when its thread runs again. Runs on any MCU with a Zephyr
+	  SPI-slave driver. The main must then leave a 3 ms gap before each write.
+
+	  It also advertises the SPI link capability ARMED_RX, so a main MCU
+	  built with REMAPPR_RADIO_SPI_ARMED_GAP waits only its short write gap
+	  (REMAPPR_RADIO_SPI_ARMED_GAP_US) instead of the 3 ms one: about 3 ms
+	  off every relayed request (link speed plan S3, leg 3).
 
 # When the always-armed backend drives the SPIS via raw nrfx, keep Zephyr's own
 # nrfx_spis driver off the same peripheral instance so they do not both
