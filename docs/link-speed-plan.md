@@ -85,6 +85,17 @@ Then fix whatever dominates. Likely candidates are polling instead of an
 interrupt somewhere on the SPI hop, and control dispatch running on a slow
 thread.
 
+Measured (2026-12-11): leg 3, the U5A5's request-to-reply time, is 4.1 ms, and
+3 ms of it is the gap the main leaves before each SPI write so the
+coprocessor's thread-armed SPIS can re-arm. Fix (ruled 2026-12-12: the SPI
+protocol change must be configurable): a coprocessor built with its always-armed
+SPIS backend (`REMAPPR_COPROC_SPIS_ALWAYS_ARMED`) advertises the SPI link
+capability `ARMED_RX`; a main built with `REMAPPR_RADIO_SPI_ARMED_GAP` then waits
+`REMAPPR_RADIO_SPI_ARMED_GAP_US` (300 µs) instead of
+`REMAPPR_RADIO_SPI_SEND_GAP_US` (3 ms). Either side off keeps the 3 ms gap.
+Both default on (ruled 2026-12-12).
+HIL: leg 3 4.1 → 1.35 ms, relayed p50 13.7 → 11.3 ms.
+
 **S4. Dongle control service.** Answer USB control requests from their own work
 item, not from the beacon loop, to bring the 10 ms p99 to about 2 ms.
 
