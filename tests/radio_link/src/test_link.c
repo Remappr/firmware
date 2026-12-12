@@ -92,6 +92,13 @@ struct air {
 	uint8_t dev_listen;    /* channel the device receiver is tuned to */
 	bool dev_listening;
 	bool dev_held;         /* the last TX held the radio transmitting */
+	bool rx_follows_tx;    /* PHY: after an unheld TX the receiver sits on
+				* the TX channel (phy_esb_dev returns to PRX there) */
+	bool dwell_beacons;    /* the dongle beacons only at each dwell's start */
+	uint32_t tx_busy_us;   /* PHY: an unheld TX keeps the radio off receive this
+				* long (TX + ACK wait + PRX re-init; ~1.2 ms on HW) */
+	uint32_t rx_back_us;   /* receive again from this time */
+	uint32_t beacons_heard;
 	uint32_t held_tx;      /* TXs that asked to hold */
 
 	/* Dongle downlink queue (drained behind the next beacon). */
@@ -212,6 +219,12 @@ static void capture_link(struct air *a, int acts,
 			a->dev_held = false;
 			a->dev_listening = true;
 		}
+		if (!out->tx_hold && a->rx_follows_tx) {
+			a->dev_listen = out->tx_channel;
+		}
+		if (!out->tx_hold && a->tx_busy_us != 0U) {
+			a->rx_back_us = a->now + a->tx_busy_us;
+		}
 	}
 	if (acts & REMAPPR_LINK_ACT_LISTEN) {
 		a->dev_listen = out->listen_channel;
@@ -275,9 +288,12 @@ static void air_run(struct air *a, uint32_t periods)
 		 * flipping its radio to PTX and misses this period's beacon. */
 		bool deaf = a->tx_deaf_model && a->tx_recent;
 		bool heard = !a->beacons_jammed && a->dev_listening &&
-			     a->dev_listen == ch && !deaf;
+			     a->dev_listen == ch && !deaf &&
+			     (!a->dwell_beacons || pi % REMAPPR_RADIO_HOP_PERIODS == 0U) &&
+			     (a->tx_busy_us == 0U || (int32_t)(a->now - a->rx_back_us) >= 0);
 
 		if (heard) {
+			a->beacons_heard++;
 			deliver_to_link(a, beacon, (size_t)blen);
 			/* Downlink frames ride right behind the beacon. */
 			for (uint8_t i = 0; i < a->dl_count; i++) {
@@ -3138,5 +3154,50 @@ ZTEST(radio_link, test_poll_holds_transmitter_between_beacons)
 	zassert_false(a.link.polling);
 	zassert_false(a.link.ptx_held, "released when the window closed");
 	zassert_true(a.dev_listening, "the radio is back on receive");
+	air_teardown(&a);
+}
+
+/* S2: a polling node keeps hearing the dongle's beacon (one dwell in four,
+ * REMAPPR_LINK_POLL_BEACON_EVERY), which comes once per dwell on that dwell's
+ * NEW channel. A poll in the slot right before it kept
+ * the radio busy (TX, ACK wait, receive re-init: ~1.2 ms on HW) through the
+ * beacon, so a polling node heard about one beacon a second and drifted. */
+ZTEST(radio_link, test_polling_node_hears_each_dwell_beacon)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+	a.dwell_beacons = true; /* as on HW: anchor on a dwell beacon first */
+	air_run(&a, 2U * REMAPPR_RADIO_HOP_PERIODS);
+	a.rx_follows_tx = true;
+	a.tx_busy_us = 1200U;
+	remappr_link_set_poll(&a.link, 1000U, 12U * REMAPPR_RADIO_HOP_PERIODS * PERIOD_US);
+
+	const uint8_t req[] = {
+		0xE2, 2, 0x00, 0x00, 0x21, 0x07, 0x00, 0x00, 0x00, 0x04, 0x55, 0x00, 0x00,
+	};
+	struct remappr_hub_out hout;
+	struct remappr_link_out lout;
+
+	air_run(&a, REMAPPR_RADIO_HOP_PERIODS);
+	zassert_equal(remappr_hub_tx_control(&a.hub, a.dev_bond.link.pipe, req, sizeof(req),
+					     &hout),
+		      REMAPPR_HUB_ACT_TX);
+	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
+		     REMAPPR_LINK_ACT_CTRL_RX);
+	zassert_true(a.link.polling);
+
+	const uint32_t dwells = 8U;
+	const uint32_t heard_before = a.beacons_heard;
+
+	air_run(&a, dwells * REMAPPR_RADIO_HOP_PERIODS);
+	zassert_true(a.link.polling, "still polling");
+	/* One in REMAPPR_LINK_POLL_BEACON_EVERY: enough to stay synced. */
+	zassert_true(a.beacons_heard - heard_before >= dwells / 4U, /* POLL_BEACON_EVERY */
+		     "heard %u beacons in %u dwells while polling",
+		     a.beacons_heard - heard_before, dwells);
+	zassert_true(a.link.synced, "still synced");
+	zassert_equal(a.link.stat_resync, 0U, "no resync");
 	air_teardown(&a);
 }
