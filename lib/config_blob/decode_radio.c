@@ -1,8 +1,8 @@
 /*
  * Remappr config blob — RADIO table decoder: the settings a config sets on a
  * node's own 2.4 GHz link (auto-pair, input repeats, keepalive, beacon loss).
- * Decodes the optional TBL_RADIO; the layout is the 8-byte form shared with the
- * SPI link (include/remappr/radio_settings.h). Pure C, bounds-checked,
+ * Decodes the optional TBL_RADIO; the layout is the 8- or 12-byte form shared
+ * with the SPI link (include/remappr/radio_settings.h). Pure C, bounds-checked,
  * unit-tested on native_sim; the node applies the result.
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -31,10 +31,10 @@ int remappr_config_decode_radio(const uint8_t *buf, size_t len,
 	if (ver != TBL_VERSION_SUPPORTED) {
 		return REMAPPR_CONFIG_ERR_TABLE_VER;
 	}
-	if (dlen < REMAPPR_RADIO_SETTINGS_LEN) {
+	if (dlen < REMAPPR_RADIO_SETTINGS_LEN_V1) {
 		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
 	}
-	if (!remappr_radio_settings_get(data, out)) {
+	if (!remappr_radio_settings_get(data, dlen, out)) {
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
 	return REMAPPR_CONFIG_OK;
