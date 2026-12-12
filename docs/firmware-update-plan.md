@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Firmware updates for users — plan v0.7
+# Firmware updates for users — plan v0.8
 
 Status: **planning only, no code.** v0.1 (2026-10-13) was approved with rulings
 D1–D4. v0.2 (2026-10-13) dropped v0.1's assumption that every board runs MCUboot
@@ -19,7 +19,11 @@ lives. v0.6 (2026-10-14) takes D15: hardware facts stay in the build, the blob
 stays small. v0.7 (2026-10-14) adds companion track J, so that the JSON really
 describes every device: a board-gen emitter for every hardware binding, a
 generated build recipe, the mouse, dongle and coprocessor, and a CI coverage
-check. Every decision is ruled.
+check. v0.8 (2026-12-12) brings the plan in line with the code two months on
+(one app with presets, the release flow of #257, new devices and transports)
+and takes four rulings: the refresh itself, image class = preset, phase 1 in
+three parts, and phase 6 on top of the existing release workflow. Every
+decision is ruled.
 
 Goal: a user updates any Remappr device from the app. Whatever way the board
 takes new firmware — our own verbs while it runs, MCUboot, a chip's ROM
@@ -35,16 +39,21 @@ Every board in the repo, plus the planned K5 v2 port:
 
 | Device | Board | Chip | Bootloader on the board today | Software way in today |
 | --- | --- | --- | --- | --- |
-| keyboard main MCU | nucleo_u5a5zj_q, nucleo_u575zi_q | STM32U5 | MCUboot (swap-using-move, MCUboot's public **dev** RSA-2048 key), and ST's ROM bootloader, which is always there | none (`&bootloader` key only reboots, `kb_sinks.c:128`) |
+| keyboard main MCU | nucleo_u5a5zj_q, nucleo_u575zi_q | STM32U5 | MCUboot (swap-using-move, MCUboot's public **dev** RSA-2048 key), and ST's ROM bootloader, which is always there | none (`&bootloader` key only reboots, `kb_sinks.c:137`) |
 | keyboard (one chip) | nrf54lm20dk | nRF54LM20 | MCUboot (built, no silicon on the bench) | none |
 | keyboard (one chip) | promicro_nrf52840/uf2 (nice!nano class) | nRF52840 | Adafruit nRF52 bootloader (UF2 drive), factory | none declared (the bootloader takes GPREGRET `0x57`) |
 | keyboard (one chip) | nrf52840dk | nRF52840 | none; the DK's J-Link | dev only |
+| joystick | nrf52840dk | nRF52840 | none (app at 0x0) | none |
 | radio coprocessor | nrf52840dk, nrf54l15dk | nRF52840, nRF54L15 | none (app at 0x0) | none |
 | mouse | nrf52840dk | nRF52840 | none (app at 0x0) | none |
 | dongle | nrf52840dongle | nRF52840 | Nordic factory Open Bootloader | `DONGLE.ENTER_BOOTLOADER` (#165) |
 | dongle | nrf52840dk | nRF52840 | none | dev only |
 | K5 v2 main MCU (planned) | wb32f3g71_kbd | WB32F3G71 | Westberry ROM DFU (`342d:dfa0`); 256 KB flash, no room for two slots | RAM magic + reset (port plan D10) |
 | K5 v2 radio (planned) | — | TLSR8253, not Zephyr | the module's own dual-bank update | through the WB32 (port plan D12) |
+
+Every row is one build of `app/remappr`: the image a board runs is chosen by a
+preset (`prj_<preset>.conf` through `FILE_SUFFIX`: keyboard, mouse, joystick,
+dongle, coproc; D2 of the universal device model), not by a separate app.
 
 So the boards already split three ways: MCUboot boards, boards whose only way in
 is a bootloader we did not write (ROM or factory), and chips that only another
@@ -55,9 +64,9 @@ Other facts that shape the design:
 
 - **No image transfer exists anywhere.** No image enables mcumgr/SMP; the SPI
   link's `FW_BEGIN..FW_ABORT` / `FW_STATUS` (`spi_link.h:154`) are reserved and
-  stubbed "not yet implemented" on the coprocessor (`spi_host.c:288`).
-- `lib/ota` and `subsys/remappr/ota` exist, used only by the `cluster_node`
-  simulation.
+  stubbed "not yet implemented" on the coprocessor (`spi_host.c:313`).
+- `lib/ota` and `subsys/remappr/ota` still exist, but no image builds them now
+  that the `cluster_node` simulation is the `app/remappr` sim preset.
 - `subsys/remappr/bootloader` (#165) already reboots into a board's bootloader
   the way its `remappr,bootloader-entry` node says: write a retained marker,
   and/or pull a reset GPIO. Only the stick declares the node.
@@ -78,23 +87,33 @@ Other facts that shape the design:
     boards take firmware, and the source for the route kinds below.
 - Every transport carries RUCP control frames: USB vendor HID (64-byte
   reports), the dongle relay (64-byte CTRL payload, 16 pending, 1 s timeout),
-  and SPI to the coprocessor (128-byte payload). Chunk limits: 48 B unsealed,
-  16 B sealed (§19).
+  and SPI to the coprocessor (128-byte payload), and, since then, BLE (the
+  control GATT service, the same frames). Chunk limits: 48 B unsealed, 16 B
+  sealed (§19). Since the link speed plan (S1–S4, 2026-12) a relayed request
+  through the dongle takes p50 ~9 ms, p99 ~14 ms, which sets phase 7's pace.
 - Config, bonds and settings live outside the image slots. A new image must
   still read the old config blob (`REMAPPR_BLOB_READER_VERSION`).
-- Every `app/*/VERSION` is 0.1.0; the coprocessor reports no version.
+- There is one `app/remappr/VERSION` (0.1.0) for every image; the release flow
+  (#257, below) bumps it. The coprocessor reports no version.
+- A release flow exists but is switched off (`vars.RELEASE_FLOW`, #257,
+  `RELEASING.md`): `dev` → `main` is a release; release-please sets the version
+  and tags `vX.Y.Z`; `release.yml` builds every hardware image through
+  `hardware.yml` into a draft release, downloads it again to check it, and
+  publishes; `beta.yml` tags `vX.Y.Z-beta.N` from `dev` as a pre-release. It
+  uploads raw images: no package, manifest or signature yet.
 - The app is Electron (Node: libusb, serial ports, file system) and also builds
   for the web (WebHID, WebUSB, WebSerial, File System Access, Chromium only).
 - The product JSON already names a bootloader (`keyboard.controller.bootloader`:
   `stm32-dfu`, `uf2boot`, `wb32-dfu`, `rp2040`, …) and has a
   `bootloader` keymap action that reaches the blob. Nothing in the firmware
-  build reads the former, and the action only reboots (`kb_sinks.c:128`; it
-  sets a boot mode only if `CONFIG_RETENTION_BOOT_MODE`, which no image
-  enables).
+  build reads the former, and the action only reboots in practice: it calls
+  `bootmode_set(BOOT_MODE_TYPE_BOOTLOADER)` (`kb_sinks.c:137`), but no image
+  enables `CONFIG_RETENTION_BOOT_MODE` and nothing reads the mode.
 - Runtime settings follow one pattern (device-config plan): an append-only blob
   table with a `set` bitmask, each field falling back to its Kconfig or
   devicetree default; the coprocessor takes its settings from the main MCU's
-  config. The next free table id is 27.
+  config. Table id 27 is still free and stays reserved for `TBL_UPDATE`
+  (28–32 have been taken since).
 
 ## Principles
 
@@ -307,9 +326,10 @@ Limits, checked by board-gen and again at VALIDATE:
 
 #### Image class and keys
 
-D4's "one key per device type" is one key per **image class**: which app the
-build is (`keyboard_node`, `mouse`, `dongle`, `radio_coprocessor`). Each app's
-Kconfig names its class, and sysbuild picks that class's key file
+D4's "one key per device type" is one key per **image class**, and the image
+class is the build's preset (ruled v0.8): `keyboard`, `mouse`, `joystick`,
+`dongle`, `coproc`. The preset's config names its class, and sysbuild picks
+that class's key file
 (`SB_CONFIG_BOOT_SIGNATURE_KEY_FILE`). The class goes into the image's TLVs and
 into `FW_GET_INFO`. What the device *is* (personality, role) is what
 `GET_PERSONALITY_MAP` already reports; there is no new device-type enum.
@@ -332,7 +352,8 @@ chip.
 
 **From the user's keymap:** a key bound to the `bootloader` action (already in
 the JSON and the blob) enters the route `TBL_UPDATE` names, through the same
-code as `ENTER_BOOTLOADER`. Today the action only reboots (`kb_sinks.c:128`).
+code as `ENTER_BOOTLOADER`. Today it sets a boot mode nobody reads and reboots
+(`kb_sinks.c:137`).
 Any image whose config can bind a system action gets this.
 
 **By hand**, when the firmware cannot run or a board has no software entry:
@@ -432,7 +453,7 @@ Per artifact: route kind, file, size, SHA-256, load address or family ID, image
 range (for host and sub-chip pairs), the radio protocol range, and ordering
 constraints ("radio image first").
 
-CI makes one Zephyr build per app, board and product: the product JSON goes
+CI makes one Zephyr build per preset, board and product: the product JSON goes
 through board-gen, as for any build, and which images a product has (main, a
 radio coprocessor, …) comes from that same JSON. Zephyr already writes `.bin`,
 `.hex` and `.uf2`, sysbuild writes the merged MCUboot + app image, and imgtool
@@ -457,8 +478,10 @@ GitHub Actions.
 
 - **Tags and channels.** `vX.Y.Z` makes a stable release; `vX.Y.Z-beta.N` or
   `-rc.N` makes a GitHub pre-release, which is the app's beta channel. One
-  version per release for every image; the workflow fails if the tag and any
-  `app/*/VERSION` disagree.
+  version per release for every image; the workflow fails if the tag and
+  `app/remappr/VERSION` disagree. The tags and channels exist already:
+  release-please writes the version and the tag together, and `beta.yml` makes
+  the `-beta.N` pre-releases (#257).
 - **What a release holds.** One package per product, and an `index.json` (with
   `index.sig`): per package its build identity (board, hardware hash, source),
   version, file name and hash, and the oldest app version that can install it. The products are the JSON files in
@@ -471,11 +494,14 @@ GitHub Actions.
   Beta: the REST releases list, cached with ETags. Then it downloads only the
   package whose build identity matches the device. Which sources the app asks
   is an app preference: this repo by default, others addable (D14).
-- **The workflow.** Runs on tags only; `ci.yml` stays manual-only for the same
-  cost reason it is today. Jobs: build (matrix from `products/`, the existing
-  arm-only SDK setup; needs only *public* keys, so it sees no secret) → package →
-  sign → upload to a draft release → verify (download it again and check every
-  signature and hash as the app would) → publish.
+- **The workflow** is the existing `release.yml` and `beta.yml` (#257), extended,
+  not a new one (ruled v0.8). They already run only for releases, build through
+  `hardware.yml`, upload to a draft, check the download and publish; `ci.yml`
+  stays manual-only. Phase 6 adds a matrix from `products/` (the builds need
+  only *public* keys, so they see no secret), and package and sign jobs between
+  build and upload; the upload changes from raw images to packages and the
+  index, and the check from "the file is there" to every signature and hash as
+  the app would check them.
 - **Signing (D6), one step with two modes**, chosen per release by a workflow
   input, default `secret`:
   - `secret`: the private keys are secrets of a protected GitHub Environment,
@@ -799,6 +825,10 @@ bench.
 Every binding and every compatible the overlays, snippets and shields use, by
 kind:
 
+(The emitted / not-yet split below is the October 2026 state. Board-gen has
+grown since, with the cluster sides, sliders and the coprocessor link; J1's
+coverage check settles the current list.)
+
 | Kind | Bindings and compatibles | What it needs |
 | --- | --- | --- |
 | **Hardware** | emitted: `remappr,kbd-matrix`, `gpio-qdec`, `worldsemi,ws2812-spi`. Not yet: `remappr,status-led`, `remappr,slider`, `remappr,extra-input`, `gpio-keys`, `remappr,battery`, `remappr,haptic`, `remappr,led-zone`, `remappr,capabilities`, `remappr,mouse`, `remappr,node-bus-port`, `remappr,spi-link`, `remappr,radio-coproc`, `remappr,radio-config`, `zephyr,bt-hci-spi`, displays (`solomon,ssd1306fb`), bus nodes and their pinctrl beyond the WS2812 one (`nordic,nrf-spim`/`-spis` and the STM32 equivalents), and the new `remappr,fw-update`/`remappr,fw-route` | an emitter each |
@@ -850,7 +880,7 @@ product hand overlays are deleted; bench fixtures stay.
 
 ### Order against the update phases
 
-- J1 is part of update phase 1: the `fw-update` emitter, the hardware hash and
+- J1 is part of update phase 1c: the `fw-update` emitter, the hardware hash and
   the recipe ship together.
 - J2 and J3 come before phase 6: the template repo has to build a keyboard from
   its JSON alone.
@@ -859,19 +889,25 @@ product hand overlays are deleted; bench fixtures stay.
 
 ## Phases
 
-1. **Routes, identity, keys.** `remappr,fw-update` and `remappr,fw-route` (the
-   stick moves over); derived routes; the first catalog entries (`st-rom-stm32u5`,
-   `nordic-open-dfu`, `adafruit-nrf52`); the boot-mode and ROM-jump entries;
-   `COMMON.ENTER_BOOTLOADER(route)`; `FW_GET_INFO` on every image; real versions
-   in image headers; coprocessor version over SPI; an image class per app and an
-   ECDSA dev key per class in `keys/dev/` (D4); `tools/fwpkg` and the package.
-   Cross-repo, mirrored per the wire rule: the JSON schema's `update` section,
-   board-gen emitting it and the build identity (hardware hash), the importer's
-   bootloader-name map, and track J1 (the coverage check and the build recipe). *Done when* every board in the repo reports its routes and
-   build identity, a generated shield and a hand overlay with the same fields
-   build the same routes, a keymap-only JSON change leaves the hardware hash
-   unchanged, and CI builds a package for each board.
-2. **Level A on the keyboard main MCU.** The `FW` verbs on `keyboard_node`;
+1. **Routes, identity, keys**, in three parts (ruled v0.8), each its own PR:
+   - **1a, firmware.** `remappr,fw-update` and `remappr,fw-route` (the stick
+     moves over from `remappr,bootloader-entry`); derived routes; the first
+     catalog entries (`st-rom-stm32u5`, `nordic-open-dfu`, `adafruit-nrf52`);
+     the boot-mode and ROM-jump entries; `COMMON.ENTER_BOOTLOADER(route)`;
+     `FW_GET_INFO` on every image; real versions in image headers; the
+     coprocessor's version over SPI. Mirrored in `control_cli` per the wire
+     rule. *Done when* every board in the repo reports its routes through
+     `FW_GET_INFO`, and the U5A5 enters its ROM bootloader from software.
+   - **1b, keys and packages.** An image class per preset and an ECDSA dev key
+     per class in `keys/dev/` (D4); `tools/fwpkg` and the package. *Done when*
+     CI builds a package for each board and `tools/fwpkg` checks its own
+     output.
+   - **1c, cross-repo.** The JSON schema's `update` section, board-gen emitting
+     it and the build identity (hardware hash), the importer's bootloader-name
+     map, and track J1 (the coverage check and the build recipe). *Done when* a
+     generated shield and a hand overlay with the same fields build the same
+     routes, and a keymap-only JSON change leaves the hardware hash unchanged.
+2. **Level A on the keyboard main MCU.** The `FW` verbs on the keyboard preset;
    `TBL_UPDATE` (firmware decoder, validation, compiler target); the keymap's
    `bootloader` action through the route table; the host update core in
    `control_cli.py` (registry, update cache, unit matching, config backup and
@@ -888,9 +924,11 @@ product hand overlays are deleted; bench fixtures stay.
    D10b, with its size measured. HIL on the mouse and the stick.
 5. **Sub-chips.** SPI `FW_*` into the coprocessor; paired apply and confirm, and
    the ordering rules. HIL: break either image, both revert.
-6. **Releases and the app.** The release workflow as a reusable workflow
-   (`products/`, draft → verify → publish, both signing modes run once end to
-   end with throw-away keys); the keyboard template repo with its scheduled
+6. **Releases and the app.** `release.yml` and `beta.yml` (#257) extended
+   (ruled v0.8): the `products/` matrix, the package and sign jobs, packages
+   and the index in place of raw images, verify by signature, both signing
+   modes run once end to end with throw-away keys; the same jobs callable as a
+   reusable workflow; the keyboard template repo with its scheduled
    follow-the-official-release build (D14 a; needs track J2 and J3); TypeScript port of the core and
    backends (Electron and web); fetching from GitHub (index, channels, release
    sources and their trusted keys, lookup by build identity); the update page per device
@@ -963,6 +1001,17 @@ Ruled 2026-10-14:
   stays small. Every keyboard has its own build. See Hardware stays in the
   build.
 
+Ruled 2026-12-12 (v0.8, recommendations taken):
+
+- **D16 Refresh first.** The plan is brought in line with the code before any
+  phase starts, as this version; no earlier ruling changes.
+- **D17 Image class = preset.** `keyboard`, `mouse`, `joystick`, `dongle`,
+  `coproc`, one dev key each; it refines D4 now that one app builds every image.
+- **D18 Phase 1 in three parts:** 1a firmware, 1b keys and packages, 1c
+  cross-repo, in that order, each its own PR.
+- **D19 Phase 6 extends the release flow of #257** rather than adding a new
+  workflow; the reusable workflow D14 (a) needs is the same jobs made callable.
+
 Still to work out, not decisions:
 
 - the exact `FW_GET_INFO` layout and verb numbers (phase 1);
@@ -996,12 +1045,12 @@ are inputs to this plan, not fixed by the audit PRs:
   simulator does (`app/remappr/src/sim/main.c:98`). Test swaps are never
   confirmed, so MCUboot rollback is never exercised, and downgrade prevention
   is not set.
-- `keyboard_node` has MCUboot on the nRF54 and STM32U5 boards but no SMP / image
-  management.
+- The keyboard preset has MCUboot on the nRF54 and STM32U5 boards but no SMP /
+  image management.
 - The radio coprocessor's `FW_*` SPI verbs are stubs
-  (`app/remappr/src/coproc/spi_host.c:288`).
+  (`app/remappr/src/coproc/spi_host.c:313`).
 - A main MCU updated past the coprocessor's SPI-link version holds the link
-  down for good (`subsys/remappr/radio_link/radio_link_spi.c:966-971`):
+  down for good (`subsys/remappr/radio_link/radio_link_spi.c:1035`):
   wireless stays dead until the coprocessor is reflashed over SWD. "USB updates
   both chips" has to update the coprocessor first, or the main image has to
   keep speaking the older link version.
