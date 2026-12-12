@@ -62,9 +62,9 @@ BUILD_ASSERT(DT_NODE_EXISTS(SPI_LINK_NODE),
  * 3 ms; ~6% at 10 ms — dongle GET_DIAG confirmed the frags never reach it, not a
  * dongle-side loss). 3 ms trades a little reply latency (a multi-frame reply is
  * essentially just GET_KEY_LAYOUT) for far fewer drops; the host FRAG retry covers
- * the rest. The real fix is coprocessor-side (keep the SPIS always armed /
- * decouple RX from handle_rx), pending bench J-Link. */
-#define REMAPPR_RADIO_SPI_CTRL_PACING_US 3000
+ * the rest. The fix is coprocessor-side: a coprocessor built with its
+ * always-armed SPIS backend advertises CAP_ARMED_RX, and the gap then shrinks to
+ * CONFIG_REMAPPR_RADIO_SPI_ARMED_GAP_US (see send_gap_us). */
 
 /* If the CTRL send window is momentarily empty — a burst of reply fragments
  * (several rapid relayed reads) outran the coprocessor's periodic credit refill
@@ -91,7 +91,7 @@ BUILD_ASSERT(DT_NODE_EXISTS(SPI_LINK_NODE),
  * coprocessor caught it only ~1/attempt, so a cold boot burnt ~all 40 burst
  * attempts / ~900 ms before one landed). Pacing them apart lets the SPIS re-arm
  * between the two so VERSION lands on the first attempt. Same rationale as
- * CTRL_PACING_US; this runs ONLY while unnegotiated, never on the steady-state
+ * the send gap; this runs ONLY while unnegotiated, never on the steady-state
  * relay path. */
 #define REMAPPR_RADIO_SPI_HANDSHAKE_PACING_US 3000
 
@@ -112,7 +112,7 @@ static atomic_t link_negotiated;  /* 1 once the version handshake succeeded */
 static uint8_t tx_seq;            /* main->radio sequence counter (bus-mutex owned) */
 
 /* Minimum gap between the end of ANY transaction and the start of the next
- * WRITE, for the same SPIS re-arm reason as CTRL_PACING_US. The case that made
+ * WRITE, for the SPIS re-arm reason above. The case that made
  * it necessary is a write issued in reaction to a frame just read: the rx thread
  * reads CREDITS and, in the same breath, flushes held-back input — microseconds
  * after the coprocessor's transaction ended, so the frame met a deaf SPIS every
@@ -120,7 +120,6 @@ static uint8_t tx_seq;            /* main->radio sequence counter (bus-mutex own
  * the window was empty, flushed on the refill) in most runs. Reads need no
  * gate: one clocked into a deaf SPIS reads a NOP and the coprocessor keeps its
  * frame staged. Bus-mutex owned. */
-#define REMAPPR_RADIO_SPI_SEND_GAP_US REMAPPR_RADIO_SPI_CTRL_PACING_US
 static uint32_t last_xfer_cyc;
 static bool any_xfer;
 
@@ -139,7 +138,9 @@ static const struct remappr_spi_link_version local_version = {
 	.min = REMAPPR_SPI_LINK_VERSION_MIN,
 	.max = REMAPPR_SPI_LINK_VERSION_MAX,
 	.caps = REMAPPR_SPI_LINK_CAP_READBACK | REMAPPR_SPI_LINK_CAP_RADIO_CONFIG |
-		REMAPPR_SPI_LINK_CAP_KBD_EXT,
+		REMAPPR_SPI_LINK_CAP_KBD_EXT |
+		(IS_ENABLED(CONFIG_REMAPPR_RADIO_SPI_ARMED_GAP) ? REMAPPR_SPI_LINK_CAP_ARMED_RX
+								: 0U),
 };
 
 /* The radio settings of the active config (TBL_RADIO). The coprocessor has no
@@ -269,7 +270,21 @@ static atomic_t dispatch_stamp;
 
 /* ---- SPI transfer primitives ------------------------------------------------- */
 
-/* Hold a write until the coprocessor has had SEND_GAP_US since the last
+/* The gap the coprocessor needs to re-arm its SPIS: short only once the link
+ * negotiated CAP_ARMED_RX, so a coprocessor that rebooted into an older image
+ * gets the long gap again until it has answered VERSION. */
+static uint32_t send_gap_us(void)
+{
+#if defined(CONFIG_REMAPPR_RADIO_SPI_ARMED_GAP)
+	if (atomic_get(&link_negotiated) != 0 &&
+	    (negotiated_caps & REMAPPR_SPI_LINK_CAP_ARMED_RX) != 0U) {
+		return CONFIG_REMAPPR_RADIO_SPI_ARMED_GAP_US;
+	}
+#endif
+	return CONFIG_REMAPPR_RADIO_SPI_SEND_GAP_US;
+}
+
+/* Hold a write until the coprocessor has had the send gap since the last
  * transaction to re-arm its SPIS. Caller holds bus_lock. */
 static void send_gap_wait(void)
 {
@@ -277,10 +292,11 @@ static void send_gap_wait(void)
 		return;
 	}
 
+	uint32_t gap_us = send_gap_us();
 	uint32_t since_us = k_cyc_to_us_floor32(k_cycle_get_32() - last_xfer_cyc);
 
-	if (since_us < REMAPPR_RADIO_SPI_SEND_GAP_US) {
-		k_usleep((int32_t)(REMAPPR_RADIO_SPI_SEND_GAP_US - since_us));
+	if (since_us < gap_us) {
+		k_usleep((int32_t)(gap_us - since_us));
 	}
 }
 
@@ -863,7 +879,7 @@ int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
 	 * transceive per master transaction (the bring-up transport compromise,
 	 * §16): with no gap the next fragment meets a deaf peripheral and the reply
 	 * is truncated. spi_send's send gate already holds every write until
-	 * CTRL_PACING_US after the previous transaction, so there is nothing left to
+	 * the send gap after the previous transaction, so there is nothing left to
 	 * wait for here. (A sleep here used to cost the caller — the keyboard run
 	 * loop, servicing a relayed request — another 3 ms on every reply.) */
 	return err;
@@ -1026,9 +1042,10 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 		negotiated_caps = caps;
 		bool was_negotiated = atomic_set(&link_negotiated, 1) != 0;
 
-		LOG_INF("SPI link negotiated v%u%s%s", v,
+		LOG_INF("SPI link negotiated v%u%s%s%s", v,
 			(caps & REMAPPR_SPI_LINK_CAP_READBACK) ? " +readback" : "",
-			(caps & REMAPPR_SPI_LINK_CAP_RADIO_CONFIG) ? " +radio-config" : "");
+			(caps & REMAPPR_SPI_LINK_CAP_RADIO_CONFIG) ? " +radio-config" : "",
+			(caps & REMAPPR_SPI_LINK_CAP_ARMED_RX) ? " +armed-rx" : "");
 		/* The handshake is re-sent until answered, so several VERSION
 		 * replies can arrive; push the settings once per negotiation. */
 		if (!was_negotiated) {

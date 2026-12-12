@@ -3058,6 +3058,48 @@ ZTEST(radio_link, test_ctrl_reply_survives_fast_loss_burst)
 	air_teardown(&a);
 }
 
+/* A reply stuck in retries (interference) must not hold a key press back: it
+ * gives every other owner slot to the changed input, so the press reaches the
+ * dongle well inside its failsafe while the reply is still retrying, and the
+ * reply still gets through after. HW: input held behind a reply retrying for
+ * two dwells tripped the failsafe and re-pressed keys. */
+ZTEST(radio_link, test_input_not_held_behind_reply_retries)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+	zassert_equal(remappr_hub_set_short_id(&a.hub, a.dev_bond.link.pipe, 7), REMAPPR_RP_OK);
+
+	const uint8_t rsp[] = {
+		0xE2, 2, 0x00, 0x80, 0x68, 7, 0x00, 0x00, 0x00, 0x04, 0x55, 0, 0,
+	};
+	struct remappr_link_out lreply;
+
+	zassert_equal(remappr_link_send_ctrl(&a.link, rsp, sizeof(rsp), a.now, &lreply),
+		      REMAPPR_RP_OK);
+	a.drop_ctrl = UINT8_MAX; /* every reply send fails until cleared below */
+	air_run(&a, 1);
+
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	uint32_t reports_before = a.kbd_reports;
+
+	nkro[1] = 0x10; /* usage 0x04 'a' */
+	zassert_equal(remappr_link_input_kbd(&a.link, nkro), REMAPPR_RP_OK);
+	air_run(&a, 1);
+
+	zassert_equal(a.ctrl_reports, 0U, "the reply is still retrying");
+	zassert_true(a.kbd_reports > reports_before, "the press got through meanwhile");
+	zassert_mem_equal(a.last_kbd, nkro, sizeof(nkro));
+
+	a.drop_ctrl = 0U; /* the interference ends inside the retry floor */
+	air_run(&a, 2U * REMAPPR_RADIO_HOP_PERIODS + 4U);
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_TX_GAVE_UP], 0U, "not given up");
+	zassert_true(a.ctrl_reports > 0U, "the reply got through");
+	zassert_mem_equal(a.last_ctrl, rsp, sizeof(rsp));
+	air_teardown(&a);
+}
+
 /* S2 poll window: between beacons the radio stays transmitting (no receive /
  * transmit re-init per poll), goes back to receive before each beacon so the
  * link stays synced across many dwells, and is left on receive once the window

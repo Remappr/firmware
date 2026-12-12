@@ -553,6 +553,30 @@ static bool input_due(const struct remappr_link *link, uint32_t now_us)
 	       link->kbd_ext_unacked || link->kbd_ext_q_count > 0U;
 }
 
+/* Input that changed and is owed a send, as opposed to a keepalive or a poll:
+ * input_due without the timer. */
+static bool input_change_due(const struct remappr_link *link)
+{
+	return link->kbd_tx.pending > 0U || link->kbd_q_count > 0U ||
+	       link->consumer_reps > 0U || link->system_reps > 0U ||
+	       link->mouse_pending || link->mouse_resend || link->gamepad_unacked ||
+	       link->kbd_ext_unacked || link->kbd_ext_q_count > 0U;
+}
+
+/* A §6 reply that already failed and waits for its retry gives every other
+ * owner slot to a changed input state. Its retries may run for two channel
+ * dwells (ctrl_retry), and input held behind it that long tripped the dongle's
+ * failsafe (HW: keys released mid-hold, then re-pressed when the queued states
+ * arrived). Nothing is on the air at that point, so the ACK of the input frame
+ * cannot be taken for the reply's (remappr_link_tx_acked checks ctrl_pend_sent).
+ * A first send, keepalives and polls never take the reply's slot. */
+static bool reply_yields(const struct remappr_link *link)
+{
+	return link->ctrl_pend_len > 0U && !link->ctrl_pend_sent &&
+	       link->ctrl_pend_retries > 0U && !link->ctrl_yielded &&
+	       input_change_due(link);
+}
+
 /* Put the kept mouse frame on the air again, unchanged: same counter, so the
  * dongle drops it if the first copy did arrive. */
 static int tx_mouse_resend(struct remappr_link *link, uint32_t now_us,
@@ -937,7 +961,7 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 			link->pend_sent_us = now_us;
 			acts |= REMAPPR_LINK_ACT_TX;
 		}
-	} else if (link->ctrl_pend_len > 0U && !link->ctrl_pend_sent) {
+	} else if (link->ctrl_pend_len > 0U && !link->ctrl_pend_sent && !reply_yields(link)) {
 		/* §6 relay reply: send in the input-owner slot so the dongle is
 		 * listening and HW-ACKs it (the ACK holds beacon supervision; an
 		 * off-slot send deafens the beacon and flaps the link). */
@@ -949,18 +973,22 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 			link->ctrl_pend_sent = true;
 			link->ctrl_pend_sent_us = now_us;
 			link->ctrl_in_flight = true;
+			link->ctrl_yielded = false;
 			acts |= REMAPPR_LINK_ACT_TX;
 		}
 	} else if (link->state == REMAPPR_LINK_LINKED &&
-		   link->ctrl_pend_len == 0U && input_due(link, now_us)) {
-		/* Input yields while a §6 reply is in flight, so the ACK that
-		 * retires the reply (remappr_link_tx_acked) is unambiguously its. */
+		   (link->ctrl_pend_len == 0U || reply_yields(link)) &&
+		   input_due(link, now_us)) {
+		/* Input waits while a §6 reply is in flight, so the ACK that
+		 * retires the reply (remappr_link_tx_acked) is unambiguously its;
+		 * a reply waiting for a retry lets it through (reply_yields). */
 		if (rl_in_owner_slot(link, epoch_now, rl_input_owner(link))) {
 			int r = tx_input(link, now_us, out);
 
 			if (r < 0) {
 				return r;
 			}
+			link->ctrl_yielded = link->ctrl_pend_len > 0U;
 			acts |= r;
 		}
 	} else if (link->state == REMAPPR_LINK_LINKED &&
