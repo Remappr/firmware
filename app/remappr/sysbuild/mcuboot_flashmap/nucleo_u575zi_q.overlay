@@ -55,3 +55,25 @@
 		};
 	};
 };
+
+/* The last 1 KiB of SRAM survives a reset and is linked by nobody: the ROM-jump
+ * marker of the st-rom-stm32u5 update route (firmware update plan, phase 1a).
+ * The application carves the same block (boards/nucleo_u575zi_q_keyboard.overlay), so the
+ * marker crosses its boot untouched. KEEP THE TWO IN SYNC. */
+&sram0 {
+	reg = <0x20000000 DT_SIZE_K(767)>; /* 768 KiB less the retained block */
+};
+
+/ {
+	sram@200bfc00 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x200bfc00 DT_SIZE_K(1)>;
+		zephyr,memory-region = "RetainedMem";
+		status = "okay";
+
+		retainedmem {
+			compatible = "zephyr,retained-ram";
+			status = "okay";
+		};
+	};
+};

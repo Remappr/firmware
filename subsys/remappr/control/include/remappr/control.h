@@ -76,6 +76,14 @@ enum remappr_control_cmd {
 	 * LE in knob-id order (enum remappr_link_profile_knob). */
 	REMAPPR_CMD_GET_LINK_LIMITS     = 0x09,
 
+	/* Firmware update routes (firmware update plan, phase 1a). FW_GET_INFO:
+	 * open read, 0xE2/UCH-only, every image; arg u16 offset, data { u16 total,
+	 * the record list from that offset } (remappr/bootloader.h). ENTER_BOOTLOADER:
+	 * owner-sealed + mutating; arg u8 route index + "DFU!"; replies OK, then
+	 * reboots into that route ~200 ms later. ERR_CMD without CONFIG_REMAPPR_BOOTLOADER. */
+	REMAPPR_CMD_FW_GET_INFO         = 0x0A,
+	REMAPPR_CMD_ENTER_BOOTLOADER    = 0x0B,
+
 	REMAPPR_CMD_WRITE_CONFIG_BEGIN = 0x10,
 	REMAPPR_CMD_WRITE_CONFIG_CHUNK = 0x11,
 	REMAPPR_CMD_VALIDATE_CONFIG    = 0x12,

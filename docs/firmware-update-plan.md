@@ -65,8 +65,8 @@ Other facts that shape the design:
 - **No image transfer exists anywhere.** No image enables mcumgr/SMP; the SPI
   link's `FW_BEGIN..FW_ABORT` / `FW_STATUS` (`spi_link.h:154`) are reserved and
   stubbed "not yet implemented" on the coprocessor (`spi_host.c:313`).
-- `lib/ota` and `subsys/remappr/ota` still exist, but no image builds them now
-  that the `cluster_node` simulation is the `app/remappr` sim preset.
+- `lib/ota` and `subsys/remappr/ota` still exist; only the `app/remappr` sim
+  preset (the former `cluster_node` simulation) uses them.
 - `subsys/remappr/bootloader` (#165) already reboots into a board's bootloader
   the way its `remappr,bootloader-entry` node says: write a retained marker,
   and/or pull a reset GPIO. Only the stick declares the node.
