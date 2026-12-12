@@ -17,9 +17,9 @@
  *     macros below let a Kconfig-aware consumer BUILD_ASSERT that equivalence.
  *
  * Pure C (no Zephyr): defaults are literals here; a consumer maps the resolved
- * knobs onto its subsystem (node_bus seeds the election cadence from them). The
- * knob set is append-only — new knobs (BLE conn interval, coalescing window,
- * ...) get added here and default to today's values. The 2.4 GHz radio knobs
+ * knobs onto its subsystem (node_bus seeds the election cadence from them; the
+ * BLE glue takes the host link mode). The knob set is append-only — new knobs
+ * get added here and default to today's values. The 2.4 GHz radio knobs
  * (keepalive, beacon loss, repeats, auto-pair) live in TBL_RADIO instead
  * (remappr/radio_settings.h): they are per-device settings, not presets.
  *
@@ -62,6 +62,13 @@ enum remappr_power_tier {
 	REMAPPR_POWER_TIER_WIRED = 1, /* charging / wired only (gaming) */
 };
 
+/** BLE host link mode (link speed plan S6). Every base profile is BATTERY;
+ *  FAST is only ever an override, so it works on battery too. */
+enum remappr_ble_host_mode {
+	REMAPPR_BLE_HOST_MODE_BATTERY = 0, /* 7.5-15 ms, latency 30 (the build's PREF values) */
+	REMAPPR_BLE_HOST_MODE_FAST    = 1, /* 7.5 ms, latency 0 (gaming) */
+};
+
 /** One overridable knob (an override record's target). Append-only. */
 enum remappr_link_profile_knob {
 	REMAPPR_LPK_USART_BAUD             = 0,
@@ -72,6 +79,7 @@ enum remappr_link_profile_knob {
 	REMAPPR_LPK_DEMOTION_DELAY_MS      = 5,
 	REMAPPR_LPK_HANDOVER_MIN_INTERVAL_MS = 6,
 	REMAPPR_LPK_POWER_TIER             = 7,
+	REMAPPR_LPK_BLE_HOST_MODE          = 8,
 	REMAPPR_LPK_COUNT
 };
 
@@ -86,6 +94,7 @@ struct remappr_link_profile {
 	uint16_t demotion_delay_ms;        /* voluntary demotion delay */
 	uint16_t handover_min_interval_ms; /* min spacing between handovers */
 	uint8_t  power_tier;               /* enum remappr_power_tier */
+	uint8_t  ble_host_mode;            /* enum remappr_ble_host_mode */
 };
 
 /** One per-knob override record decoded from TBL_LINK_PROFILE. */

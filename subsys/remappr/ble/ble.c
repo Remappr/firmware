@@ -315,6 +315,8 @@ static struct k_spinlock ble_lock;
  * them all when the host turned one off (audit 2026-11 #64). */
 static atomic_t notif_mask;
 static bool initialised;
+/* Host link mode (link speed plan S6): 1 = fast. */
+static atomic_t host_fast;
 
 /* A fresh reference to the active link, or NULL. Caller must bt_conn_unref(). */
 static struct bt_conn *active_conn_ref(void)
@@ -683,13 +685,43 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	LOG_INF("disconnected (slot %u, reason %u)", slot, reason);
 }
 
+/* Ask the host for the mode's connection parameters. The glue owns this
+ * request (CONFIG_BT_GAP_AUTO_UPDATE_CONN_PARAMS is off): the stack's own
+ * request 5 s after connecting would put a fast link back on battery. */
+static void request_conn_params(struct bt_conn *conn)
+{
+	static const struct bt_le_conn_param battery = BT_LE_CONN_PARAM_INIT(
+		CONFIG_BT_PERIPHERAL_PREF_MIN_INT, CONFIG_BT_PERIPHERAL_PREF_MAX_INT,
+		CONFIG_BT_PERIPHERAL_PREF_LATENCY, CONFIG_BT_PERIPHERAL_PREF_TIMEOUT);
+	static const struct bt_le_conn_param fast = BT_LE_CONN_PARAM_INIT(
+		6, 6, 0, CONFIG_BT_PERIPHERAL_PREF_TIMEOUT); /* 7.5 ms, latency 0 */
+	const bool f = atomic_get(&host_fast) != 0;
+	int err = bt_conn_le_param_update(conn, f ? &fast : &battery);
+
+	if (err) {
+		LOG_WRN("conn param request (%s) failed (%d)", f ? "fast" : "battery", err);
+	}
+}
+
 static void security_changed(struct bt_conn *conn, bt_security_t level,
 			     enum bt_security_err err)
 {
 	if (err) {
 		LOG_WRN("security failed (level %u, err %d)", level, err);
-	} else {
-		LOG_DBG("security level %u", level);
+		return;
+	}
+	LOG_DBG("security level %u", level);
+	if (!peer_conn(conn)) {
+		request_conn_params(conn);
+	}
+}
+
+static void le_param_updated(struct bt_conn *conn, uint16_t interval, uint16_t latency,
+			     uint16_t timeout)
+{
+	if (!peer_conn(conn)) {
+		LOG_INF("host link: interval %u x 1.25 ms, latency %u, timeout %u x 10 ms",
+			interval, latency, timeout);
 	}
 }
 
@@ -697,7 +729,25 @@ BT_CONN_CB_DEFINE(conn_callbacks) = {
 	.connected = connected,
 	.disconnected = disconnected,
 	.security_changed = security_changed,
+	.le_param_updated = le_param_updated,
 };
+
+void remappr_ble_set_host_fast(bool fast)
+{
+	if (atomic_set(&host_fast, fast ? 1 : 0) == (fast ? 1 : 0)) {
+		return; /* unchanged: the live link already asked for it */
+	}
+
+	struct bt_conn *c = active_conn_ref();
+
+	if (c != NULL) {
+		if (bt_conn_get_security(c) >= BT_SECURITY_L2) {
+			request_conn_params(c); /* else security_changed asks */
+		}
+		bt_conn_unref(c);
+	}
+	LOG_INF("host link mode: %s", fast ? "fast" : "battery");
+}
 
 static void pairing_complete(struct bt_conn *conn, bool bonded)
 {

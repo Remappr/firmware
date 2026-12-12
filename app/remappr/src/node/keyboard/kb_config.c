@@ -30,6 +30,9 @@
 #include <remappr/config_consumer.h> /* the keyboard's tables register as consumers */
 #include <remappr/behavior.h> /* engine pool element types (combo/macro/...) */
 #include <remappr/link_profile.h> /* §8 effective link knobs (N6) */
+#if defined(CONFIG_REMAPPR_BLE)
+#include <remappr/ble.h> /* S6 host link mode */
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_BATTERY)
 #include <remappr/battery_svc.h> /* §8.1 power-tier COMMIT enforcement (N6) */
 #endif
@@ -1094,6 +1097,26 @@ static void kb_apply_cluster_tables(const uint8_t *buf, size_t len)
 
 REMAPPR_CONFIG_CONSUMER_DEFINE(kb_tbl_cluster, NULL, kb_apply_cluster_tables);
 #endif /* CONFIG_REMAPPR_NODE_BUS */
+
+#if defined(CONFIG_REMAPPR_BLE)
+/* Link speed plan S6: the link profile's BLE host mode. Apart from the node
+ * bus's profile apply above: a BLE keyboard may have no node bus, and fast is
+ * not tied to the gaming profile's wired-power rule. No config, no
+ * TBL_LINK_PROFILE or a rejected one = battery (the decoder resets to it). */
+static void kb_apply_ble_host_mode(const uint8_t *buf, size_t len)
+{
+	struct remappr_link_profile p;
+	bool present;
+
+	remappr_link_profile_default(&p);
+	if (buf != NULL) {
+		(void)remappr_config_decode_link_profile(buf, len, &p, &present);
+	}
+	remappr_ble_set_host_fast(p.ble_host_mode == REMAPPR_BLE_HOST_MODE_FAST);
+}
+
+REMAPPR_CONFIG_CONSUMER_DEFINE(kb_tbl_ble_mode, NULL, kb_apply_ble_host_mode);
+#endif /* CONFIG_REMAPPR_BLE */
 
 /* The shared tables this image reads, checked by the same rules the mouse and
  * the joystick use (audit 2026-11 E #30), at the pool sizes it decodes into. */

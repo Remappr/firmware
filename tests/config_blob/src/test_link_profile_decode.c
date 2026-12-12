@@ -261,4 +261,37 @@ ZTEST(link_profile, test_power_tier_enforcement)
 	zassert_false(remappr_link_profile_power_ok(NULL, true), "NULL rejected");
 }
 
+/* Link speed plan S6: every base profile is BLE battery mode; fast is an
+ * override that stays usable on battery (balanced is ANY tier); 2 is refused. */
+ZTEST(link_profile, test_ble_host_mode_override)
+{
+	struct remappr_link_profile_override ovr = {
+		.knob = REMAPPR_LPK_BLE_HOST_MODE, .value = REMAPPR_BLE_HOST_MODE_FAST,
+	};
+	struct remappr_link_profile p;
+	struct bb b;
+	bool present = false;
+
+	for (uint8_t id = 0; id < REMAPPR_LINK_PROFILE_COUNT; id++) {
+		zassert_equal(remappr_link_profile_resolve(id, NULL, 0, &p, NULL),
+			      REMAPPR_LINK_PROFILE_OK);
+		zassert_equal(p.ble_host_mode, REMAPPR_BLE_HOST_MODE_BATTERY,
+			      "profile %u defaults to battery", id);
+	}
+
+	bb_init(&b);
+	bb_link_profile(&b, REMAPPR_LINK_PROFILE_BALANCED, &ovr, 1);
+	bb_finalize(&b, 1, 1, 1);
+	zassert_equal(remappr_config_decode_link_profile(b.buf, b.len, &p, &present),
+		      REMAPPR_CONFIG_OK);
+	zassert_true(present);
+	zassert_equal(p.ble_host_mode, REMAPPR_BLE_HOST_MODE_FAST);
+	zassert_true(remappr_link_profile_power_ok(&p, false), "fast allowed on battery");
+
+	ovr.value = 2;
+	zassert_equal(remappr_link_profile_resolve(REMAPPR_LINK_PROFILE_BALANCED, &ovr, 1,
+						   &p, NULL),
+		      REMAPPR_LINK_PROFILE_ERR_RANGE);
+}
+
 ZTEST_SUITE(link_profile, NULL, NULL, NULL, NULL, NULL);
