@@ -16,4 +16,52 @@ choice BOOTLOADER
 	default BOOTLOADER_MCUBOOT if REMAPPR_MCUBOOT && BOARD_NUCLEO_U575ZI_Q
 endchoice
 
+# Image class (firmware update plan, "Image class and keys"): one per preset,
+# set in its sysbuild_<preset>.conf. It picks the MCUboot signing key, one dev
+# key per class in keys/dev/. The app reports the same class in FW_GET_INFO,
+# derived from its own Kconfig; tools/fwpkg checks the two agree.
+choice REMAPPR_IMAGE_CLASS
+	prompt "Image class"
+	default REMAPPR_IMAGE_CLASS_NONE
+
+config REMAPPR_IMAGE_CLASS_NONE
+	bool "None (the sim preset)"
+config REMAPPR_IMAGE_CLASS_KEYBOARD
+	bool "Keyboard"
+config REMAPPR_IMAGE_CLASS_MOUSE
+	bool "Mouse"
+config REMAPPR_IMAGE_CLASS_JOYSTICK
+	bool "Joystick"
+config REMAPPR_IMAGE_CLASS_DONGLE
+	bool "Dongle"
+config REMAPPR_IMAGE_CLASS_COPROC
+	bool "Radio coprocessor"
+endchoice
+
+config REMAPPR_IMAGE_CLASS
+	string
+	default "keyboard" if REMAPPR_IMAGE_CLASS_KEYBOARD
+	default "mouse" if REMAPPR_IMAGE_CLASS_MOUSE
+	default "joystick" if REMAPPR_IMAGE_CLASS_JOYSTICK
+	default "dongle" if REMAPPR_IMAGE_CLASS_DONGLE
+	default "coproc" if REMAPPR_IMAGE_CLASS_COPROC
+	default ""
+
+if BOOTLOADER_MCUBOOT
+
+choice BOOT_SIGNATURE_TYPE
+	default BOOT_SIGNATURE_TYPE_ECDSA_P256 if !REMAPPR_IMAGE_CLASS_NONE
+endchoice
+
+# Dev keys only: release signing never uses them (plan, "Releases").
+config BOOT_SIGNATURE_KEY_FILE
+	string
+	default "$(APP_DIR)/../../keys/dev/keyboard.pem" if REMAPPR_IMAGE_CLASS_KEYBOARD
+	default "$(APP_DIR)/../../keys/dev/mouse.pem" if REMAPPR_IMAGE_CLASS_MOUSE
+	default "$(APP_DIR)/../../keys/dev/joystick.pem" if REMAPPR_IMAGE_CLASS_JOYSTICK
+	default "$(APP_DIR)/../../keys/dev/dongle.pem" if REMAPPR_IMAGE_CLASS_DONGLE
+	default "$(APP_DIR)/../../keys/dev/coproc.pem" if REMAPPR_IMAGE_CLASS_COPROC
+
+endif
+
 source "share/sysbuild/Kconfig"

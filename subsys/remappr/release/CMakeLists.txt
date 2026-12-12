@@ -110,30 +110,36 @@ function(_remappr_release_check_key what raw)
     message(FATAL_ERROR "${_rel_tag}: ${what} ${path} does not exist. ${how}")
   endif()
 
-  # A key inside this repository is a committed key, or one a commit can pick up.
-  string(FIND "${path}/" "${_rel_module_dir}/" in_repo)
-  if(in_repo EQUAL 0)
-    message(FATAL_ERROR
-      "${_rel_tag}: ${what} ${path} is inside the firmware repository. Keep "
-      "signing keys out of the tree. ${how}")
-  endif()
-
-  # MCUboot's root-*.pem / enc-*.pem are published: anyone can sign with them.
+  # Published development keys: this repo's keys/dev/ (the default of every
+  # MCUboot build) and MCUboot's root-*.pem / enc-*.pem. Anyone can sign with them.
+  set(dev_dirs "${_rel_module_dir}/keys/dev")
   if(DEFINED ZEPHYR_MCUBOOT_MODULE_DIR)
     get_filename_component(mcuboot_dir "${ZEPHYR_MCUBOOT_MODULE_DIR}" REALPATH)
-    string(FIND "${path}/" "${mcuboot_dir}/" in_mcuboot)
-    if(in_mcuboot EQUAL 0)
+    list(APPEND dev_dirs "${mcuboot_dir}")
+  endif()
+  foreach(dev_dir ${dev_dirs})
+    string(FIND "${path}/" "${dev_dir}/" in_dev)
+    if(in_dev EQUAL 0)
       if(CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY)
         message(WARNING
-          "${_rel_tag}: ${what} is MCUboot's development key ${path} "
+          "${_rel_tag}: ${what} is the development key ${path} "
           "(CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y). Anyone can sign images for "
           "this bootloader. Compile check only: do not ship this image.")
         return()
       endif()
       message(FATAL_ERROR
-        "${_rel_tag}: ${what} is MCUboot's development key ${path}. Anyone can "
+        "${_rel_tag}: ${what} is the development key ${path}. Anyone can "
         "sign images with it. ${how}")
     endif()
+  endforeach()
+
+  # Any other key inside this repository is a committed key, or one a commit
+  # can pick up.
+  string(FIND "${path}/" "${_rel_module_dir}/" in_repo)
+  if(in_repo EQUAL 0)
+    message(FATAL_ERROR
+      "${_rel_tag}: ${what} ${path} is inside the firmware repository. Keep "
+      "signing keys out of the tree. ${how}")
   endif()
   message(STATUS "${_rel_tag}: ${what}: ${path}")
 endfunction()
