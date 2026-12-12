@@ -60,6 +60,9 @@ void rl_poll_open(struct remappr_link *link, uint32_t now_us);
 /* The radio is back on receive this many keyboard-slot spacings before a
  * beacon while a poll window holds it transmitting. */
 #define REMAPPR_LINK_PTX_GUARD_SLOTS 2U
+/* While polling, the receiver waits for the beacon of one dwell in this many
+ * (link speed plan S2); across the other dwell starts the polls go on. */
+#define REMAPPR_LINK_POLL_BEACON_EVERY 4U
 bool rl_ptx_hold_ok(const struct remappr_link *link, uint32_t now_us);
 void rl_poll_expire(struct remappr_link *link, uint32_t now_us);
 /* Fold the queued keyboard states into the newest one, which goes on the air.
