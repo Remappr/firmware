@@ -34,10 +34,10 @@ config REMAPPR_CONTROL_AUTH_WIRED
 if REMAPPR_RELEASE
 
 config REMAPPR_RELEASE_ALLOW_DEV_KEY
-	bool "Allow the MCUboot development key (compile checks only)"
+	bool "Allow a development key (compile checks only)"
 	help
-	  Lets a release-profile build sign with MCUboot's published
-	  development key, with a warning instead of an error. Only for
+	  Lets a release-profile build sign with a published development key
+	  (this repo's keys/dev/, the default, or MCUboot's own), with a warning instead of an error. Only for
 	  compile-checking the release profile where no real key exists (the
 	  twister build scenarios). Anyone can sign an image with that key, so
 	  an image built this way must never be shipped.

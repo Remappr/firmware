@@ -102,10 +102,10 @@ jobs:
           python-version: "3.12"
 
       - name: Install
-        run: pip install ruff pytest cryptography pyelftools pyyaml
+        run: pip install ruff pytest cryptography pyelftools pyyaml intelhex
 
       - name: Lint
-        run: ruff check tools/control_cli tools/behaviors
+        run: ruff check tools/control_cli tools/behaviors tools/fwpkg
 
       - name: Tests
         working-directory: tools/control_cli
@@ -116,6 +116,9 @@ jobs:
 
       - name: CI gate tests (size budget, symbol absence)
         run: python -m pytest -q tools/ci/tests
+
+      - name: Firmware package tests
+        run: python -m pytest -q tools/fwpkg/tests
 
   format-check:
     # Non-blocking: reports clang-format diffs on the repo's own C sources so
