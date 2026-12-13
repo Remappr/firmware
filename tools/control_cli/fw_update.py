@@ -300,22 +300,28 @@ def _run(args: list[str], what: str) -> subprocess.CompletedProcess:
 
 
 class UsbBootBackend:
-    """A bootloader found on USB by vendor/product id, told apart by its serial."""
+    """A bootloader found on USB by vendor/product id, told apart by its serial.
+    Read from sysfs: the serial is world-readable there, while reading it
+    through libusb needs write access to the device node."""
 
     level = 1  # C
+    SYSFS = "/sys/bus/usb/devices"
 
     def sight(self, usb_ids) -> list[dict]:
-        import usb.core
-        import usb.util
+        def attr(dev: str, name: str) -> str | None:
+            try:
+                with open(os.path.join(dev, name)) as f:
+                    return f.read().strip()
+            except OSError:
+                return None
 
+        want = {(vid, pid) for vid, pid in usb_ids}
         found = []
-        for vid, pid in usb_ids:
-            for dev in usb.core.find(find_all=True, idVendor=vid, idProduct=pid) or []:
-                try:
-                    serial = usb.util.get_string(dev, dev.iSerialNumber)
-                except (usb.core.USBError, ValueError):
-                    serial = None
-                found.append({"kind": self.kind, "serial": serial, "usb_id": [vid, pid]})
+        for dev in glob.glob(os.path.join(self.SYSFS, "*")):
+            vid, pid = attr(dev, "idVendor"), attr(dev, "idProduct")
+            if vid and pid and (int(vid, 16), int(pid, 16)) in want:
+                found.append({"kind": self.kind, "serial": attr(dev, "serial"),
+                              "usb_id": [int(vid, 16), int(pid, 16)]})
         return found
 
 
@@ -473,7 +479,7 @@ def wait_unit(open_ctrl, unit: str, timeout_s: float = RECONNECT_S):
     last = None
     while time.monotonic() < end:
         try:
-            ctrl = open_ctrl()
+            ctrl = open_ctrl(unit)
         except (ControlError, OSError) as e:
             last = e
             time.sleep(0.5)
