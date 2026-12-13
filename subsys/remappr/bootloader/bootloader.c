@@ -21,7 +21,7 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/reboot.h>
 #include <zephyr/sys/util.h>
-#if defined(CONFIG_SOC_SERIES_NRF52X)
+#if defined(CONFIG_SOC_SERIES_NRF52)
 #include <soc.h> /* NRF_FICR: the stick's bootloader serial */
 #endif
 
@@ -400,7 +400,7 @@ static size_t boot_serial(uint8_t fmt, const uint8_t *uid, ssize_t uid_len, char
 		return put_hex(sys_get_be32(&uid[8]) + sys_get_be32(uid), 8, out) +
 		       put_hex(sys_get_be32(&uid[4]) >> 16, 4, &out[8]);
 	case SERIAL_NORDIC_DEVICEADDR:
-#if defined(CONFIG_SOC_SERIES_NRF52X)
+#if defined(CONFIG_SOC_SERIES_NRF52)
 		return put_hex((NRF_FICR->DEVICEADDR[1] | 0xC000U) & 0xFFFFU, 4, out) +
 		       put_hex(NRF_FICR->DEVICEADDR[0], 8, &out[4]);
 #else

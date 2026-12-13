@@ -108,7 +108,7 @@ def dev(node, tmp_path, monkeypatch):
 
 
 def opener(node):
-    return lambda: rl.Link(backend=node)
+    return lambda _unit=None: rl.Link(backend=node)
 
 
 # An image whose MCUboot header says 2.0.0 (bytes 20..23), what apply swaps in.
@@ -311,3 +311,41 @@ def test_route_choice_prefers_level_a(node, dev):
     assert fw_update.pick_route(info, ["usb-dfuse", "remappr-slot"], "usb-dfuse")["index"] == 0
     with pytest.raises(ControlError, match="no route"):
         fw_update.pick_route(info, ["uf2"], None)
+
+
+def test_usb_bootloaders_are_read_from_sysfs(tmp_path, monkeypatch):
+    """The serial comes from sysfs, which needs no access to the device node."""
+    for name, vid, pid, sn in (("1-1", "0483", "df11", "203731583936"),
+                               ("1-2", "1915", "521f", "C8C31DCD4C2D"),
+                               ("1-3", "046d", "c52b", "X")):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "idVendor").write_text(vid + "\n")
+        (d / "idProduct").write_text(pid + "\n")
+        (d / "serial").write_text(sn + "\n")
+    monkeypatch.setattr(fw_update.UsbBootBackend, "SYSFS", str(tmp_path))
+    got = fw_update.NordicDfuBackend().sight([(0x1915, 0x521F)])
+    assert got == [{"kind": "nordic-dfu", "serial": "C8C31DCD4C2D", "usb_id": [0x1915, 0x521F]}]
+
+
+def test_reopen_finds_the_unit_among_several(monkeypatch):
+    """`recover` brings a dongle back while a node is attached: the reopen
+    tries every control interface, not the one a WANT picks."""
+    import control_cli as cc
+
+    class FakeLink:
+        def __init__(self, backend):
+            self.unit, self.closed = backend, False
+
+        def close(self):
+            self.closed = True
+
+    opened = []
+    monkeypatch.setattr(cc, "list_control_interfaces", lambda vid: ["node", "dongle"])
+    monkeypatch.setattr(cc, "open_interface", lambda ci: ci)
+    monkeypatch.setattr(cc, "Link", lambda backend: opened.append(FakeLink(backend)) or opened[-1])
+    monkeypatch.setattr(cc.fw_update, "read_info", lambda c: {"unit": c.unit})
+    assert cc._open_unit(0x1209, "dongle").unit == "dongle"
+    assert opened[0].closed and not opened[1].closed
+    with pytest.raises(ControlError, match="not among"):
+        cc._open_unit(0x1209, "gone")
