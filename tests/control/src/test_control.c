@@ -3775,6 +3775,8 @@ ZTEST(control, test_relay_timing_verb)
 
 /* ---- firmware update routes (firmware update plan, phase 1a) ------------- */
 
+#include <stdio.h>
+#include <zephyr/drivers/hwinfo.h>
 #include <remappr/bootloader.h>
 
 /* FW_GET_INFO: the record list, read in pages; app.overlay declares one route
@@ -3810,9 +3812,23 @@ ZTEST(control, test_fw_get_info_lists_identity_and_routes)
 	bool route_seen = false;
 	bool hash_seen = false;
 	bool source_seen = false;
+	bool serial_seen = false;
+	uint8_t uid[8];
+	char hex[17];
+	const ssize_t uid_len = hwinfo_get_device_id(uid, sizeof(uid));
 
+	for (ssize_t i = 0; i < uid_len; i++) {
+		snprintf(&hex[2 * i], 3, "%02X", uid[i]);
+	}
 	zassert_equal(all[0], REMAPPR_FW_INFO_CLASS, "class record first");
 	for (size_t o = 0; o + 2U <= total; o += 2U + all[o + 1]) {
+		if (all[o] == REMAPPR_FW_INFO_BOOT_SERIAL) {
+			zassert_equal(all[o + 2], 0, "the serial of route 0");
+			zassert_equal(all[o + 1], 1 + 2 * uid_len, "hwinfo in hex");
+			zassert_mem_equal(&all[o + 3], hex, 2 * uid_len, "uppercase hex of hwinfo");
+			serial_seen = true;
+			continue;
+		}
 		if (all[o] == REMAPPR_FW_INFO_HW_HASH) {
 			zassert_equal(all[o + 1], 32, "hash record is 32 bytes");
 			zassert_equal(all[o + 2], 0x00, "hash byte 0");
@@ -3843,6 +3859,7 @@ ZTEST(control, test_fw_get_info_lists_identity_and_routes)
 	}
 	zassert_true(route_seen, "the overlay's route is listed");
 	zassert_true(hash_seen && source_seen, "the build identity is listed");
+	zassert_true(serial_seen, "the route's bootloader serial is listed");
 
 	/* Past the end: refused. */
 	const uint8_t past[2] = {(uint8_t)(total + 1U), (uint8_t)((total + 1U) >> 8)};
