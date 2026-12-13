@@ -1,0 +1,7 @@
+tests:
+  remappr.fw_slot:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr bootloader dfu

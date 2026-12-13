@@ -104,6 +104,18 @@ enum remappr_control_cmd {
 	 * via remappr_control_set_unpair(); otherwise reports ERR_CMD. No args. */
 	REMAPPR_CMD_UNPAIR_RADIO       = 0x18,
 
+	/* remappr-slot update transfer (firmware update plan, phase 2;
+	 * remappr/bootloader.h enum remappr_fw_op). FW_BEGIN, FW_APPLY and FW_CONFIRM
+	 * are owner-sealed + mutating; FW_WRITE, FW_STATUS and FW_ABORT are open (the
+	 * MCUboot signature is the integrity check). ERR_CMD without
+	 * CONFIG_REMAPPR_FW_SLOT. */
+	REMAPPR_CMD_FW_BEGIN           = 0x19,
+	REMAPPR_CMD_FW_WRITE           = 0x1A,
+	REMAPPR_CMD_FW_STATUS          = 0x1B,
+	REMAPPR_CMD_FW_APPLY           = 0x1C,
+	REMAPPR_CMD_FW_CONFIRM         = 0x1D,
+	REMAPPR_CMD_FW_ABORT           = 0x1E,
+
 	/* BLE multi-host profile slots (§13, M6). Available only when a profile
 	 * manager is wired via remappr_control_set_profiles(); otherwise these
 	 * report REMAPPR_CTRL_ERR_CMD like any unknown command. */

@@ -663,6 +663,25 @@ static uint8_t h_enter_bootloader(const uint8_t *arg, uint16_t arg_len)
 }
 #endif
 
+#if defined(CONFIG_REMAPPR_FW_SLOT)
+/* The FW verbs (phase 2): the reply rides with a refusal too (FW_WRITE's
+ * resume point, FW_APPLY's reason). */
+static uint8_t h_fw(uint8_t cmd, const uint8_t *arg, uint16_t arg_len, uint8_t *data,
+		    size_t dcap, uint16_t *dlen)
+{
+	size_t n = 0;
+	int err = remappr_fw_cmd((enum remappr_fw_op)(cmd - REMAPPR_CMD_FW_BEGIN), arg, arg_len,
+				 data, dcap, &n);
+
+	*dlen = (uint16_t)n;
+	return err == 0 ? REMAPPR_CTRL_OK
+	       : err == -EINVAL ? REMAPPR_CTRL_ERR_ARG
+				: REMAPPR_CTRL_ERR_STATE;
+}
+BUILD_ASSERT(REMAPPR_CMD_FW_ABORT - REMAPPR_CMD_FW_BEGIN == REMAPPR_FW_OP_ABORT,
+	     "FW verb numbers follow enum remappr_fw_op");
+#endif
+
 /* GET_CAPABILITIES: a u32 bitmask of the optional verbs this node serves, so
  * the app probes once instead of trial-and-erroring each command. CONFIG is
  * always set (the store is mandatory); the rest mirror the wired handlers. */
@@ -1128,6 +1147,11 @@ static bool cmd_open_plaintext(uint8_t cmd)
 #endif
 #ifdef CONFIG_REMAPPR_REPORT_RATE
 	case REMAPPR_CMD_GET_RATE_LIMITS: /* open read; SET_REPORT_RATE stays sealed */
+#endif
+#if defined(CONFIG_REMAPPR_FW_SLOT)
+	case REMAPPR_CMD_FW_WRITE: /* chunks: the MCUboot signature checks them */
+	case REMAPPR_CMD_FW_STATUS:
+	case REMAPPR_CMD_FW_ABORT:
 #endif
 	case REMAPPR_CMD_CONTROL_AUTH_BEGIN:
 	case REMAPPR_CMD_CONTROL_AUTH_FINISH:
@@ -1639,6 +1663,15 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		MV(REMAPPR_CMD_FW_GET_INFO, 0, 2);
 		MV(REMAPPR_CMD_ENTER_BOOTLOADER, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
 		   REMAPPR_FW_ENTER_ARG_LEN);
+#endif
+#if defined(CONFIG_REMAPPR_FW_SLOT)
+		MV(REMAPPR_CMD_FW_BEGIN, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+		   REMAPPR_FW_BEGIN_ARG_LEN);
+		MV(REMAPPR_CMD_FW_WRITE, REMAPPR_VFLAG_MUT, 5);
+		MV(REMAPPR_CMD_FW_STATUS, 0, 0);
+		MV(REMAPPR_CMD_FW_APPLY, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
+		MV(REMAPPR_CMD_FW_CONFIRM, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
+		MV(REMAPPR_CMD_FW_ABORT, REMAPPR_VFLAG_MUT, 0);
 #endif
 		MV(REMAPPR_CMD_WRITE_CONFIG_BEGIN, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
 		MV(REMAPPR_CMD_WRITE_CONFIG_CHUNK, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
@@ -2177,6 +2210,16 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 		status = h_enter_bootloader(arg, arg_len);
 		break;
 #endif
+#if defined(CONFIG_REMAPPR_FW_SLOT)
+	case REMAPPR_CMD_FW_BEGIN:
+	case REMAPPR_CMD_FW_WRITE:
+	case REMAPPR_CMD_FW_STATUS:
+	case REMAPPR_CMD_FW_APPLY:
+	case REMAPPR_CMD_FW_CONFIRM:
+	case REMAPPR_CMD_FW_ABORT:
+		status = h_fw(cmd, arg, arg_len, data, dcap, &dlen);
+		break;
+#endif
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	case REMAPPR_CMD_GET_DIAGNOSTICS:
 		status = h_diagnostics(c, data, dcap, &dlen);
@@ -2382,6 +2425,14 @@ static bool uni_legacy_pair(uint8_t ns, uint8_t cmd)
 		case REMAPPR_CMD_UNPAIR_RADIO:
 #if defined(CONFIG_REMAPPR_BOOTLOADER)
 		case REMAPPR_CMD_ENTER_BOOTLOADER:
+#endif
+#if defined(CONFIG_REMAPPR_FW_SLOT)
+		case REMAPPR_CMD_FW_BEGIN:
+		case REMAPPR_CMD_FW_WRITE:
+		case REMAPPR_CMD_FW_STATUS:
+		case REMAPPR_CMD_FW_APPLY:
+		case REMAPPR_CMD_FW_CONFIRM:
+		case REMAPPR_CMD_FW_ABORT:
 #endif
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 		case REMAPPR_CMD_GET_DIAGNOSTICS:

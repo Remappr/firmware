@@ -154,6 +154,14 @@ from remappr_proto import (
     FW_INFO_ROUTE,
     FW_INFO_HW_HASH,
     FW_INFO_SOURCE,
+    FW_INFO_SLOT,
+    FW_INFO_UPDATE,
+    FW_SLOT_F_CONFIRMED,
+    FW_SLOT_F_TEST,
+    FW_SLOT_F_PENDING,
+    FW_SLOT_F_SLOT1,
+    UPDATE_CHECK_USB,
+    UPDATE_CHECK_APP,
     FW_CLASSES,
     FW_ROUTE_KINDS,
     FW_MANUAL_ENTRY,
@@ -465,6 +473,21 @@ def cmd_fw_info(ctrl: Control, short_id: int = 0) -> None:
             print(f"  hw hash     : {v.hex()}")
         elif t == FW_INFO_SOURCE:
             print(f"  source      : {v.decode(errors='replace')}")
+        elif t == FW_INFO_SLOT:
+            s0, s1 = struct.unpack("<BBH", v[1:5]), struct.unpack("<BBH", v[5:9])
+            flags, cap = v[9], struct.unpack("<I", v[10:14])[0]
+            state = [n for b, n in ((FW_SLOT_F_CONFIRMED, "confirmed"), (FW_SLOT_F_TEST, "TEST"),
+                                    (FW_SLOT_F_PENDING, "swap pending")) if flags & b]
+            other = "%d.%d.%d" % s1 if flags & FW_SLOT_F_SLOT1 else "empty"
+            print(f"  slots       : running {'%d.%d.%d' % s0} ({', '.join(state) or '-'}),"
+                  f" slot 1 {other}, max {cap} B")
+        elif t == FW_INFO_UPDATE:
+            cs, checks, route, dflt = struct.unpack("<HBBB", v[:5])
+            names = [n for b, n in ((UPDATE_CHECK_USB, "usb"), (UPDATE_CHECK_APP, "app"))
+                     if checks & b]
+            r = "first software" if route == 0xFF else str(route)
+            print(f"  update      : confirm within {cs} s on {'+'.join(names) or 'boot'},"
+                  f" bootloader key -> route {r} (defaults mask 0x{dflt:02x})")
         else:
             print(f"  record 0x{t:02x}  : {v.hex()}")
 

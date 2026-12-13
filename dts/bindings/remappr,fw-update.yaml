@@ -19,3 +19,12 @@ properties:
     type: phandles
     required: true
     description: remappr,fw-route nodes, first = preferred.
+
+  confirm-checks:
+    type: string-array
+    enum: ["usb", "app"]
+    description: |
+      What a new image waits for before it confirms itself (remappr-slot,
+      firmware update plan phase 2): "usb", a host configured it over USB;
+      "app", the host sent FW_CONFIRM. Without the property, "app". A
+      config's TBL_UPDATE overrides it.
