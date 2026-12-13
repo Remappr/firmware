@@ -1013,8 +1013,10 @@ product hand overlays are deleted; bench fixtures stay.
    - Backends in `control_cli` drive `dfu-util` (`usb-dfuse`, the package's
      `full.bin` at its load address) and `nrfutil` (`nordic-dfu`, fwpkg's
      zip), and copy a UF2 onto its drive. The app speaks the protocols itself
-     (phase 6). Bootloaders are found with pyusb by the route's USB id, UF2
-     drives by `INFO_UF2.TXT`.
+     (phase 6). Bootloaders are found by the route's USB id and serial in
+     sysfs (`/sys/bus/usb/devices/*`), UF2 drives by `INFO_UF2.TXT`. Changed
+     from pyusb at the HIL: pyusb needs write access to read the serial
+     string.
    - `update` takes the best level the unit has (`remappr-slot` first);
      `--route` forces one. After a bootloader write the host reconnects,
      checks the version and the config. Without a reported serial it takes
@@ -1028,6 +1030,18 @@ product hand overlays are deleted; bench fixtures stay.
    - `update-dongle` is now `update --route nordic-dfu` for the dongle,
      entered with COMMON `ENTER_BOOTLOADER`.
    - `uf2` has no board on the bench: unit tests only, its HIL is owed.
+   - HIL 2026-12-13, automatic cases pass: the U5A5 reports BOOT_SERIAL
+     `203731583936`, the ST ROM's; `usb-dfuse` entered from software found
+     the ROM by serial and wrote 341 KB in 21.5 s, config intact;
+     `--previous` put the older package back; the stick's `update-dongle`
+     wrote 102 KB in 5.9 s, config intact, and its reported serial matches
+     its bootloader's. Found there: `CONFIG_SOC_SERIES_NRF52X` does not
+     exist (`CONFIG_SOC_SERIES_NRF52`), so the stick's serial was compiled
+     out; and the pyusb change above. Manual entry then `recover`, all
+     pass: the U5A5 with BOOT0 (PH3) high at reset, twice, and the stick
+     with its reset button. Found there: `recover` reopened the unit by
+     kind, so with a node attached it never found the dongle; it now tries
+     every control interface for the unit's id.
 4. **MCUboot on the nRF52840 images** (mouse, coprocessor, stick per D2): new
    partition maps, one probe reflash per bench board; MCUboot's DFU mode per
    D10b, with its size measured. HIL on the mouse and the stick.
