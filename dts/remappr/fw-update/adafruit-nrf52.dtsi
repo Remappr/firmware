@@ -15,6 +15,7 @@
 	adafruit_nrf52: fw-route-adafruit-nrf52 {
 		compatible = "remappr,fw-route";
 		kind = "uf2";
+		usb-serial = "hwinfo";
 		entry-retained-mem = <&gpregret1>;
 		entry-value = <0x57>;
 		manual-entry = "double-tap-reset";

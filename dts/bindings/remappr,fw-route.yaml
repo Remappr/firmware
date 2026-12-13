@@ -76,3 +76,17 @@ properties:
     description: |
       How a person enters the bootloader by hand; the app turns it into
       instructions. The order is the wire enum (index + 1; 0 = none).
+
+  usb-serial:
+    type: string
+    enum:
+      - "hwinfo"
+      - "st-uid96"
+      - "nordic-deviceaddr"
+    description: |
+      How the bootloader makes its USB serial from the chip, so the device
+      can report it (FW_GET_INFO BOOT_SERIAL) and the host can tell which
+      unit a bootloader belongs to: "hwinfo", the hwinfo device id in
+      uppercase hex; "st-uid96", the ST ROM's hex8(UID word 0 + word 2) then
+      the top 4 hex digits of word 1; "nordic-deviceaddr", the nRF5 SDK's
+      hex4(FICR DEVICEADDR[1] | 0xC000) then hex8(DEVICEADDR[0]).

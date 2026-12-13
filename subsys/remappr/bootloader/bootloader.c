@@ -18,8 +18,12 @@
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/reboot.h>
 #include <zephyr/sys/util.h>
+#if defined(CONFIG_SOC_SERIES_NRF52X)
+#include <soc.h> /* NRF_FICR: the stick's bootloader serial */
+#endif
 
 #if __has_include(<app_version.h>)
 #include <app_version.h>
@@ -50,6 +54,7 @@ struct route {
 	uint8_t marker_value;
 	struct gpio_dt_spec reset_pin; /* .port NULL: none */
 	uint32_t rom_jump;             /* 0: none */
+	uint8_t usb_serial;            /* usb-serial enum index + 1; 0: none */
 	struct remappr_fw_route_info info;
 };
 
@@ -74,6 +79,8 @@ struct route {
 		.marker_value = DT_PROP_OR(n, entry_value, 0),                             \
 		.reset_pin = GPIO_DT_SPEC_GET_OR(n, entry_reset_gpios, {0}),               \
 		.rom_jump = DT_PROP_OR(n, entry_rom_jump, 0),                              \
+		.usb_serial = COND_CODE_1(DT_NODE_HAS_PROP(n, usb_serial),                 \
+			(DT_ENUM_IDX(n, usb_serial) + 1U), (0U)),                          \
 		.info = {                                                                  \
 			.kind = DT_ENUM_IDX(n, kind) + 1U,                                 \
 			.flags = (ROUTE_SOFTWARE(n) ? REMAPPR_FW_ROUTE_F_SOFTWARE : 0U) |  \
@@ -356,6 +363,54 @@ SYS_INIT(rom_jump_check, POST_KERNEL, CONFIG_REMAPPR_BOOTLOADER_ROM_JUMP_INIT_PR
 
 /* ---- FW_GET_INFO --------------------------------------------------------- */
 
+/* fw-route usb-serial, enum index + 1. */
+#define SERIAL_HWINFO            1U
+#define SERIAL_ST_UID96          2U
+#define SERIAL_NORDIC_DEVICEADDR 3U
+
+/* @p digits uppercase hex digits of @p v into @p out (no snprintf: it would add
+ * the formatter to images that have none). @return @p digits. */
+static size_t put_hex(uint32_t v, size_t digits, char *out)
+{
+	for (size_t i = 0; i < digits; i++) {
+		out[i] = "0123456789ABCDEF"[(v >> (4U * (digits - 1U - i))) & 0xFU];
+	}
+	return digits;
+}
+
+/* The serial route bootloader @p fmt shows for this chip into @p out (>= 16 B,
+ * not terminated). @return its length, or 0 when this chip cannot make it. */
+static size_t boot_serial(uint8_t fmt, const uint8_t *uid, ssize_t uid_len, char *out)
+{
+	switch (fmt) {
+	case SERIAL_HWINFO: {
+		size_t n = 0;
+
+		for (ssize_t i = 0; i < uid_len && i < 8; i++) {
+			n += put_hex(uid[i], 2, &out[n]);
+		}
+		return n;
+	}
+	case SERIAL_ST_UID96:
+		/* Zephyr's STM32 hwinfo is UID words 2, 1, 0, each big-endian; the
+		 * ROM shows hex8(w0 + w2) then the top 16 bits of w1 (AN2606). */
+		if (uid_len != 12) {
+			return 0;
+		}
+		return put_hex(sys_get_be32(&uid[8]) + sys_get_be32(uid), 8, out) +
+		       put_hex(sys_get_be32(&uid[4]) >> 16, 4, &out[8]);
+	case SERIAL_NORDIC_DEVICEADDR:
+#if defined(CONFIG_SOC_SERIES_NRF52X)
+		return put_hex((NRF_FICR->DEVICEADDR[1] | 0xC000U) & 0xFFFFU, 4, out) +
+		       put_hex(NRF_FICR->DEVICEADDR[0], 8, &out[4]);
+#else
+		return 0;
+#endif
+	default:
+		return 0;
+	}
+}
+
 uint8_t remappr_fw_image_class(void)
 {
 	if (IS_ENABLED(CONFIG_REMAPPR_IMAGE_DONGLE)) {
@@ -438,6 +493,14 @@ size_t remappr_fw_info_build(uint8_t *buf, size_t cap)
 					(uint8_t)(ri->pid >> 8)};
 
 		if (!put_rec(buf, cap, &o, REMAPPR_FW_INFO_ROUTE, rec, sizeof(rec))) {
+			return 0;
+		}
+	}
+	for (uint8_t i = 0; i < route_count; i++) {
+		uint8_t rec[1 + 16 + 1] = {i};
+		const size_t n = boot_serial(routes[i].usb_serial, uid, uid_len, (char *)&rec[1]);
+
+		if (n > 0 && !put_rec(buf, cap, &o, REMAPPR_FW_INFO_BOOT_SERIAL, rec, 1U + n)) {
 			return 0;
 		}
 	}

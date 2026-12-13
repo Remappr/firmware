@@ -81,6 +81,10 @@ int remappr_bootloader_enter(uint32_t delay_ms);
  * u8 checks, u8 route (0xFF: first software route), u8 mask of the fields that
  * are defaults (REMAPPR_UPDATE_SET_* bits). */
 #define REMAPPR_FW_INFO_UPDATE  0x09U
+/* The USB serial a route's bootloader will show, so the host can tell which
+ * unit a bootloader belongs to (phase 3): u8 route index, then ASCII. Only for
+ * routes whose catalog entry names its usb-serial. */
+#define REMAPPR_FW_INFO_BOOT_SERIAL 0x0AU
 
 #define REMAPPR_FW_SLOT_F_CONFIRMED (1U << 0) /* the running image is confirmed */
 #define REMAPPR_FW_SLOT_F_TEST      (1U << 1) /* running a test image: reverts unless confirmed */
