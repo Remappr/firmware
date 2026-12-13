@@ -60,6 +60,7 @@ FW_ENTER_GUARD = b"DFU!"
 FW_INFO_CLASS, FW_INFO_UNIT_ID, FW_INFO_BOARD, FW_INFO_VERSION, FW_INFO_ROUTE = 1, 2, 3, 4, 5
 FW_INFO_HW_HASH, FW_INFO_SOURCE = 6, 7
 FW_INFO_SLOT, FW_INFO_UPDATE = 8, 9  # phase 2: slot state, TBL_UPDATE in force
+FW_INFO_BOOT_SERIAL = 0x0A  # phase 3: u8 route index + the bootloader's USB serial
 FW_CLASSES = {0: "sim", 1: "keyboard", 2: "mouse", 3: "joystick", 4: "dongle", 5: "coproc"}
 FW_ROUTE_KINDS = {1: "usb-dfu", 2: "usb-dfuse", 3: "uf2", 4: "nordic-dfu",
                   5: "mcuboot-serial", 6: "wb32-dfu", 7: "remappr-slot"}

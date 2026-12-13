@@ -9,6 +9,8 @@
 #include <remappr/fw-update/nordic-open-dfu.dtsi>
 
 &nordic_open_dfu {
+	/* native_sim has no FICR: the hwinfo form, so BOOT_SERIAL is listed. */
+	usb-serial = "hwinfo";
 	status = "okay";
 };
 
