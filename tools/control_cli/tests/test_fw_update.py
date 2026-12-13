@@ -12,7 +12,8 @@ import fw_update
 import remappr_link as rl
 from conftest import ERR_STATE, OK, FakeNode
 from remappr_proto import (
-    CMD_FW_APPLY, CMD_FW_BEGIN, CMD_FW_CONFIRM, CMD_FW_GET_INFO, CMD_FW_STATUS, CMD_FW_WRITE,
+    CMD_ENTER_BOOTLOADER, CMD_FW_APPLY, CMD_FW_BEGIN, CMD_FW_CONFIRM, CMD_FW_GET_INFO,
+    CMD_FW_STATUS, CMD_FW_WRITE,
     CMD_GET_CONFIG_METADATA, CMD_GET_LIMITS, CMD_READ_CONFIG_CHUNK, NS_COMMON, ControlError,
 )
 
@@ -117,7 +118,8 @@ IMAGE = bytes(20) + bytes([2, 0, 0, 0]) + bytes((i * 13) & 0xFF for i in range(4
 def run(node, image=IMAGE):
     ctrl = rl.Link(backend=node)
     info = fw_update.read_info(ctrl)
-    d, state = fw_update.prepare(ctrl, image, {"version": "2.0.0"}, info)
+    meta = {"version": "2.0.0", "route": fw_update.pick_route(info, ["remappr-slot"], None)}
+    d, state = fw_update.prepare(ctrl, image, meta, info)
     fw_update.install(opener(node), d, state)
     return d
 
@@ -189,4 +191,123 @@ def test_unconfirmed_test_image_blocks_a_new_update(node, dev):
     dev.test = True
     ctrl = rl.Link(backend=node)
     with pytest.raises(ControlError, match="not confirmed"):
-        fw_update.prepare(ctrl, IMAGE, {}, fw_update.read_info(ctrl))
+        fw_update.prepare(ctrl, IMAGE, {"route": {}}, fw_update.read_info(ctrl))
+
+
+# ---- level C: a bootloader route (phase 3) ---------------------------------------
+
+BOOT_SERIAL = "203731583936"
+
+
+class BootDevice(SlotDevice):
+    """The same unit with a usb-dfuse route that software can enter, reporting its
+    bootloader's serial; ENTER_BOOTLOADER puts a fake bootloader on "USB"."""
+
+    def __init__(self, node, config, serial=BOOT_SERIAL):
+        super().__init__(node, config)
+        self.serial = serial
+        self.in_boot = False
+        self.entered = 0
+        node.handlers[(NS_COMMON, CMD_ENTER_BOOTLOADER)] = self.enter
+
+    def info(self, arg, _t):
+        recs = (bytes([1, 1, 1]) + bytes([2, len(UNIT)]) + UNIT + bytes([3, 6]) + b"u5a5/x" +
+                bytes([4, 4, 0, *self.version]) +
+                bytes([5, 8, 0, 2, 0x05, 4, 0x83, 0x04, 0x11, 0xdf]))
+        if self.serial:
+            recs += bytes([0x0A, 1 + len(self.serial), 0]) + self.serial.encode()
+        off = struct.unpack("<H", arg)[0]
+        return OK, struct.pack("<H", len(recs)) + recs[off:off + 40]
+
+    def enter(self, arg, _t):
+        assert arg == b"\x00DFU!", "route 0 and the guard"
+        self.entered += 1
+        self.in_boot = True
+        return OK, b""
+
+
+class FakeDfuse:
+    kind = "usb-dfuse"
+    level = 1
+
+    def __init__(self, dev, extra=()):
+        self.dev, self.extra, self.written = dev, list(extra), []
+
+    def sight(self, _ids):
+        boot = [{"kind": self.kind, "serial": self.dev.serial}] if self.dev.in_boot else []
+        return boot + self.extra
+
+    def write(self, sighting, image, meta):
+        self.written.append((sighting["serial"], len(image), meta["load_address"]))
+        self.dev.version, self.dev.in_boot = (0, 2, 0), False
+
+
+@pytest.fixture
+def boot(node, tmp_path, monkeypatch):
+    monkeypatch.setenv("REMAPPR_UPDATE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(fw_update.time, "sleep", lambda _s: None)
+    d = BootDevice(node, rmbc(197, 0x1234))
+    fake = FakeDfuse(d)
+    monkeypatch.setitem(fw_update.REGISTRY, "usb-dfuse", fake)
+    return d, fake
+
+
+def boot_update(node, tmp_path, name="a"):
+    pkg = tmp_path / f"{name}.remappr-fw"
+    pkg.write_bytes(name.encode())
+    ctrl = rl.Link(backend=node)
+    info = fw_update.read_info(ctrl)
+    meta = {"version": "0.2.0", "package": str(pkg), "load_address": 0x08000000,
+            "route": fw_update.pick_route(info, ["usb-dfuse"], None)}
+    d, state = fw_update.prepare(ctrl, IMAGE, meta, info)
+    fw_update.install(opener(node), d, state)
+
+
+def test_bootloader_route_found_by_serial(node, boot, tmp_path, capsys):
+    dev, fake = boot
+    boot_update(node, tmp_path)
+    assert dev.entered == 1 and fake.written == [(BOOT_SERIAL, len(IMAGE), 0x08000000)]
+    out = capsys.readouterr().out
+    assert "running 0.2.0" in out and "config intact" in out
+
+
+def test_last_good_and_previous_are_kept(node, boot, tmp_path):
+    boot_update(node, tmp_path, "a")
+    boot_update(node, tmp_path, "b")
+    assert open(fw_update.last_good_package(UNIT.hex()), "rb").read() == b"b"
+    assert open(fw_update.previous_package(UNIT.hex()), "rb").read() == b"a"
+
+
+def test_no_serial_and_two_new_bootloaders_is_refused(node, boot, tmp_path):
+    dev, fake = boot
+    dev.serial = None
+    fake.extra = []
+    orig = fake.sight
+    fake.sight = lambda ids: orig(ids) + ([{"kind": "usb-dfuse", "serial": "other"}]
+                                          if dev.in_boot else [])
+    with pytest.raises(ControlError, match="2 usb-dfuse bootloaders appeared"):
+        boot_update(node, tmp_path)
+    assert fake.written == [], "never written on a guess"
+
+
+def test_recover_matches_by_serial_and_installs_last_good(node, boot, tmp_path, monkeypatch,
+                                                          capsys):
+    dev, fake = boot
+    boot_update(node, tmp_path, "a")
+    dev.in_boot, fake.written = True, []  # entered by hand later
+    monkeypatch.setattr(fw_update, "catalog_usb_ids", lambda: {"usb-dfuse": [(0x0483, 0xdf11)]})
+    monkeypatch.setitem(fw_update.REGISTRY, "uf2", type("NoUf2", (), {"sight": lambda s: []})())
+    monkeypatch.setattr(fw_update, "load_package",
+                        lambda p, info, k, kind: (IMAGE, {"version": "0.2.0",
+                                                          "load_address": 0x08000000}))
+    fw_update.recover(opener(node))
+    assert fake.written == [(BOOT_SERIAL, len(IMAGE), 0x08000000)]
+    assert f"-> {UNIT.hex()}" in capsys.readouterr().out
+
+
+def test_route_choice_prefers_level_a(node, dev):
+    info = {"routes": [{"index": 0, "kind": "usb-dfuse"}, {"index": 1, "kind": "remappr-slot"}]}
+    assert fw_update.pick_route(info, ["usb-dfuse", "remappr-slot"], None)["kind"] == "remappr-slot"
+    assert fw_update.pick_route(info, ["usb-dfuse", "remappr-slot"], "usb-dfuse")["index"] == 0
+    with pytest.raises(ControlError, match="no route"):
+        fw_update.pick_route(info, ["uf2"], None)
