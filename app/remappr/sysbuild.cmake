@@ -29,3 +29,15 @@ if(_remappr_slots_overlay)
   sysbuild_cache_set(VAR ${DEFAULT_IMAGE}_EXTRA_DTC_OVERLAY_FILE APPEND REMOVE_DUPLICATES
                      ${_remappr_slots_overlay})
 endif()
+
+# The image's class and board as protected TLVs (firmware update plan, phase 2):
+# FW_APPLY refuses an image built for another class or board
+# (subsys/remappr/bootloader/fw_slot.c, REMAPPR_FW_TLV_*). Class numbers are
+# REMAPPR_FW_CLASS_* in remappr/bootloader.h.
+if(SB_CONFIG_REMAPPR_MCUBOOT AND NOT SB_CONFIG_REMAPPR_IMAGE_CLASS STREQUAL "")
+  set(_remappr_classes keyboard mouse joystick dongle coproc)
+  list(FIND _remappr_classes "${SB_CONFIG_REMAPPR_IMAGE_CLASS}" _remappr_class)
+  math(EXPR _remappr_class "${_remappr_class} + 1")
+  set_config_string(${DEFAULT_IMAGE} CONFIG_MCUBOOT_EXTRA_IMGTOOL_ARGS
+    "--custom-tlv 0xa0 0x0${_remappr_class} --custom-tlv 0xa1 ${BOARD}${BOARD_QUALIFIERS}")
+endif()

@@ -78,7 +78,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_AUTOCORRECT = 24, /* on-device autocorrect dictionary (§5.2-E) */
 	REMAPPR_TBL_DONGLE = 25, /* 2.4 GHz dongle settings (device-config plan) */
 	REMAPPR_TBL_RADIO = 26, /* a node's 2.4 GHz link settings (device-config plan) */
-	/* 27 is promised to TBL_UPDATE. */
+	REMAPPR_TBL_UPDATE = 27, /* firmware update settings (firmware update plan) */
 	REMAPPR_TBL_JOYSTICK = 28, /* joystick axes + hat (input-layout plan §4) */
 	REMAPPR_TBL_SENSOR = 29, /* sensor settings by registry id (sensor-settings plan §4) */
 	REMAPPR_TBL_POWER = 30, /* idle / sleep / off timeouts (sleep-wake design) */
@@ -1062,6 +1062,49 @@ int remappr_config_decode_dongle(const uint8_t *buf, size_t len,
  */
 int remappr_config_decode_radio(const uint8_t *buf, size_t len,
 				struct remappr_radio_settings *out);
+
+/* ---- update settings decode (firmware update plan, phase 2) -------------- */
+
+/*
+ * TBL_UPDATE v1 wire layout (little-endian), append-only like TBL_RADIO:
+ *   u8 set (REMAPPR_UPDATE_SET_*) | u16 confirm_s | u8 checks | u8 route
+ * A field whose set bit is clear keeps its default. confirm_s is the window a
+ * new image has to pass its checks in (5..600 s); checks is a bitmask of
+ * REMAPPR_UPDATE_CHECK_*; route is the update route the keymap's bootloader
+ * action enters (0xFF: the first one software can enter). Bytes past 5 are
+ * skipped so a later version may append.
+ */
+#define REMAPPR_UPDATE_SETTINGS_LEN_V1 5U
+
+#define REMAPPR_UPDATE_SET_CONFIRM_S (1U << 0)
+#define REMAPPR_UPDATE_SET_CHECKS    (1U << 1)
+#define REMAPPR_UPDATE_SET_ROUTE     (1U << 2)
+
+#define REMAPPR_UPDATE_CHECK_USB (1U << 0) /* USB configured by a host */
+#define REMAPPR_UPDATE_CHECK_APP (1U << 1) /* the host sent FW_CONFIRM */
+#define REMAPPR_UPDATE_CHECKS_ALL (REMAPPR_UPDATE_CHECK_USB | REMAPPR_UPDATE_CHECK_APP)
+
+#define REMAPPR_UPDATE_CONFIRM_S_MIN 5U
+#define REMAPPR_UPDATE_CONFIRM_S_MAX 600U
+#define REMAPPR_UPDATE_ROUTE_DEFAULT 0xFFU
+
+struct remappr_update_settings {
+	uint8_t set; /* REMAPPR_UPDATE_SET_*: which fields the config gives */
+	uint16_t confirm_s;
+	uint8_t checks;
+	uint8_t route;
+};
+
+/**
+ * Decode the optional TBL_UPDATE of a validated blob into @p out. An absent
+ * table zeroes @p out (set == 0, every field its default) and returns OK. A set
+ * field out of range is REMAPPR_CONFIG_ERR_BOUNDS; whether the board has the
+ * route is the reader's check (remappr/bootloader.h).
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_update(const uint8_t *buf, size_t len,
+				 struct remappr_update_settings *out);
 
 /* ---- power settings decode (sleep-wake design) --------------------------- */
 

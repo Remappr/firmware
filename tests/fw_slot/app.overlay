@@ -1,0 +1,20 @@
+/*
+ * One route a person enters by hand only, so TBL_UPDATE's route check has a
+ * route software cannot enter; a new image confirms on the host's FW_CONFIRM.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/fw-update/nordic-open-dfu.dtsi>
+
+&nordic_open_dfu {
+	status = "okay";
+};
+
+/ {
+	fw-update {
+		compatible = "remappr,fw-update";
+		confirm-checks = "app";
+		routes = <&nordic_open_dfu>;
+	};
+};

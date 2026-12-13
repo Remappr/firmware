@@ -11,6 +11,7 @@ config REMAPPR_BOOTLOADER
 	select RETAINED_MEM if $(dt_compat_any_has_prop,$(DT_COMPAT_REMAPPR_FW_ROUTE),entry-retained-mem)
 	select GPIO if $(dt_compat_any_has_prop,$(DT_COMPAT_REMAPPR_FW_ROUTE),entry-reset-gpios)
 	select REBOOT
+	select REMAPPR_CONFIG_CONSUMERS if REMAPPR_CONFIG_STORE
 	help
 	  The bootloaders this board updates through, as its remappr,fw-update
 	  devicetree node lists them (firmware update plan, phase 1a):
@@ -37,6 +38,36 @@ config REMAPPR_BOOTLOADER_ROM_JUMP_INIT_PRIORITY
 	  POST_KERNEL priority of the check: after the retained-memory
 	  drivers (POST_KERNEL, RETAINED_MEM_INIT_PRIORITY), before the USB
 	  device controller (KERNEL_INIT_PRIORITY_DEVICE).
+
+config REMAPPR_FW_CONFIRM_S
+	int "Default confirm window of a new image, in seconds"
+	range 5 600
+	default 60
+	help
+	  How long a new image has to pass its checks before it confirms
+	  itself; past it, it reboots and MCUboot puts the previous image
+	  back. A config's TBL_UPDATE overrides it.
+
+config REMAPPR_FW_SLOT
+	bool "remappr-slot: the FW verbs into MCUboot's slot 1"
+	default y if BOOTLOADER_MCUBOOT && REMAPPR_CONTROL
+	depends on $(dt_nodelabel_exists,slot1_partition)
+	depends on SETTINGS && FLASH_MAP
+	select STREAM_FLASH
+	select IMG_MANAGER
+	select IMG_ERASE_PROGRESSIVELY
+	select STREAM_FLASH_PROGRESS
+	select FLASH_AREA_CHECK_INTEGRITY
+	help
+	  The update route of level A (firmware update plan, phase 2): the
+	  FW verbs write a new image into slot 1 while the device runs,
+	  FW_APPLY asks MCUboot for a test swap, and the new image confirms
+	  itself once its checks hold within the confirm window, or reverts.
+
+config REMAPPR_FW_SLOT_POLL_MS
+	int "How often a new image looks at its confirm checks, in ms"
+	default 500
+	depends on REMAPPR_FW_SLOT
 
 module = REMAPPR_BOOTLOADER
 module-str = Remappr firmware update routes

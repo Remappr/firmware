@@ -30,6 +30,10 @@
 #endif
 
 #include <remappr/bootloader.h>
+#include <remappr/config_blob.h> /* TBL_UPDATE */
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+#include <remappr/config_consumer.h>
+#endif
 #if defined(CONFIG_REMAPPR_RADIO_SPI)
 #include <remappr/radio.h> /* the coprocessor's version */
 #endif
@@ -123,6 +127,38 @@ int remappr_bootloader_route_info(uint8_t idx, struct remappr_fw_route_info *out
 	return 0;
 }
 
+/* ---- update settings (TBL_UPDATE) ---------------------------------------- */
+
+/* The checks a new image confirms on, from the fw-update node's confirm-checks
+ * (enum index = REMAPPR_UPDATE_CHECK_* bit); without the node, the host's
+ * FW_CONFIRM. */
+#define CHECK_BIT(node, prop, idx) | BIT(DT_ENUM_IDX_BY_IDX(node, prop, idx))
+#if DT_NODE_EXISTS(FWU_NODE) && DT_NODE_HAS_PROP(FWU_NODE, confirm_checks)
+#define DEFAULT_CHECKS (0 DT_FOREACH_PROP_ELEM(FWU_NODE, confirm_checks, CHECK_BIT))
+#else
+#define DEFAULT_CHECKS REMAPPR_UPDATE_CHECK_APP
+#endif
+BUILD_ASSERT(IS_ENABLED(CONFIG_REMAPPR_HID) || !(DEFAULT_CHECKS & REMAPPR_UPDATE_CHECK_USB),
+	     "remappr,fw-update confirm-checks names usb on an image without USB HID");
+
+static struct remappr_update_settings upd; /* set == 0: every field its default */
+
+uint16_t remappr_update_confirm_s(void)
+{
+	return (upd.set & REMAPPR_UPDATE_SET_CONFIRM_S) ? upd.confirm_s
+							: CONFIG_REMAPPR_FW_CONFIRM_S;
+}
+
+uint8_t remappr_update_checks(void)
+{
+	return (upd.set & REMAPPR_UPDATE_SET_CHECKS) ? upd.checks : DEFAULT_CHECKS;
+}
+
+static uint8_t update_route(void)
+{
+	return (upd.set & REMAPPR_UPDATE_SET_ROUTE) ? upd.route : REMAPPR_UPDATE_ROUTE_DEFAULT;
+}
+
 /* ---- entering a route ---------------------------------------------------- */
 
 static const struct route *pending;
@@ -186,7 +222,10 @@ bool remappr_bootloader_available(void)
 
 int remappr_bootloader_enter(uint32_t delay_ms)
 {
-	int idx = first_software_route();
+	const uint8_t r = update_route();
+	/* The config's route; one it names that cannot be entered (VALIDATE checked
+	 * it, so a board change) falls back to the first, as no config would. */
+	int idx = (r < route_count && route_ready(&routes[r])) ? r : first_software_route();
 
 	return idx < 0 ? idx : remappr_bootloader_enter_route((uint8_t)idx, delay_ms);
 }
@@ -199,6 +238,38 @@ int remappr_fw_enter_cmd(const uint8_t *arg, size_t arg_len)
 	}
 	return remappr_bootloader_enter_route(arg[0], REMAPPR_FW_ENTER_DELAY_MS);
 }
+
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+/* TBL_UPDATE: bounds from the decoder, then the board: a route it has and that
+ * software can enter, and checks this image can tell. */
+static int update_check(const uint8_t *blob, size_t len)
+{
+	struct remappr_update_settings u;
+	int rc = remappr_config_decode_update(blob, len, &u);
+
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+	if ((u.set & REMAPPR_UPDATE_SET_ROUTE) && u.route != REMAPPR_UPDATE_ROUTE_DEFAULT &&
+	    (u.route >= route_count || !route_ready(&routes[u.route]))) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+	if (!IS_ENABLED(CONFIG_REMAPPR_HID) && (u.set & REMAPPR_UPDATE_SET_CHECKS) &&
+	    (u.checks & REMAPPR_UPDATE_CHECK_USB)) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+	return REMAPPR_CONFIG_OK;
+}
+
+static void update_apply(const uint8_t *blob, size_t len)
+{
+	if (blob == NULL || remappr_config_decode_update(blob, len, &upd) != REMAPPR_CONFIG_OK) {
+		upd = (struct remappr_update_settings){0};
+	}
+}
+
+REMAPPR_CONFIG_CONSUMER_DEFINE(tbl_update, update_check, update_apply);
+#endif
 
 /* ---- the ROM jump, on the next boot -------------------------------------- */
 
@@ -285,7 +356,7 @@ SYS_INIT(rom_jump_check, POST_KERNEL, CONFIG_REMAPPR_BOOTLOADER_ROM_JUMP_INIT_PR
 
 /* ---- FW_GET_INFO --------------------------------------------------------- */
 
-static uint8_t image_class(void)
+uint8_t remappr_fw_image_class(void)
 {
 	if (IS_ENABLED(CONFIG_REMAPPR_IMAGE_DONGLE)) {
 		return REMAPPR_FW_CLASS_DONGLE;
@@ -322,7 +393,7 @@ static bool put_rec(uint8_t *buf, size_t cap, size_t *o, uint8_t type, const voi
 size_t remappr_fw_info_build(uint8_t *buf, size_t cap)
 {
 	size_t o = 0;
-	const uint8_t cls = image_class();
+	const uint8_t cls = remappr_fw_image_class();
 	uint8_t uid[16];
 	ssize_t uid_len = hwinfo_get_device_id(uid, sizeof(uid));
 	const uint8_t main_ver[4] = {REMAPPR_FW_INFO_IMAGE_MAIN, APP_VERSION_MAJOR,
@@ -369,6 +440,29 @@ size_t remappr_fw_info_build(uint8_t *buf, size_t cap)
 		if (!put_rec(buf, cap, &o, REMAPPR_FW_INFO_ROUTE, rec, sizeof(rec))) {
 			return 0;
 		}
+	}
+#if defined(CONFIG_REMAPPR_FW_SLOT)
+	/* The derived route, after the declared ones: nothing to enter, the
+	 * device checks the signature, and an image not confirmed reverts. */
+	const uint8_t slot_route[8] = {route_count, REMAPPR_FW_ROUTE_REMAPPR_SLOT,
+				       REMAPPR_FW_ROUTE_F_CHECKED | REMAPPR_FW_ROUTE_F_REVERTS};
+	uint8_t slot[REMAPPR_FW_SLOT_REC_LEN];
+
+	remappr_fw_slot_rec(slot);
+	if (!put_rec(buf, cap, &o, REMAPPR_FW_INFO_ROUTE, slot_route, sizeof(slot_route)) ||
+	    !put_rec(buf, cap, &o, REMAPPR_FW_INFO_SLOT, slot, sizeof(slot))) {
+		return 0;
+	}
+#endif
+	const uint16_t cs = remappr_update_confirm_s();
+	const uint8_t u[5] = {(uint8_t)cs, (uint8_t)(cs >> 8), remappr_update_checks(),
+			      update_route(),
+			      (uint8_t)(~upd.set & (REMAPPR_UPDATE_SET_CONFIRM_S |
+						    REMAPPR_UPDATE_SET_CHECKS |
+						    REMAPPR_UPDATE_SET_ROUTE))};
+
+	if (!put_rec(buf, cap, &o, REMAPPR_FW_INFO_UPDATE, u, sizeof(u))) {
+		return 0;
 	}
 	return o;
 }

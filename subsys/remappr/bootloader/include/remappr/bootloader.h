@@ -25,11 +25,14 @@ extern "C" {
 #define REMAPPR_FW_ROUTE_NORDIC_DFU     4U
 #define REMAPPR_FW_ROUTE_MCUBOOT_SERIAL 5U
 #define REMAPPR_FW_ROUTE_WB32_DFU       6U
+#define REMAPPR_FW_ROUTE_REMAPPR_SLOT   7U /* derived: MCUboot + slot 1, the FW verbs */
 
 /* Route flags. */
 #define REMAPPR_FW_ROUTE_F_SOFTWARE (1U << 0) /* ENTER_BOOTLOADER can reach it */
 #define REMAPPR_FW_ROUTE_F_MANUAL   (1U << 1) /* a person can reach it by hand */
 #define REMAPPR_FW_ROUTE_F_USB_ID   (1U << 2) /* vid/pid are known */
+#define REMAPPR_FW_ROUTE_F_CHECKED  (1U << 3) /* the device checks the image's signature */
+#define REMAPPR_FW_ROUTE_F_REVERTS  (1U << 4) /* an image that is not confirmed reverts */
 
 /** One route as FW_GET_INFO reports it. */
 struct remappr_fw_route_info {
@@ -70,6 +73,19 @@ int remappr_bootloader_enter(uint32_t delay_ms);
 #define REMAPPR_FW_INFO_ROUTE   0x05U /* u8 index, kind, flags, manual, u16 vid, u16 pid LE */
 #define REMAPPR_FW_INFO_HW_HASH 0x06U /* 32 B hardware hash (remappr,build-identity) */
 #define REMAPPR_FW_INFO_SOURCE  0x07U /* ASCII: official:<product> | community:<id> | local */
+/* u8 image, slot 0 version {major, minor, u16 revision LE}, slot 1 version (all
+ * zero without an image), u8 REMAPPR_FW_SLOT_F_*, u32 LE largest image FW_BEGIN
+ * takes. Only with the remappr-slot route. */
+#define REMAPPR_FW_INFO_SLOT    0x08U
+/* The update settings in force (TBL_UPDATE or defaults): u16 confirm_s LE,
+ * u8 checks, u8 route (0xFF: first software route), u8 mask of the fields that
+ * are defaults (REMAPPR_UPDATE_SET_* bits). */
+#define REMAPPR_FW_INFO_UPDATE  0x09U
+
+#define REMAPPR_FW_SLOT_F_CONFIRMED (1U << 0) /* the running image is confirmed */
+#define REMAPPR_FW_SLOT_F_TEST      (1U << 1) /* running a test image: reverts unless confirmed */
+#define REMAPPR_FW_SLOT_F_PENDING   (1U << 2) /* slot 1 swaps in on the next reset */
+#define REMAPPR_FW_SLOT_F_SLOT1     (1U << 3) /* slot 1 holds an image header */
 
 #define REMAPPR_FW_CLASS_SIM      0U
 #define REMAPPR_FW_CLASS_KEYBOARD 1U
@@ -110,6 +126,74 @@ int remappr_fw_info_page(const uint8_t *arg, size_t arg_len, uint8_t *out, size_
  * cannot be entered from software.
  */
 int remappr_fw_enter_cmd(const uint8_t *arg, size_t arg_len);
+
+/* ---- update settings (TBL_UPDATE, phase 2) -------------------------------- */
+
+struct remappr_update_settings;
+
+/** The settings in force: a config's TBL_UPDATE over the build's defaults. */
+uint16_t remappr_update_confirm_s(void);
+uint8_t remappr_update_checks(void);
+
+/* ---- remappr-slot: the FW verbs (phase 2) ----------------------------------
+ * The image goes into MCUboot's slot 1 while the device runs; FW_APPLY marks it
+ * for a test swap and reboots, and the new image confirms itself once its
+ * checks pass within the confirm window, or reboots so MCUboot reverts. */
+
+enum remappr_fw_op {
+	/* sealed; arg u8 image (0), u32 size LE, 8 B id (the first bytes of the
+	 * file's SHA-256). The same size and id as a transfer that was cut off
+	 * resume it. Reply: u32 bytes received (the point to resume from). */
+	REMAPPR_FW_OP_BEGIN,
+	/* open; arg u32 offset LE, then bytes. Below the received count the bytes
+	 * are taken as a resend and dropped; at it they are written; past it the
+	 * frame is refused (state). Reply: u32 bytes received. */
+	REMAPPR_FW_OP_WRITE,
+	/* open; reply: u8 REMAPPR_FW_XFER_*, u32 received, u32 size, 8 B id. */
+	REMAPPR_FW_OP_STATUS,
+	/* sealed; checks the whole image, marks it for a test swap, reboots after
+	 * the reply. A refusal's reply is u8 REMAPPR_FW_APPLY_*. */
+	REMAPPR_FW_OP_APPLY,
+	/* sealed; keeps the running image (no-op when it is confirmed already). */
+	REMAPPR_FW_OP_CONFIRM,
+	/* open; drops the transfer; slot 1 is left without a valid swap request. */
+	REMAPPR_FW_OP_ABORT,
+};
+
+#define REMAPPR_FW_XFER_IDLE      0U
+#define REMAPPR_FW_XFER_RECEIVING 1U
+#define REMAPPR_FW_XFER_COMPLETE  2U /* every byte is in: FW_APPLY next */
+#define REMAPPR_FW_XFER_RESUMABLE 3U /* cut off by a reset: FW_BEGIN resumes */
+
+#define REMAPPR_FW_APPLY_INCOMPLETE 1U /* not every byte was received */
+#define REMAPPR_FW_APPLY_HEADER     2U /* no MCUboot header or TLV area */
+#define REMAPPR_FW_APPLY_HASH       3U /* the image's SHA-256 TLV does not match */
+#define REMAPPR_FW_APPLY_CLASS      4U /* built for another image class */
+#define REMAPPR_FW_APPLY_BOARD      5U /* built for another board */
+#define REMAPPR_FW_APPLY_FLASH      6U /* flash could not be read or marked */
+
+/* The image's protected custom TLVs (sysbuild adds them through imgtool). */
+#define REMAPPR_FW_TLV_CLASS 0xA0U /* u8 image class (REMAPPR_FW_CLASS_*) */
+#define REMAPPR_FW_TLV_BOARD 0xA1U /* ASCII Zephyr board target */
+
+#define REMAPPR_FW_BEGIN_ARG_LEN 13U
+#define REMAPPR_FW_ID_LEN        8U
+#define REMAPPR_FW_STATUS_LEN    17U
+
+/**
+ * Run one FW verb. @p out gets the reply (@p cap >= REMAPPR_FW_STATUS_LEN) and
+ * @p olen its length, also on a refusal that carries one.
+ * @return 0, -EINVAL for a malformed arg, or -EBUSY when the state refuses it.
+ */
+int remappr_fw_cmd(enum remappr_fw_op op, const uint8_t *arg, size_t arg_len, uint8_t *out,
+		   size_t cap, size_t *olen);
+
+/** The image class this build reports (REMAPPR_FW_CLASS_*). */
+uint8_t remappr_fw_image_class(void);
+
+/** FW_GET_INFO's SLOT record body (14 B) for the running image. */
+#define REMAPPR_FW_SLOT_REC_LEN 14U
+void remappr_fw_slot_rec(uint8_t rec[REMAPPR_FW_SLOT_REC_LEN]);
 
 #ifdef __cplusplus
 }

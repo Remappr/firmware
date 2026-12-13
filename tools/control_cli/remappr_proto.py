@@ -59,12 +59,26 @@ CMD_ENTER_BOOTLOADER = 0x0B  # COMMON sealed: arg u8 route + b"DFU!"
 FW_ENTER_GUARD = b"DFU!"
 FW_INFO_CLASS, FW_INFO_UNIT_ID, FW_INFO_BOARD, FW_INFO_VERSION, FW_INFO_ROUTE = 1, 2, 3, 4, 5
 FW_INFO_HW_HASH, FW_INFO_SOURCE = 6, 7
+FW_INFO_SLOT, FW_INFO_UPDATE = 8, 9  # phase 2: slot state, TBL_UPDATE in force
 FW_CLASSES = {0: "sim", 1: "keyboard", 2: "mouse", 3: "joystick", 4: "dongle", 5: "coproc"}
 FW_ROUTE_KINDS = {1: "usb-dfu", 2: "usb-dfuse", 3: "uf2", 4: "nordic-dfu",
-                  5: "mcuboot-serial", 6: "wb32-dfu"}
+                  5: "mcuboot-serial", 6: "wb32-dfu", 7: "remappr-slot"}
 FW_MANUAL_ENTRY = {0: "-", 1: "button", 2: "reset-button", 3: "double-tap-reset",
                    4: "boot-pin-at-reset", 5: "key-at-plug"}
 FW_ROUTE_F_SOFTWARE, FW_ROUTE_F_MANUAL, FW_ROUTE_F_USB_ID = 0x01, 0x02, 0x04
+FW_ROUTE_F_CHECKED, FW_ROUTE_F_REVERTS = 0x08, 0x10
+FW_SLOT_F_CONFIRMED, FW_SLOT_F_TEST, FW_SLOT_F_PENDING, FW_SLOT_F_SLOT1 = 0x01, 0x02, 0x04, 0x08
+# Phase 2: the remappr-slot transfer (enum remappr_fw_op). BEGIN/APPLY/CONFIRM
+# sealed; WRITE/STATUS/ABORT open.
+CMD_FW_BEGIN, CMD_FW_WRITE, CMD_FW_STATUS = 0x19, 0x1A, 0x1B
+CMD_FW_APPLY, CMD_FW_CONFIRM, CMD_FW_ABORT = 0x1C, 0x1D, 0x1E
+FW_XFER_STATES = {0: "idle", 1: "receiving", 2: "complete", 3: "resumable"}
+FW_APPLY_REASONS = {1: "incomplete", 2: "no MCUboot header", 3: "hash mismatch",
+                    4: "other image class", 5: "other board", 6: "flash error"}
+# TBL_UPDATE (27) v1: u8 set | u16 confirm_s | u8 checks | u8 route.
+TBL_UPDATE = 27
+UPDATE_SET_CONFIRM_S, UPDATE_SET_CHECKS, UPDATE_SET_ROUTE = 0x01, 0x02, 0x04
+UPDATE_CHECK_USB, UPDATE_CHECK_APP = 0x01, 0x02
 
 # enum remappr_link_profile_knob order (lib/config_blob/include/remappr/link_profile.h), for the
 # GET_LINK_LIMITS pretty-print.
