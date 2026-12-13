@@ -32,6 +32,7 @@ import tempfile
 import time
 import zlib
 
+import fw_update
 from remappr_link import (  # noqa: F401 — bench scripts use cc.find_control_hidraw
     SEAL_PLAIN_DIRECT, SEAL_PLAIN_RELAY, STATUS_ERR_AUTH, WANT_DONGLE, WANT_NODE, Link,
     Session, Want, find_control_hidraw, load_host_key, open_link)
@@ -155,6 +156,7 @@ from remappr_proto import (
     FW_INFO_HW_HASH,
     FW_INFO_SOURCE,
     FW_INFO_SLOT,
+    FW_XFER_STATES,
     FW_INFO_UPDATE,
     FW_SLOT_F_CONFIRMED,
     FW_SLOT_F_TEST,
@@ -490,6 +492,53 @@ def cmd_fw_info(ctrl: Control, short_id: int = 0) -> None:
                   f" bootloader key -> route {r} (defaults mask 0x{dflt:02x})")
         else:
             print(f"  record 0x{t:02x}  : {v.hex()}")
+
+
+def cmd_update(args: argparse.Namespace) -> None:
+    """The phase 2 update flow (fw_update.py): prepare and cache, write, apply,
+    reconnect, confirm, check the config. The unit reboots in between, so the
+    link is opened afresh each time (as update-dongle does)."""
+    def open_ctrl() -> Control:
+        ctrl = open_link(WANT_NODE, args.vid, args.pid, args.hidraw)
+        if args.seal:
+            seal_session(ctrl, args.key_file, 0)
+        return ctrl
+
+    ctrl = open_ctrl()
+    try:
+        info = fw_update.read_info(ctrl)
+        state = fw_update.pending(info["unit"])
+        if args.resume:
+            if state is None:
+                raise ControlError(f"no cached update for unit {info['unit']}")
+            d = os.path.join(fw_update.cache_root(), info["unit"])
+            print(f"  resuming the update to {state.get('version')} ({state['phase']})")
+        else:
+            if args.image:
+                with open(args.image, "rb") as f:
+                    image, meta = f.read(), {"version": "?", "package": args.image}
+            elif args.package:
+                image, meta = fw_update.load_package(args.package, info, args.keys)
+            else:
+                raise ControlError("give a package, --image or --resume")
+            d, state = fw_update.prepare(ctrl, image, meta, info)
+            print(f"  unit {info['unit']}: {info['versions'].get(0)} -> {meta['version']}, "
+                  f"{len(image)} B over {state['route']}")
+    finally:
+        ctrl.close()
+    fw_update.install(open_ctrl, d, state)
+    print("  update done")
+
+
+def cmd_update_status(ctrl: Control) -> None:
+    dev, cached = fw_update.status(ctrl)
+    print(f"  device: {FW_XFER_STATES.get(dev['state'], dev['state'])}, "
+          f"{dev['received']}/{dev['size']} B (id {dev['id']})")
+    slot = dev["info"].get("slot")
+    if slot:
+        print(f"  running {slot['running']}, flags 0x{slot['flags']:02x}, max {slot['max']} B")
+    print(f"  cached update: {cached['phase']} to {cached.get('version')}" if cached
+          else "  cached update: none")
 
 
 def cmd_enter_bootloader(ctrl: Control, route: int, short_id: int = 0) -> None:
@@ -1850,6 +1899,19 @@ def build_parser() -> argparse.ArgumentParser:
                     help="DFU package (.zip) or application .hex (zephyr.hex)")
     ud.add_argument("--serial", default=None,
                     help="bootloader serial number, if several devices are in DFU")
+    up = sub.add_parser("update",
+                        help="update the attached unit over its remappr-slot route "
+                             "(FW verbs; resumable, confirms, checks the config)")
+    up.add_argument("package", nargs="?",
+                    help=".remappr-fw package (tools/fwpkg); omit with --resume")
+    up.add_argument("--resume", action="store_true",
+                    help="carry on with the unit's cached update")
+    up.add_argument("--image", default=None,
+                    help="bench: a raw MCUboot-signed image, no package checks")
+    up.add_argument("--keys", default=None,
+                    help="directory of the manifest and class keys (default keys/dev)")
+    sub.add_parser("update-status",
+                   help="the unit's FW_STATUS, slots and this host's cached update")
     ri = sub.add_parser("relay-info",
                         help="relayed GET_DEVICE_INFO to a node <short_id>")
     ri.add_argument("short_id", type=lambda x: int(x, 0))
@@ -2132,6 +2194,7 @@ COMMANDS = {
     "watch-role": lambda c, a: cmd_watch_role(c),
     "unpair": lambda c, a: cmd_unpair(c, a.short_id),
     "fw-info": lambda c, a: cmd_fw_info(c, a.short_id),
+    "update-status": lambda c, a: cmd_update_status(c),
     "enter-bootloader": lambda c, a: cmd_enter_bootloader(c, a.route, a.short_id),
     "rate-limits": lambda c, a: cmd_rate_limits(c, a.short_id),
     "set-rate": lambda c, a: cmd_set_rate(c, a.hz, a.short_id),
@@ -2154,6 +2217,14 @@ COMMANDS = {
 
 def main() -> int:
     args = build_parser().parse_args()
+
+    if args.cmd == "update":
+        try:
+            cmd_update(args)
+        except (ControlError, OSError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        return 0
 
     if args.cmd == "update-dongle":
         # The dongle leaves and returns as another USB device: no one session.
