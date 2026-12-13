@@ -32,7 +32,8 @@ import zlib
 import fw_update
 from remappr_link import (  # noqa: F401 — bench scripts use cc.find_control_hidraw
     SEAL_PLAIN_DIRECT, SEAL_PLAIN_RELAY, STATUS_ERR_AUTH, WANT_DONGLE, WANT_NODE, Link,
-    Session, Want, find_control_hidraw, load_host_key, open_link)
+    Session, Want, find_control_hidraw, list_control_interfaces, load_host_key, open_interface,
+    open_link)
 from remappr_proto import (
     CAPABILITY_NAMES,
     CMD_GET_CAPABILITIES,
@@ -495,12 +496,30 @@ def cmd_fw_info(ctrl: Control, short_id: int = 0) -> None:
 def _update_opener(args: argparse.Namespace, want: Want):
     """Open the unit afresh: it reboots in between, and comes back as another
     hidraw (and the dongle as another USB device)."""
-    def open_ctrl() -> Control:
-        ctrl = open_link(want, args.vid, args.pid, None)
+    def open_ctrl(unit: str | None = None) -> Control:
+        ctrl = open_link(want, args.vid, args.pid, None) if unit is None or args.pid is not None \
+            else _open_unit(args.vid, unit)
         if args.seal:
             seal_session(ctrl, args.key_file, 0)
         return ctrl
     return open_ctrl
+
+
+def _open_unit(vid: int, unit: str) -> Control:
+    """The control interface whose FW_GET_INFO unit id is @p unit, whatever
+    its kind: `recover` may be bringing back a dongle while a node is attached."""
+    for ci in list_control_interfaces(vid):
+        try:
+            ctrl = Link(backend=open_interface(ci))
+        except OSError:
+            continue
+        try:
+            if fw_update.read_info(ctrl)["unit"] == unit:
+                return ctrl
+        except (ControlError, OSError):
+            pass
+        ctrl.close()
+    raise ControlError("not among the attached units")
 
 
 def cmd_update(args: argparse.Namespace, want: Want = WANT_NODE) -> None:
