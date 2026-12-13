@@ -84,6 +84,11 @@ def read_info(ctrl) -> dict:
     return info
 
 
+def image_version(image: bytes) -> str:
+    """An MCUboot image's header version, as FW_GET_INFO's SLOT record gives it."""
+    return "%d.%d.%d" % struct.unpack_from("<BBH", image, 20)
+
+
 # ---- the config backup ----------------------------------------------------------
 
 def config_header(ctrl) -> dict | None:
@@ -221,6 +226,7 @@ def prepare(ctrl, image: bytes, meta: dict, info: dict) -> tuple[str, dict]:
             f.write(read_config(ctrl, h))
     state = {"unit": info["unit"], "route": route, "phase": "prepared",
              "from_version": info["versions"].get(0), "sha256": hashlib.sha256(image).hexdigest(),
+             "from_slot": info.get("slot", {}).get("running"),
              "config": None if h is None else {"version": h["config_version"],
                                                "crc32": h["crc32"]},
              **meta}
@@ -293,10 +299,15 @@ def install(open_ctrl, d: str, state: dict) -> None:
     ctrl = wait_unit(open_ctrl, state["unit"])
     try:
         info = read_info(ctrl)
-        running = info["versions"].get(0)
-        if state["phase"] == "applied" and not (info.get("slot", {}).get("flags", 0)
-                                                & FW_SLOT_F_TEST):
-            raise ControlError(f"the unit runs {running}, not a test of the new image: "
+        slot = info.get("slot", {})
+        running, want = slot.get("running"), image_version(image)
+        # The new image may have confirmed itself already (its checks held
+        # before we looked), so its version, not the test flag, says it runs.
+        # A reinstall of the running version can only tell by the test flag.
+        took = running == want and (want != state.get("from_slot")
+                                    or slot.get("flags", 0) & FW_SLOT_F_TEST)
+        if state["phase"] == "applied" and not took:
+            raise ControlError(f"the unit runs {running}, not the new image {want}: "
                                "MCUboot refused it (signature) or it reverted")
         _ok(ctrl, CMD_FW_CONFIRM)
         state["phase"] = "confirmed"
