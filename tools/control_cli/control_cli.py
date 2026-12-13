@@ -23,12 +23,9 @@ Usage:
 """
 
 import argparse
-import json
 import os
 import struct
-import subprocess
 import sys
-import tempfile
 import time
 import zlib
 
@@ -90,8 +87,6 @@ from remappr_proto import (
     DIAG_POOL_NAMES,
     DONGLE_CHANGE_CHANNELS,
     DONGLE_CLEAR_ALL_BONDS,
-    DONGLE_ENTER_BOOTLOADER,
-    DONGLE_ENTER_BOOTLOADER_ARG,
     DONGLE_FORGET_NODE,
     DONGLE_GET_LINK_STATS,
     DONGLE_GET_MASTER,
@@ -497,17 +492,25 @@ def cmd_fw_info(ctrl: Control, short_id: int = 0) -> None:
             print(f"  record 0x{t:02x}  : {v.hex()}")
 
 
-def cmd_update(args: argparse.Namespace) -> None:
-    """The phase 2 update flow (fw_update.py): prepare and cache, write, apply,
-    reconnect, confirm, check the config. The unit reboots in between, so the
-    link is opened afresh each time (as update-dongle does)."""
+def _update_opener(args: argparse.Namespace, want: Want):
+    """Open the unit afresh: it reboots in between, and comes back as another
+    hidraw (and the dongle as another USB device)."""
     def open_ctrl() -> Control:
-        ctrl = open_link(WANT_NODE, args.vid, args.pid, args.hidraw)
+        ctrl = open_link(want, args.vid, args.pid, None)
         if args.seal:
             seal_session(ctrl, args.key_file, 0)
         return ctrl
+    return open_ctrl
 
-    ctrl = open_ctrl()
+
+def cmd_update(args: argparse.Namespace, want: Want = WANT_NODE) -> None:
+    """The update flow (fw_update.py): prepare and cache, then the route's
+    backend (remappr-slot: write, apply, confirm; a bootloader route: enter,
+    find it by serial, write), then check the version and the config."""
+    open_ctrl = _update_opener(args, want)
+    ctrl = open_link(want, args.vid, args.pid, args.hidraw)
+    if args.seal:
+        seal_session(ctrl, args.key_file, 0)
     try:
         info = fw_update.read_info(ctrl)
         state = fw_update.pending(info["unit"])
@@ -518,19 +521,28 @@ def cmd_update(args: argparse.Namespace) -> None:
             print(f"  resuming the update to {state.get('version')} ({state['phase']})")
         else:
             if args.image:
-                with open(args.image, "rb") as f:
-                    image, meta = f.read(), {"version": "?", "package": args.image}
-            elif args.package:
-                image, meta = fw_update.load_package(args.package, info, args.keys)
+                image, meta = fw_update.raw_image(args.image, info, args.route)
+            elif args.previous or args.package:
+                pkg = fw_update.previous_package(info["unit"]) if args.previous else args.package
+                image, meta = fw_update.load_package(pkg, info, args.keys, args.route)
             else:
-                raise ControlError("give a package, --image or --resume")
+                raise ControlError("give a package, --previous, --image or --resume")
             d, state = fw_update.prepare(ctrl, image, meta, info)
-            print(f"  unit {info['unit']}: {info.get('slot', {}).get('running')} -> "
-                  f"{fw_update.image_version(image)}, {len(image)} B over {state['route']}")
+            was = info.get("slot", {}).get("running") or info["versions"].get(0)
+            new = (fw_update.image_version(image) if state["route"] == "remappr-slot"
+                   else meta.get("version") or "?")
+            print(f"  unit {info['unit']}: {was} -> {new}, {len(image)} B over {state['route']}")
     finally:
         ctrl.close()
     fw_update.install(open_ctrl, d, state)
     print("  update done")
+
+
+def cmd_recover(args: argparse.Namespace) -> None:
+    """A bootloader on USB (entered by hand, or left by a cut update): match it
+    to a unit by its serial and install, or list what is there."""
+    fw_update.recover(_update_opener(args, WANT_NODE), args.package, args.serial, args.keys)
+    print("  recover done")
 
 
 def cmd_update_status(ctrl: Control) -> None:
@@ -661,98 +673,6 @@ def cmd_pipe_table(ctrl: Control) -> None:
         tname = RADIO_DEVICE_TYPE_NAMES.get(dtype, str(dtype))
         print(f"    {pipe:>4}  0x{sid:04x}    {tname:<11}  {role:>4}  "
               f"{fl:<26}  {own:>5}  {hops:>4}")
-
-
-# ---- update-dongle: DONGLE.ENTER_BOOTLOADER + the board's own USB DFU ----------
-# The nRF52840 Dongle keeps Nordic's factory bootloader: nrfutil loads a package
-# into it once the dongle has rebooted into it (no RESET press needed).
-
-DFU_APPEAR_TIMEOUT_S = 15.0
-DONGLE_RETURN_TIMEOUT_S = 20.0
-
-
-def _nrfutil(*args: str) -> subprocess.CompletedProcess:
-    try:
-        return subprocess.run(["nrfutil", *args], capture_output=True,
-                              text=True, check=False)
-    except FileNotFoundError as e:
-        raise ControlError("nrfutil not found on PATH") from e
-
-
-def _dfu_package(firmware: str, workdir: str) -> str:
-    """A DFU .zip for the Nordic bootloader: @p firmware itself, or one built
-    from an application .hex (unsigned — the factory Open Bootloader takes it)."""
-    if firmware.endswith(".zip"):
-        return firmware
-    pkg = os.path.join(workdir, "dongle_dfu.zip")
-    r = _nrfutil("nrf5sdk-tools", "pkg", "generate", "--application", firmware,
-                 "--application-version", "1", "--hw-version", "52",
-                 "--sd-req", "0x00", pkg)
-    if r.returncode != 0:
-        raise ControlError(f"packaging {firmware} failed: {r.stderr.strip()}")
-    return pkg
-
-
-def _dfu_serials() -> list[str]:
-    """Serial numbers of the devices sitting in a Nordic DFU bootloader."""
-    r = _nrfutil("device", "list", "--json")
-    serials = []
-    for line in r.stdout.splitlines():
-        msg = json.loads(line) if line.startswith("{") else {}
-        result = (msg.get("data") or {}).get("data") or {}
-        for dev in result.get("devices", []):
-            if dev.get("traits", {}).get("nordicDfu"):
-                serials.append(dev["serialNumber"])
-    return serials
-
-
-def _wait_dfu_serial(want: str | None) -> str:
-    deadline = time.monotonic() + DFU_APPEAR_TIMEOUT_S
-    while time.monotonic() < deadline:
-        found = _dfu_serials()
-        if want is not None and want in found:
-            return want
-        if want is None and len(found) == 1:
-            return found[0]
-        if want is None and len(found) > 1:
-            raise ControlError(f"several devices in DFU ({', '.join(found)}): "
-                               "pick one with --serial")
-        time.sleep(0.5)
-    raise ControlError("the dongle did not show up in its bootloader")
-
-
-def _wait_dongle_back(vid: int) -> None:
-    deadline = time.monotonic() + DONGLE_RETURN_TIMEOUT_S
-    while time.monotonic() < deadline:
-        try:
-            with open_link(WANT_DONGLE, vid) as ctrl:
-                cmd_info(ctrl)
-                return
-        except (ControlError, OSError):
-            time.sleep(0.5)
-    raise ControlError("the dongle did not come back after the update")
-
-
-# pattern-check: skip — flat cmd_* CLI handler: one linear flow over the helpers
-# above, same idiom as every other subcommand in this tool.
-def cmd_update_dongle(vid: int, pid: int | None, hidraw: str | None,
-                      firmware: str, serial: str | None) -> None:
-    """Load @p firmware (.zip DFU package or application .hex) into the dongle:
-    DONGLE.ENTER_BOOTLOADER, then nrfutil over the bootloader's USB DFU, then wait
-    for the dongle to come back and print its device info."""
-    with tempfile.TemporaryDirectory() as workdir:
-        pkg = _dfu_package(firmware, workdir)
-        with open_link(WANT_DONGLE, vid, pid, hidraw) as ctrl:
-            ctrl.universal_ok(NS_DONGLE, DONGLE_ENTER_BOOTLOADER, 0,
-                              DONGLE_ENTER_BOOTLOADER_ARG)
-        print("  dongle rebooting into its bootloader")
-        sn = _wait_dfu_serial(serial)
-        print(f"  bootloader up ({sn}); loading {os.path.basename(pkg)}")
-        r = _nrfutil("device", "program", "--firmware", pkg,
-                     "--serial-number", sn, "--traits", "nordicDfu")
-        if r.returncode != 0:
-            raise ControlError(f"nrfutil program failed: {r.stderr.strip()}")
-    _wait_dongle_back(vid)
 
 
 # pattern-check: skip — flat cmd_* CLI handlers (encode + print), same idiom as
@@ -1896,25 +1816,36 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("clear-bonds",
                    help="DONGLE.CLEAR_ALL_BONDS (wipe all dongle bonds)")
     ud = sub.add_parser("update-dongle",
-                        help="load firmware into the dongle via its bootloader "
-                             "(DONGLE.ENTER_BOOTLOADER + nrfutil)")
+                        help="update the dongle through its Nordic bootloader "
+                             "(= update --route nordic-dfu)")
     ud.add_argument("firmware",
-                    help="DFU package (.zip) or application .hex (zephyr.hex)")
-    ud.add_argument("--serial", default=None,
-                    help="bootloader serial number, if several devices are in DFU")
+                    help=".remappr-fw package, or (bench) a Nordic DFU .zip")
+    ud.add_argument("--keys", default=None,
+                    help="directory of the manifest and class keys (default keys/dev)")
     up = sub.add_parser("update",
-                        help="update the attached unit over its remappr-slot route "
-                             "(FW verbs; resumable, confirms, checks the config)")
+                        help="update the attached unit: remappr-slot (FW verbs, confirms) "
+                             "or a bootloader route; resumable, checks the config")
     up.add_argument("package", nargs="?",
-                    help=".remappr-fw package (tools/fwpkg); omit with --resume")
+                    help=".remappr-fw package (tools/fwpkg); omit with --resume/--previous")
     up.add_argument("--resume", action="store_true",
                     help="carry on with the unit's cached update")
+    up.add_argument("--previous", action="store_true",
+                    help="put back the package installed before the last good one (D11)")
+    up.add_argument("--route", default=None,
+                    help="force a route kind (remappr-slot, usb-dfuse, nordic-dfu, uf2)")
     up.add_argument("--image", default=None,
-                    help="bench: a raw MCUboot-signed image, no package checks")
+                    help="bench: a raw file (signed image, DFU .zip, .uf2), no package checks")
     up.add_argument("--keys", default=None,
                     help="directory of the manifest and class keys (default keys/dev)")
     sub.add_parser("update-status",
                    help="the unit's FW_STATUS, slots and this host's cached update")
+    rc = sub.add_parser("recover",
+                        help="install into a bootloader on USB, matched to a unit by serial")
+    rc.add_argument("--package", default=None,
+                    help=".remappr-fw package (default: the unit's pending or last good)")
+    rc.add_argument("--serial", default=None, help="which bootloader, if several")
+    rc.add_argument("--keys", default=None,
+                    help="directory of the manifest and class keys (default keys/dev)")
     ri = sub.add_parser("relay-info",
                         help="relayed GET_DEVICE_INFO to a node <short_id>")
     ri.add_argument("short_id", type=lambda x: int(x, 0))
@@ -2221,18 +2152,16 @@ COMMANDS = {
 def main() -> int:
     args = build_parser().parse_args()
 
-    if args.cmd == "update":
+    if args.cmd in ("update", "update-dongle", "recover"):
+        # The unit leaves and comes back as another USB device: no one session.
         try:
-            cmd_update(args)
-        except (ControlError, OSError) as e:
-            print(f"error: {e}", file=sys.stderr)
-            return 1
-        return 0
-
-    if args.cmd == "update-dongle":
-        # The dongle leaves and returns as another USB device: no one session.
-        try:
-            cmd_update_dongle(args.vid, args.pid, args.hidraw, args.firmware, args.serial)
+            if args.cmd == "update-dongle":
+                is_pkg = args.firmware.endswith(".remappr-fw")
+                args.package, args.image = (args.firmware, None) if is_pkg else (None, args.firmware)
+                args.resume, args.previous, args.route = False, False, "nordic-dfu"
+                cmd_update(args, WANT_DONGLE)
+            else:
+                (cmd_recover if args.cmd == "recover" else cmd_update)(args)
         except (ControlError, OSError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 1
