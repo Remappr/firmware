@@ -156,6 +156,7 @@ from remappr_proto import (
     FW_INFO_HW_HASH,
     FW_INFO_SOURCE,
     FW_INFO_SLOT,
+    FW_INFO_BOOT_SERIAL,
     FW_XFER_STATES,
     FW_INFO_UPDATE,
     FW_SLOT_F_CONFIRMED,
@@ -483,6 +484,8 @@ def cmd_fw_info(ctrl: Control, short_id: int = 0) -> None:
             other = "%d.%d.%d" % s1 if flags & FW_SLOT_F_SLOT1 else "empty"
             print(f"  slots       : running {'%d.%d.%d' % s0} ({', '.join(state) or '-'}),"
                   f" slot 1 {other}, max {cap} B")
+        elif t == FW_INFO_BOOT_SERIAL:
+            print(f"  route {v[0]} usb  : bootloader serial {v[1:].decode(errors='replace')}")
         elif t == FW_INFO_UPDATE:
             cs, checks, route, dflt = struct.unpack("<HBBB", v[:5])
             names = [n for b, n in ((UPDATE_CHECK_USB, "usb"), (UPDATE_CHECK_APP, "app"))

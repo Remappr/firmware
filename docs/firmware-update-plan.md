@@ -1000,6 +1000,34 @@ product hand overlays are deleted; bench fixtures stay.
    the `update-dongle` code path), `uf2` (needs a nice!nano-class board on the
    bench); the recovery watcher. HIL: the user enters the bootloader by hand
    and the CLI finds the unit and installs; the previous image is written back.
+   Ruled 2026-12-13 (recommendations taken), in three PRs: **3a** firmware,
+   **3b** `control_cli`, **3c** the client's parser; HIL after all three.
+   - The device reports the USB serial each route's bootloader will show:
+     `FW_GET_INFO` record `0x0A` BOOT_SERIAL `{u8 route, ASCII}`, made by the
+     formula the catalog entry names (`usb-serial`): `st-uid96` (ST ROM:
+     hex8(UID w0 + w2), then the top four hex digits of w1; checked against
+     the bench U5A5), `nordic-deviceaddr` (nRF5 SDK Open Bootloader:
+     hex4(FICR DEVICEADDR[1] | 0xC000), hex8(DEVICEADDR[0])), `hwinfo`
+     (Adafruit nRF52: the hwinfo id in hex). The host compares strings; it
+     knows no formulas.
+   - Backends in `control_cli` drive `dfu-util` (`usb-dfuse`, the package's
+     `full.bin` at its load address) and `nrfutil` (`nordic-dfu`, fwpkg's
+     zip), and copy a UF2 onto its drive. The app speaks the protocols itself
+     (phase 6). Bootloaders are found with pyusb by the route's USB id, UF2
+     drives by `INFO_UF2.TXT`.
+   - `update` takes the best level the unit has (`remappr-slot` first);
+     `--route` forces one. After a bootloader write the host reconnects,
+     checks the version and the config. Without a reported serial it takes
+     only a single new bootloader, never one of several.
+   - The installed package becomes the unit's last good one and the one
+     before it `previous` (D11): `update --previous` puts it back.
+   - `recover` is one-shot: it matches a bootloader on USB to a unit by
+     serial and installs that unit's pending update or last good package; an
+     unknown one needs `--package` and a single bootloader or `--serial`. The
+     background watcher is the app's (phase 6).
+   - `update-dongle` is now `update --route nordic-dfu` for the dongle,
+     entered with COMMON `ENTER_BOOTLOADER`.
+   - `uf2` has no board on the bench: unit tests only, its HIL is owed.
 4. **MCUboot on the nRF52840 images** (mouse, coprocessor, stick per D2): new
    partition maps, one probe reflash per bench board; MCUboot's DFU mode per
    D10b, with its size measured. HIL on the mouse and the stick.

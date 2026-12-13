@@ -15,6 +15,7 @@
 	nordic_open_dfu: fw-route-nordic-open-dfu {
 		compatible = "remappr,fw-route";
 		kind = "nordic-dfu";
+		usb-serial = "nordic-deviceaddr";
 		usb-id = <0x1915 0x521f>;
 		manual-entry = "reset-button";
 		status = "disabled";
