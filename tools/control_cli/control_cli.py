@@ -522,8 +522,8 @@ def cmd_update(args: argparse.Namespace) -> None:
             else:
                 raise ControlError("give a package, --image or --resume")
             d, state = fw_update.prepare(ctrl, image, meta, info)
-            print(f"  unit {info['unit']}: {info['versions'].get(0)} -> {meta['version']}, "
-                  f"{len(image)} B over {state['route']}")
+            print(f"  unit {info['unit']}: {info.get('slot', {}).get('running')} -> "
+                  f"{fw_update.image_version(image)}, {len(image)} B over {state['route']}")
     finally:
         ctrl.close()
     fw_update.install(open_ctrl, d, state)
