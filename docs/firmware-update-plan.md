@@ -985,6 +985,16 @@ product hand overlays are deleted; bench fixtures stay.
      key, a cache per unit id, config backup and restore; unit matching by
      unit id (bootloader serials are phase 3). HIL's crash case is a probe
      reset before `FW_CONFIRM`, not crash code in a product image.
+   - HIL on the U5A5, 2026-12-13, all pass: an update over `remappr-slot`
+     (275 KB in 14 s, about 20 KB/s; confirmed; config intact); a host killed
+     mid-transfer resumes at the device's count; a probe reset mid-transfer
+     resumes from the last 16 KiB saved; an image signed with another class's
+     key is applied, refused by MCUboot at boot, and reported; a probe reset
+     before `FW_CONFIRM` reverts; a 10 s confirm window from `TBL_UPDATE`
+     reboots the unconfirmed image and MCUboot reverts it. A swap of this
+     image takes about 9 s. Found there: a new image whose checks hold
+     confirms itself before the host looks, so the host now tells success by
+     the running version, not the test flag.
 3. **Level C routes.** Backends `usb-dfuse` (U5A5 ROM: software ROM jump and
    BOOT0 by hand, writing the full image), `nordic-dfu` (the stick, replacing
    the `update-dongle` code path), `uf2` (needs a nice!nano-class board on the

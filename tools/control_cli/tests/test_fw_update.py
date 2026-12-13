@@ -110,7 +110,8 @@ def opener(node):
     return lambda: rl.Link(backend=node)
 
 
-IMAGE = bytes((i * 13) & 0xFF for i in range(5000))
+# An image whose MCUboot header says 2.0.0 (bytes 20..23), what apply swaps in.
+IMAGE = bytes(20) + bytes([2, 0, 0, 0]) + bytes((i * 13) & 0xFF for i in range(4976))
 
 
 def run(node, image=IMAGE):
@@ -127,6 +128,20 @@ def test_update_confirms_and_keeps_the_config(node, dev, capsys):
     assert dev.version == (2, 0, 0) and not dev.test
     assert "config intact: v197" in capsys.readouterr().out
     assert not (fw_update.os.path.exists(d)), "the cache entry is dropped when done"
+
+
+def test_image_that_confirmed_itself_counts(node, dev, capsys):
+    """The U5A5 confirms on usb: by the time the host looks, the test flag is gone."""
+    orig = dev.apply
+
+    def apply_and_self_confirm(a, t):
+        rc = orig(a, t)
+        dev.test = False
+        return rc
+
+    node.handlers[(NS_COMMON, CMD_FW_APPLY)] = apply_and_self_confirm
+    run(node)
+    assert "confirmed: running 2.0.0" in capsys.readouterr().out
 
 
 def test_cut_transfer_resumes_where_the_device_is(node, dev, capsys):
