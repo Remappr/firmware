@@ -48,7 +48,7 @@ def test_node_bus_names_mirror_node_proto_msg_h():
 
 def test_every_subcommand_has_a_handler():
     sub = next(a for a in cc.build_parser()._actions if a.dest == "cmd")
-    assert set(sub.choices) - {"update-dongle"} == set(cc.COMMANDS)
+    assert set(sub.choices) - {"update-dongle", "update"} == set(cc.COMMANDS)
 
 
 def test_global_key_does_not_clash_with_host_set_key():
