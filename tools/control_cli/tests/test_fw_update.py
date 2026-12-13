@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The host update core (fw_update.py) against a fake remappr-slot device that
+follows subsys/remappr/bootloader/fw_slot.c: resume from the received count,
+gaps refused with the count, APPLY's refusal reason, a reboot into a test
+image, FW_CONFIRM, and the config check after."""
+
+import struct
+
+import pytest
+
+import fw_update
+import remappr_link as rl
+from conftest import ERR_STATE, OK, FakeNode
+from remappr_proto import (
+    CMD_FW_APPLY, CMD_FW_BEGIN, CMD_FW_CONFIRM, CMD_FW_GET_INFO, CMD_FW_STATUS, CMD_FW_WRITE,
+    CMD_GET_CONFIG_METADATA, CMD_GET_LIMITS, CMD_READ_CONFIG_CHUNK, NS_COMMON, ControlError,
+)
+
+UNIT = bytes(range(12))
+
+
+class SlotDevice:
+    """The device side of the FW verbs, plus FW_GET_INFO and the config reads."""
+
+    def __init__(self, node: FakeNode, config: bytes):
+        self.version = (1, 0, 0)
+        self.test = False
+        self.size = 0
+        self.slot1 = bytearray()
+        self.config = config
+        self.refuse = 0         # FW_APPLY's reason, 0 = take it
+        self.mcuboot_ok = True  # False: MCUboot refuses the swap (bad signature)
+        self.cut_at = None      # drop the link once this many bytes are in
+        self.applied = False
+        self.confirms = 0
+        for cmd, fn in ((CMD_FW_GET_INFO, self.info), (CMD_FW_BEGIN, self.begin),
+                        (CMD_FW_WRITE, self.write), (CMD_FW_STATUS, self.status),
+                        (CMD_FW_APPLY, self.apply), (CMD_FW_CONFIRM, self.confirm),
+                        (CMD_GET_CONFIG_METADATA, self.meta), (CMD_GET_LIMITS, self.limits),
+                        (CMD_READ_CONFIG_CHUNK, self.read_cfg)):
+            node.handlers[(NS_COMMON, cmd)] = fn
+
+    def info(self, arg, _t):
+        slot = struct.pack("<BBBHBBHBI", 0, *self.version[:2], self.version[2], 0, 0, 0,
+                           0x02 if self.test else 0x01, 0x1d0000)
+        recs = (bytes([1, 1, 1]) + bytes([2, len(UNIT)]) + UNIT +
+                bytes([3, 6]) + b"u5a5/x" + bytes([4, 4, 0, *self.version]) +
+                bytes([5, 8, 1, 7, 0x18, 0, 0, 0, 0, 0]) + bytes([8, len(slot)]) + slot)
+        off = struct.unpack("<H", arg)[0]
+        return OK, struct.pack("<H", len(recs)) + recs[off:off + 40]
+
+    def begin(self, arg, _t):
+        _img, size = struct.unpack_from("<BI", arg)
+        if size != self.size:
+            self.size, self.slot1 = size, bytearray()
+        return OK, struct.pack("<I", len(self.slot1))
+
+    def write(self, arg, _t):
+        off = struct.unpack_from("<I", arg)[0]
+        data = arg[4:]
+        if off > len(self.slot1):
+            return ERR_STATE, struct.pack("<I", len(self.slot1))
+        self.slot1 = self.slot1[:off] + data if off + len(data) > len(self.slot1) else self.slot1
+        if self.cut_at is not None and len(self.slot1) >= self.cut_at:
+            self.cut_at = None
+            raise OSError("cable pulled")
+        return OK, struct.pack("<I", len(self.slot1))
+
+    def status(self, _a, _t):
+        return OK, bytes([1]) + struct.pack("<II", len(self.slot1), self.size) + bytes(8)
+
+    def apply(self, _a, _t):
+        if len(self.slot1) != self.size:
+            return ERR_STATE, b"\x01"
+        if self.refuse:
+            return ERR_STATE, bytes([self.refuse])
+        self.applied = True
+        if self.mcuboot_ok:  # the reboot: MCUboot swaps the new image in for a test
+            self.version, self.test = (2, 0, 0), True
+        return OK, b""
+
+    def confirm(self, _a, _t):
+        self.confirms += 1
+        self.test = False
+        return OK, b""
+
+    def meta(self, _a, _t):
+        return OK, self.config[:20]
+
+    def limits(self, _a, _t):
+        return OK, struct.pack("<HHHHHBBI", 48, 16, 64, 16, 8192, 4, 1, 0)
+
+    def read_cfg(self, arg, _t):
+        off, n = struct.unpack("<IH", arg)
+        return OK, self.config[off:off + n]
+
+
+def rmbc(version: int, crc: int, body: bytes = b"\xAA" * 30) -> bytes:
+    return struct.pack("<IHHIII", 0x434D4252, 1, 1, version, len(body), crc) + body
+
+
+@pytest.fixture
+def dev(node, tmp_path, monkeypatch):
+    monkeypatch.setenv("REMAPPR_UPDATE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(fw_update.time, "sleep", lambda _s: None)
+    return SlotDevice(node, rmbc(197, 0x1234))
+
+
+def opener(node):
+    return lambda: rl.Link(backend=node)
+
+
+IMAGE = bytes((i * 13) & 0xFF for i in range(5000))
+
+
+def run(node, image=IMAGE):
+    ctrl = rl.Link(backend=node)
+    info = fw_update.read_info(ctrl)
+    d, state = fw_update.prepare(ctrl, image, {"version": "2.0.0"}, info)
+    fw_update.install(opener(node), d, state)
+    return d
+
+
+def test_update_confirms_and_keeps_the_config(node, dev, capsys):
+    d = run(node)
+    assert bytes(dev.slot1) == IMAGE and dev.applied and dev.confirms == 1
+    assert dev.version == (2, 0, 0) and not dev.test
+    assert "config intact: v197" in capsys.readouterr().out
+    assert not (fw_update.os.path.exists(d)), "the cache entry is dropped when done"
+
+
+def test_cut_transfer_resumes_where_the_device_is(node, dev, capsys):
+    dev.cut_at = 2000
+    run(node)
+    assert bytes(dev.slot1) == IMAGE
+    out = capsys.readouterr().out
+    assert "reconnecting to resume" in out and "resuming at" in out
+
+
+def test_gap_resyncs_to_the_device_count(node, dev):
+    ctrl = rl.Link(backend=node)
+    dev.size, dev.slot1 = len(IMAGE), bytearray(IMAGE[:100])
+    fw_update.SlotBackend().write(ctrl, IMAGE)
+    assert bytes(dev.slot1) == IMAGE
+
+
+def test_apply_refusal_names_the_reason(node, dev):
+    dev.refuse = 5
+    with pytest.raises(ControlError, match="other board"):
+        run(node)
+    assert fw_update.pending(UNIT.hex())["phase"] == "writing", "kept for a retry"
+
+
+def test_mcuboot_refusal_is_reported(node, dev):
+    dev.mcuboot_ok = False
+    with pytest.raises(ControlError, match="MCUboot refused it"):
+        run(node)
+    assert dev.confirms == 0
+
+
+def test_changed_config_is_kept_not_pushed(node, dev):
+    orig = dev.apply
+
+    def apply_and_lose_config(a, t):
+        dev.config = rmbc(1, 0x9999)
+        return orig(a, t)
+
+    node.handlers[(NS_COMMON, CMD_FW_APPLY)] = apply_and_lose_config
+    with pytest.raises(ControlError, match="config changed across the update"):
+        run(node)
+
+
+def test_unconfirmed_test_image_blocks_a_new_update(node, dev):
+    dev.test = True
+    ctrl = rl.Link(backend=node)
+    with pytest.raises(ControlError, match="not confirmed"):
+        fw_update.prepare(ctrl, IMAGE, {}, fw_update.read_info(ctrl))
