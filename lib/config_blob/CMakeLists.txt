@@ -9,7 +9,7 @@ zephyr_library_sources(decode_macros.c decode_combos.c decode_conditionals.c
 		       decode_key_overrides.c decode_leaders.c decode_poshold.c
 		       decode_encoders.c decode_sliders.c decode_mouse.c decode_cluster.c
 		       decode_autocorrect.c decode_dongle.c
-		       decode_radio.c decode_power.c decode_display.c)
+		       decode_radio.c decode_power.c decode_display.c decode_update.c)
 # Link/latency profile resolver + constraint table + its blob decoder (§8, N6).
 zephyr_library_sources(link_profile.c decode_link_profile.c)
 

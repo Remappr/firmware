@@ -951,6 +951,40 @@ product hand overlays are deleted; bench fixtures stay.
    restore) with the `remappr-slot` backend. HIL on the U5A5: update, interrupt
    and resume, bad signature refused, crash before confirm reverts, confirm
    window from the blob honoured, config intact after the update.
+   Ruled 2026-12-13 (recommendations taken), in three PRs: **2a** firmware,
+   **2b** the `control_cli` host core, **2c** the client's `TBL_UPDATE`
+   compiler and TypeScript mirror; HIL after all three.
+   - Verbs: COMMON `0x19` `FW_BEGIN`, `0x1A` `FW_WRITE`, `0x1B` `FW_STATUS`,
+     `0x1C` `FW_APPLY`, `0x1D` `FW_CONFIRM`, `0x1E` `FW_ABORT`
+     (`CONFIG_REMAPPR_FW_SLOT`: MCUboot and `slot1_partition`). A sealed frame
+     cannot carry a whole SHA-256, so `FW_BEGIN` takes `{u8 image, u32 size,
+     8-byte id}`; the id (the file hash's first bytes) only names the transfer
+     for resume. Integrity is the image's SHA-256 TLV, which `FW_APPLY`
+     checks, and the signature, which only MCUboot checks.
+   - Writes go through Zephyr's `flash_img` with progressive erase, in order:
+     a frame below the received count is a resend and dropped, one past it is
+     refused with the count. Progress and the transfer id are kept in settings
+     every 16 KiB, so a transfer resumes after a reset.
+   - `FW_APPLY` also checks two protected TLVs sysbuild adds through imgtool:
+     `0xA0` image class and `0xA1` board target. A different hardware hash is
+     only the host's warning (D15 changes it on purpose).
+   - Confirm: a test image (MCUboot swap type `revert`) polls its checks
+     (`usb`, `app`; the board's `confirm-checks`, default `app`) and confirms
+     itself when they hold; past the confirm window it reboots so MCUboot
+     reverts. `FW_CONFIRM` confirms at once. A hard hang waits for phase 8's
+     watchdog. `FW_BEGIN` is refused while a test image is unconfirmed: slot 1
+     holds the image it reverts to.
+   - `TBL_UPDATE` v1: `u8 set | u16 confirm_s (5–600) | u8 checks | u8 route
+     (0xFF: first software route)`, append-only; lock, boot key and relay
+     fields arrive with the phases that read them. VALIDATE refuses a route
+     software cannot enter. The keymap's `bootloader` action takes that route.
+   - `FW_GET_INFO`: the derived `remappr-slot` route (kind 7) after the
+     declared ones; records `0x08` SLOT and `0x09` UPDATE.
+   - Host (2b): `tools/control_cli/fw_update.py`, a registry with
+     `remappr-slot` only, `.remappr-fw` packages checked against the manifest
+     key, a cache per unit id, config backup and restore; unit matching by
+     unit id (bootloader serials are phase 3). HIL's crash case is a probe
+     reset before `FW_CONFIRM`, not crash code in a product image.
 3. **Level C routes.** Backends `usb-dfuse` (U5A5 ROM: software ROM jump and
    BOOT0 by hand, writing the full image), `nordic-dfu` (the stick, replacing
    the `update-dongle` code path), `uf2` (needs a nice!nano-class board on the
@@ -1054,7 +1088,6 @@ Still to work out, not decisions:
 - the exact `FW_GET_INFO` layout and verb numbers (phase 1);
 - the JSON `update` field names and schema, `update.lock` included (phase 1,
   cross-repo);
-- the `TBL_UPDATE` byte layout and final ranges (phase 2);
 - the serial derivation per bootloader (phase 1 for ours, ST and Nordic);
 - the U5A5 ROM bootloader's USB pins and entry (AN2606 / AN3156: the U5 has USB
   DFU, but which pins is unconfirmed);
