@@ -113,6 +113,7 @@
       "cacheVariables": {
         "SHIELD": "remappr_proto_matrix",
         "EXTRA_CONF_FILE": "radio_local_keyboard.conf",
+        "REMAPPR_FLASHMAP": "boards/flashmap/nrf52840dk_keyboard_store.overlay",
         "FILE_SUFFIX": "keyboard"
       }
     },

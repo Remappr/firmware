@@ -2,6 +2,35 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+# The hub: on a board with a 2.4 GHz radio family (its .conf sets
+# CONFIG_REMAPPR_WIRELESS_FAMILY_<family>), the radio protocol, its pairing
+# crypto and the hub that serves the nodes. native_sim has none.
+config REMAPPR_RADIO_PROTO
+	default y if !REMAPPR_WIRELESS_FAMILY_NONE
+
+config REMAPPR_RADIO_CRYPTO
+	default y if !REMAPPR_WIRELESS_FAMILY_NONE
+
+config REMAPPR_DONGLE_HUB
+	default y if !REMAPPR_WIRELESS_FAMILY_NONE
+
+# The main thread runs the hub (PSA sessions): give it room.
+config MAIN_STACK_SIZE
+	default 8192 if REMAPPR_DONGLE_HUB
+
+if REMAPPR_USBD
+config REMAPPR_USBD_PRODUCT
+	default "Remappr Dongle"
+
+config REMAPPR_USBD_PID
+	default 0x0002
+endif
+
+# Settings from a pushed config (TBL_DONGLE: pairing window, failsafe, NKRO),
+# on a board whose memory map has the config slots (../Kconfig.hw).
+config REMAPPR_DEVICE_CONFIG
+	default y if $(DT_CONFIG_SLOTS)
+
 # The USB side (usb.c) turns a node's NKRO state into a boot-protocol
 # report for a host that has not switched to NKRO.
 config REMAPPR_HID_REPORT

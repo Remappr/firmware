@@ -57,3 +57,10 @@
 		routes = <&st_rom_stm32u5>;
 	};
 };
+
+/* The watchdog behind watchdog0, which the board files leave disabled.
+ * CONFIG_REMAPPR_WATCHDOG (off by default, on in remappr-release) needs it
+ * enabled; with the watchdog off no driver is built and nothing starts it. */
+&iwdg {
+	status = "okay";
+};

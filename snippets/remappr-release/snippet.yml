@@ -11,7 +11,8 @@
 #     (keyboard_node, mouse, joystick: subsys/remappr/device_runtime defaults
 #     CONTROL_AUTH(_SVC) from CONFIG_REMAPPR_RELEASE); dev builds have it OFF
 #   - CONFIG_REMAPPR_WATCHDOG on (task watchdog + reboot on a fatal error); the
-#     board fragments below enable the watchdog node where the board leaves it off
+#     board's own config enables the watchdog node behind watchdog0 (no board
+#     list here: the snippet is the same for every board)
 #   - no shell, debug-level logs compiled out
 #   - configure-time checks (subsys/remappr/release) that stop the build: BLE
 #     legacy pairing allowed, no watchdog, a shell, control auth off in an app
@@ -24,16 +25,3 @@
 name: remappr-release
 append:
   EXTRA_CONF_FILE: remappr-release.conf
-boards:
-  # Regex form matches "${BOARD}${BOARD_QUALIFIERS}" (e.g.
-  # nucleo_u5a5zj_q/stm32u5a5xx). These boards alias watchdog0 to a node their
-  # board files leave disabled; CONFIG_REMAPPR_WATCHDOG needs it enabled.
-  /nucleo_u5a5zj_q.*/:
-    append:
-      EXTRA_DTC_OVERLAY_FILE: boards/stm32_iwdg.overlay
-  /nucleo_u575zi_q.*/:
-    append:
-      EXTRA_DTC_OVERLAY_FILE: boards/stm32_iwdg.overlay
-  /nrf54lm20dk.*/:
-    append:
-      EXTRA_DTC_OVERLAY_FILE: boards/nrf54_wdt31.overlay

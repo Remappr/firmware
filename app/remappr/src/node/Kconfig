@@ -25,6 +25,28 @@ config REMAPPR_NODE_JOYSTICK
 
 endchoice
 
+# Each USB interface the node's devicetree declares (remappr/keyboard-hid.dtsi,
+# remappr/control-hid.dtsi, the mouse's and joystick's own nodes), on a board
+# with a USB device controller; the USB core and the control interface come
+# from ../../Kconfig.hw. A board's .conf may still set these.
+config REMAPPR_HID
+	default y if $(dt_nodelabel_enabled,hid_kbd) && $(DT_UDC)
+
+config REMAPPR_HID_MOUSE
+	default y if $(dt_nodelabel_enabled,hid_mouse) && $(DT_UDC)
+
+config REMAPPR_HID_GAMEPAD
+	default y if $(dt_nodelabel_enabled,hid_gamepad) && $(DT_UDC)
+
+config REMAPPR_CONTROL
+	default y if $(dt_nodelabel_enabled,hid_ctrl) && $(DT_UDC)
+
+# On a USB node the input drivers deliver each event in their own context, not
+# through the input thread: one less hop between a key and its report.
+choice INPUT_MODE
+	default INPUT_MODE_SYNCHRONOUS if REMAPPR_USBD
+endchoice
+
 if REMAPPR_NODE_KEYBOARD
 rsource "keyboard/Kconfig"
 endif

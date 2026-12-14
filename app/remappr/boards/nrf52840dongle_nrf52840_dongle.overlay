@@ -1,95 +1,12 @@
 /*
- * Remappr dongle on the nRF52840 Dongle (M7.3b bring-up target). The
- * composite USB HID device: four interfaces, one per hub output. The 16 B
- * NKRO keyboard report and the 7 B mouse report mirror the radio payloads
- * byte-for-byte; consumer/system are one 16-bit array slot each. FS USB ->
- * 1 ms IN polling everywhere (the radio merge runs faster; USB is the
- * 1 kHz leg on this devkit).
+ * Remappr dongle on the nRF52840 Dongle (M7.3b bring-up target). The USB
+ * interfaces and radio seed are the dongle preset's (remappr/dongle.dtsi);
+ * this file holds the stick's own LEDs and firmware-update route.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/ {
-	/* Boot keyboard (IF0): fixed 8-byte 6KRO report. IN-only — the LED
-	 * OUTPUT report rides the control endpoint (SET_REPORT); a stray
-	 * interrupt OUT endpoint makes ASUS/AMI UEFI refuse to bind the
-	 * interface. */
-	hid_kbd: hid_kbd {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Dongle Keyboard";
-		protocol-code = "keyboard";
-		in-report-size = <8>;
-		in-polling-period-us = <1000>;
-	};
-
-	/* NKRO keyboard interface (boot-menu fix): the 16-byte modifier +
-	 * bitmap report on a SEPARATE non-boot interface. The boot keyboard
-	 * above stays a plain 8-byte 6KRO report so a BIOS/UEFI can parse it
-	 * without SET_PROTOCOL(Boot). */
-	hid_nkro: hid_nkro {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Dongle Keyboard NKRO";
-		in-report-size = <22>; /* REMAPPR_KBD_NKRO_LEN: modifiers + usages 0..0xA7 */
-		in-polling-period-us = <1000>;
-	};
-
-	hid_mouse: hid_mouse {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Dongle Mouse";
-		protocol-code = "mouse";
-		in-report-size = <7>;
-		in-polling-period-us = <1000>;
-	};
-
-	hid_consumer: hid_consumer {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Dongle Consumer";
-		in-report-size = <2>;
-		in-polling-period-us = <1000>;
-	};
-
-	hid_system: hid_system {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Dongle System";
-		in-report-size = <2>;
-		in-polling-period-us = <1000>;
-	};
-
-	/* RUCP §6 host control leg: a vendor-HID (0xFF00) control interface so the
-	 * app addresses nodes through the dongle. 64-byte in/out reports, matching
-	 * the node's hid_ctrl (subsys/remappr/control_usb). */
-	hid_ctrl: hid_ctrl {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Dongle Control";
-		in-report-size = <64>;
-		in-polling-period-us = <1000>;
-		out-report-size = <64>;
-		out-polling-period-us = <1000>;
-	};
-
-	/* Gamepad interface for a joystick paired over the radio (input-layout
-	 * plan §7): the joystick's 17-byte report, verbatim. After hid_ctrl so the
-	 * existing interface numbers stay put. Disable it to drop the interface
-	 * (REMAPPR_DONGLE_HID_GAMEPAD follows). */
-	hid_gamepad: hid_gamepad {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Dongle Gamepad";
-		in-report-size = <17>;
-		in-polling-period-us = <1000>;
-	};
-
-	/* Config-driven 2.4 GHz channel hop-map seed (16 channels spread across
-	 * the band, interleaved so the first 8 already span it). remappr_chanmap
-	 * swaps bad channels out at runtime; this is just the starting spread.
-	 * First 8 = active map (diverse); last 8 = replacement pool ordered CLEAR
-	 * CHANNELS FIRST (Wi-Fi guard bands ESB 24/25, 49/50, 74-80), since a §16
-	 * eviction pulls pool[0] — so a swap lands in a quiet channel, not another
-	 * occupied one (the old pool led with ESB 12, itself under Wi-Fi ch1). */
-	remappr_radio: remappr-radio {
-		compatible = "remappr,radio-config";
-		channel-seed = /bits/ 8 <2 15 24 40 50 62 74 79 25 49 76 80 34 58 12 68>;
-	};
-};
+#include <remappr/dongle.dtsi>
 
 /* Status LEDs (dts/bindings/remappr,status-led.yaml): which board LED shows
  * what. Nothing in the image hardcodes an LED. */
