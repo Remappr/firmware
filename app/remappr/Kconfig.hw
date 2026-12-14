@@ -1,0 +1,62 @@
+# Hardware facts from the devicetree, as defaults for the node and dongle
+# images. A board states its hardware (a bench board's overlay, a board-gen
+# shield, the memory map) and gets what that hardware needs here, so no board
+# .conf repeats the preset's needs and a new board or MCU builds with none.
+# A board .conf may still override any of these. native_sim has no USB device
+# controller in use (no USB interface nodes) and no config slots, so it gets
+# none of them.
+# SPDX-License-Identifier: Apache-2.0
+
+DT_UDC := $(dt_nodelabel_enabled,zephyr_udc0)
+DT_CONFIG_SLOTS := $(dt_nodelabel_enabled,config_a_partition)
+
+# The config store (config_a / config_b in the memory map, REMAPPR_FLASHMAP)
+# and the settings the image keeps beside it (bonds, live tweaks).
+config FLASH
+	default y if $(DT_CONFIG_SLOTS)
+
+config FLASH_MAP
+	default y if $(DT_CONFIG_SLOTS)
+
+config SETTINGS
+	default y if $(DT_CONFIG_SLOTS)
+
+# Keys and buttons (a key matrix, gpio-keys such as a pairing button, analog
+# axes) report through the input subsystem; the matrix and the buttons read
+# their pins through the GPIO driver.
+DT_COMPAT_KBD_MATRIX := remappr,kbd-matrix
+DT_COMPAT_GPIO_KEYS := gpio-keys
+DT_COMPAT_ANALOG_AXIS := analog-axis
+
+config INPUT
+	default y if $(dt_compat_enabled,$(DT_COMPAT_KBD_MATRIX)) || $(dt_compat_enabled,$(DT_COMPAT_GPIO_KEYS)) || $(dt_compat_enabled,$(DT_COMPAT_ANALOG_AXIS))
+
+config GPIO
+	default y if $(dt_compat_enabled,$(DT_COMPAT_KBD_MATRIX)) || $(dt_compat_enabled,$(DT_COMPAT_GPIO_KEYS))
+
+# USB (the Remappr USB device core): the chip's unique id is the device's
+# serial number.
+config HWINFO
+	default y if REMAPPR_USBD
+
+# The vendor-HID control interface (remappr/control-hid.dtsi). The control
+# interface alone still needs the USB device core: a default here is not gated
+# by REMAPPR_CONTROL_USB's own depends-on.
+config REMAPPR_USBD
+	default y if $(dt_nodelabel_enabled,hid_ctrl) && $(DT_UDC)
+
+config REMAPPR_CONTROL_USB
+	default y if $(dt_nodelabel_enabled,hid_ctrl) && $(DT_UDC)
+
+# The USB stack logs every bus event at INFO; keep warnings and errors.
+choice USBD_LOG_LEVEL_CHOICE
+	default USBD_LOG_LEVEL_WRN if REMAPPR_USBD
+endchoice
+
+choice USBD_HID_LOG_LEVEL_CHOICE
+	default USBD_HID_LOG_LEVEL_WRN if REMAPPR_USBD
+endchoice
+
+choice UDC_DRIVER_LOG_LEVEL_CHOICE
+	default UDC_DRIVER_LOG_LEVEL_WRN if REMAPPR_USBD
+endchoice

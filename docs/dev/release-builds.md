@@ -56,7 +56,7 @@ for `SB_CONFIG_BOOT_SIGNATURE_TYPE_*` in `<build>/zephyr/.config`.
 | --- | --- | --- |
 | Control auth (§19): `CONFIG_REMAPPR_CONTROL_AUTH`, `_SVC` | off (no default) | on in every image with the shared device runtime (keyboard_node, mouse, joystick) wherever it has the control protocol: `subsys/remappr/device_runtime/Kconfig` defaults both to y from `CONFIG_REMAPPR_RELEASE`. The dongle has no auth yet. |
 | BLE pairing | `BT_SMP_SC_PAIR_ONLY=y` is Zephyr's default | must stay on: a fragment that turns legacy pairing back on stops the build |
-| `CONFIG_REMAPPR_WATCHDOG` | off | on. The snippet enables the node behind `watchdog0` where the board leaves it off: `&iwdg` on the STM32 Nucleo boards, `&wdt31` on the nRF54LM20 DK. |
+| `CONFIG_REMAPPR_WATCHDOG` | off | on. The board's own devicetree config enables the node behind `watchdog0` (the bench boards' keyboard overlays enable `&iwdg` on the STM32 Nucleo boards and `&wdt31` on the nRF54LM20 DK); the snippet names no board. |
 | Shell (`CONFIG_SHELL`) | off unless a HIL fragment adds it | forced off. A fragment or a `select` that turns it back on stops the build. |
 | Log mode | deferred. Immediate on the dongle DK and the sim preset. | deferred on the nRF52840 DK (the dongle). The sim preset is not covered. |
 | Debug logs | per module | compiled out (`CONFIG_LOG_MAX_LEVEL=3`). Info, warning and error logs stay. |
@@ -78,7 +78,8 @@ would still pass.
   `CONFIG_BT_SMP_SC_PAIR_ONLY` is off.
 - **Watchdog on.** The build stops if `CONFIG_REMAPPR_WATCHDOG` is off. It
   resolves to n on its own when the board's `watchdog0` node is disabled, so a
-  new board needs a fragment in the snippet that enables it.
+  new board enables that node in its own overlay (board-gen output or a bench
+  `boards/<board>_<preset>.overlay`).
 - **No shell.** The build stops if `CONFIG_SHELL` is on.
 - **Control auth on where the image wires it.** The shared device runtime
   (`CONFIG_REMAPPR_DEVICE_RUNTIME`: keyboard_node, mouse, joystick) wires auth
