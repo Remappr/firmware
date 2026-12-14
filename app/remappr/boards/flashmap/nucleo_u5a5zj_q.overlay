@@ -1,27 +1,15 @@
 /*
- * MCUboot's copy of the Remappr flash map — STM32U5A5 (4 MiB flash, &flash0,
- * 8 KiB sectors). boot_partition (64 KiB @0x0) holds MCUboot itself and is left
- * as the board defines it; the two 1904 KiB image slots plus the dual config
- * and storage partitions follow (no coredump partition: no coredump feature).
- *
- * KEEP IN SYNC with app/remappr/boards/nucleo_u5a5zj_q_keyboard.overlay.
+ * Config input, not firmware: the memory map a build of this board passes as
+ * REMAPPR_FLASHMAP (firmware update plan, phase 4). sysbuild applies the one
+ * file to the app and to MCUboot, so the two cannot disagree.
  */
 
 /*
- * MCUboot itself must link into boot_partition (64 KiB @0x0), not slot0. The
- * board's chosen code-partition defaults to &slot0_partition (correct for the
- * application image). MCUboot normally overrides this to &boot_partition via its
- * own boot/zephyr/app.overlay — but sysbuild.cmake hands us to the mcuboot image
- * through mcuboot_DTC_OVERLAY_FILE, which REPLACES that default overlay. So the
- * override is lost unless re-asserted here. Without it MCUboot links at the
- * slot0 offset (0x10000) and the reset vector at flash base is empty -> the chip
- * boots garbage and HardFaults.
+ * Remappr flash map — STM32U5A5 (4 MiB flash, &flash0,
+ * 8 KiB sectors). boot_partition (64 KiB @0x0) holds MCUboot itself and is left
+ * as the board defines it; the two 1904 KiB image slots plus the dual config
+ * and storage partitions follow (no coredump partition: no coredump feature).
  */
-/ {
-	chosen {
-		zephyr,code-partition = &boot_partition;
-	};
-};
 
 /delete-node/ &slot0_partition;
 /delete-node/ &slot1_partition;
@@ -64,7 +52,7 @@
 /* The last 1 KiB of SRAM survives a reset and is linked by nobody: the ROM-jump
  * marker of the st-rom-stm32u5 update route (firmware update plan, phase 1a).
  * The application carves the same block (boards/nucleo_u5a5zj_q_keyboard.overlay), so the
- * marker crosses its boot untouched. KEEP THE TWO IN SYNC. */
+ * marker crosses its boot untouched. */
 &sram0 {
 	reg = <0x20000000 DT_SIZE_K(2495)>; /* 2496 KiB less the retained block */
 };
@@ -76,7 +64,7 @@
 		zephyr,memory-region = "RetainedMem";
 		status = "okay";
 
-		retainedmem {
+		fwu_retained: retainedmem {
 			compatible = "zephyr,retained-ram";
 			status = "okay";
 		};

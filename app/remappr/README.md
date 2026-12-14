@@ -12,10 +12,10 @@ and options. Sysbuild names the image `remappr`, so image-scoped arguments are
 | Preset | Image | Sources | Notes |
 | --- | --- | --- | --- |
 | `coproc` | [radio coprocessor](src/coproc/README.md) | `src/coproc/` | |
-| `dongle` | [2.4 GHz dongle](src/dongle/README.md) | `src/dongle/` | partition maps `pm_static_<board>_dongle.yml` |
+| `dongle` | [2.4 GHz dongle](src/dongle/README.md) | `src/dongle/` | |
 | `mouse` | [mouse](src/node/mouse/README.md) | `src/node/mouse/` | 2.4 GHz: `-Dremappr_EXTRA_CONF_FILE=radio_local_mouse.conf` |
 | `joystick` | [joystick](src/node/joystick/README.md) | `src/node/joystick/` | 2.4 GHz: `-Dremappr_EXTRA_CONF_FILE=radio_local_joystick.conf` |
-| `keyboard` | [keyboard](src/node/keyboard/README.md) | `src/node/keyboard/` | 2.4 GHz: `radio_local_keyboard.conf`; election: `election_keyboard.conf`; MCUboot on lm20 / U575 / U5A5 (`sysbuild_keyboard.conf` turns on `SB_CONFIG_REMAPPR_MCUBOOT`; boards in `Kconfig.sysbuild`; flash map in `sysbuild/`) |
+| `keyboard` | [keyboard](src/node/keyboard/README.md) | `src/node/keyboard/` | 2.4 GHz: `radio_local_keyboard.conf`; election: `election_keyboard.conf` |
 | `sim` | [cluster simulator node](src/sim/README.md) | `src/sim/` | test harness for `tools/cluster_sim`; role fragments `main_sim.conf`, `election_sim.conf`, `config_sync_sim.conf`; demo services `rgb_sim.conf`, `haptic_sim.conf`, `oled_sim.conf` |
 
 The keyboard, mouse and joystick are functions of one node runtime,
@@ -26,8 +26,28 @@ function (`CONFIG_REMAPPR_IMAGE_NODE` plus `CONFIG_REMAPPR_NODE_KEYBOARD`,
 boot steps and one loop step.
 
 ```sh
-west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=coproc
+west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=coproc \
+	-DREMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
 ```
+
+## Bootloader and memory map
+
+Every hardware image gets MCUboot by default (`SB_CONFIG_REMAPPR_MCUBOOT`; the
+sim preset has none), with the options and their defaults in
+`Kconfig.sysbuild`. Nothing here names a board: a build supplies the memory
+map as config.
+
+- `-DREMAPPR_FLASHMAP=<overlay>` is one devicetree overlay with the partitions
+  (`boot_partition`, `slot0_partition`, `slot1_partition`, `config_a_partition`,
+  `config_b_partition`, `storage_partition`) and any RAM block both images must
+  agree on. Sysbuild applies it to the app and to MCUboot. Without it the build
+  takes the board's own map, which must then have those partitions.
+- `-DSB_CONFIG_REMAPPR_MCUBOOT=n` builds the app alone, for a board whose
+  vendor bootloader must stay first or a bench build that needs none.
+- A product JSON sets both: `sysbuild` options and the map file (`tools/recipe`).
+
+`boards/flashmap/` holds the maps of the bench boards; the twister scenarios in
+`sample.yaml` pass them.
 
 Every file in `boards/` carries a preset suffix: an unsuffixed board file would
 be picked by every preset that has none of its own.
