@@ -84,7 +84,7 @@ tests:
         - "Remappr mouse(_node)? boot"
   app.remappr.mouse.nrf52840dk:
     build_only: true
-    extra_args: FILE_SUFFIX=mouse REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+    extra_args: FILE_SUFFIX=mouse REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay SB_CONFIG_REMAPPR_MCUBOOT_DFU_USB=y
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.mouse.nrf52840dk.radio:
@@ -97,7 +97,7 @@ tests:
     integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.mouse.nrf52840dk.release:
     build_only: true
-    extra_args: FILE_SUFFIX=mouse REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
+    extra_args: FILE_SUFFIX=mouse REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y SB_CONFIG_REMAPPR_MCUBOOT_DFU_USB=y
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
     required_snippets: [remappr-release]

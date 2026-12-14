@@ -1082,6 +1082,38 @@ product hand overlays are deleted; bench fixtures stay.
    - PRs: **4a** MCUboot and the flash maps, **4b** the update mode, the routes
      and the host backend, **4c** the client if it must read anything new;
      HIL after 4a and 4b on the mouse (DK 1050257535) and the stick.
+   - 4b as built: `SB_CONFIG_REMAPPR_MCUBOOT_DFU` (none, or `_USB`: MCUboot's
+     `BOOT_USB_DFU_GPIO` on the `mcuboot-button0` alias, plus
+     `BOOT_USB_DFU_NO_APPLICATION`, serial recovery off), default none on
+     every MCU; the mouse scenarios turn it on, not the stick's (HIL below).
+     MCUboot enumerates as `1209:0005` "Remappr Bootloader" with the hwinfo
+     serial. It writes over slot 0 (DFU alt 1: inside MCUboot, Zephyr's
+     flash_img targets slot 0), so the route is checked but does not revert.
+     After a DFU session MCUboot resets instead of jumping: an action hook
+     (`subsys/remappr/bootloader/mcuboot_usb_dfu_reset.c`, added to MCUboot
+     by this module) and `USB_DFU_REBOOT` when there was no image; without
+     it the app's USB never starts (MCUboot's stack used the nRF VBUS and
+     power-ready events). It has no software entry: MCUboot's USB DFU reads
+     no boot mode, and on a two-slot board `remappr-slot` already covers
+     that case. The route is
+     the catalog entry `dts/remappr/fw-update/mcuboot-usb-dfu.dtsi`, which
+     sysbuild enables in the app; FW_GET_INFO lists it after the board's
+     routes. Stick MCUboot: 57.3 KB of 60 KB. On an MCUboot board the
+     `nordic-dfu` artifact is now MCUboot plus the signed app from the boot
+     partition (the Nordic bootloader writes at its own app start). The
+     `hwinfo` serial is the last 8 bytes of the id, as Zephyr's USB stack
+     makes it.
+   - 4b HIL 2026-12-14: DK 1050257535 (dongle preset, the mouse preset's
+     sensor answers and could move the PC cursor): Button 1 at reset ->
+     `1209:0005`, `update`/`recover` over usb-dfu wrote 155 KB in 17 s,
+     running v0.1.1 after, the unit back on USB by itself. Stick: MCUboot +
+     app installed over `nordic-dfu`, config v28 intact (after a fix:
+     `fwpkg` now pads the Nordic zip to whole words, as nrfutil does; an
+     odd length failed the bootloader's CRC). The stick's MCUboot USB DFU
+     is unreachable by hand: its Open Bootloader enters its own DFU on SW1
+     at power-up and on RESET, and it already covers manual and software
+     recovery, so the stick builds without it (ruled 2026-12-14). Linux
+     needs a udev rule for `1209:0005` (dfu-util opens the USB device).
 5. **Sub-chips.** SPI `FW_*` into the coprocessor; paired apply and confirm, and
    the ordering rules. HIL: break either image, both revert.
 6. **Releases and the app.** `release.yml` and `beta.yml` (#257) extended
