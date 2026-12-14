@@ -21,12 +21,20 @@ presets) is in [CLion / CMake presets](../dev/ide-clion.md).
 
 ## Building an image
 
+There are two ways to build, and both produce the same firmware:
+
+- [Building with JSON](building-with-json.md): a device described in JSON
+  (a catalog device or your own), turned into a bundle by board-gen and built
+  with `tools/recipe/build_from_json.py`.
+- [Building without JSON](building-without-json.md): plain `west build` with
+  the options below, and a hand-written shield for new hardware.
+
 Every image comes from `app/remappr`; the preset picks which one:
 
 ```sh
 west build -p always -b <board> --sysbuild remappr-firmware/app/remappr \
 	[-S <snippet> ...] -- -DFILE_SUFFIX=<preset> \
-	[-DSHIELD=<shield>] [-DREMAPPR_FLASHMAP=<controller>[:<map>]]
+	[-Dremappr_SHIELD=<shield>] [-DREMAPPR_FLASHMAP=<controller>[:<map>]]
 ```
 
 - **Board**: any Zephyr board with the peripherals the image needs. Files in
@@ -56,7 +64,8 @@ west build -p always -b <board> --sysbuild remappr-firmware/app/remappr \
 | `remappr-release` | Release profile: control auth and watchdog on, dev conveniences off, your signing key |
 
 A device described in JSON can be built in one step: board-gen turns it into a
-bundle, and `tools/recipe/build_from_json.py` builds every image in it.
+bundle, and `tools/recipe/build_from_json.py` builds every image in it
+([building with JSON](building-with-json.md)).
 
 ```sh
 python3 remappr-firmware/tools/recipe/build_from_json.py <bundle or build.json> \
