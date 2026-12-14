@@ -202,17 +202,18 @@ REMAPPR_BLE_HIDS_DEF(INPUT_REPORT_KEYS_MAX_LEN BLE_REP_SZ_CONSUMER BLE_REP_SZ_SY
 	0xC0              /* End Collection (consumer) */
 
 /* GD System Control (power/sleep/wake): one 16-bit usage array. The usage range
- * matches the USB system-control descriptor (REMAPPR_HID_SYSTEM_REPORT_DESC), so
- * the same usage rides either transport unchanged. */
+ * matches the USB system-control descriptor (REMAPPR_HID_SYSTEM_REPORT_DESC,
+ * 0x81..0x8F — no axes / System D-Pad, so no phantom joystick), so the same
+ * usage rides either transport unchanged. */
 #define REMAPPR_BLE_SYSCTRL_COLLECTION                                         \
 	0x05, 0x01,       /* Usage Page (Generic Desktop) */                   \
 	0x09, 0x80,       /* Usage (System Control) */                         \
 	0xA1, 0x01,       /* Collection (Application) */                       \
 	0x85, HID_REPORT_ID_SYSCTRL,                                           \
-	0x15, 0x00,       /* Logical Minimum (0) */                            \
-	0x26, 0xB7, 0x00, /* Logical Maximum (0xB7) */                         \
-	0x19, 0x00,       /* Usage Minimum (0) */                              \
-	0x2A, 0xB7, 0x00, /* Usage Maximum (0xB7) */                           \
+	0x16, 0x81, 0x00, /* Logical Minimum (0x81) */                         \
+	0x26, 0x8F, 0x00, /* Logical Maximum (0x8F) */                         \
+	0x19, 0x81,       /* Usage Minimum (0x81, System Power Down) */        \
+	0x29, 0x8F,       /* Usage Maximum (0x8F, System Warm Restart) */      \
 	0x75, 0x10,       /* Report Size (16) */                               \
 	0x95, 0x01,       /* Report Count (1) */                               \
 	0x81, 0x00,       /* Input (Data, Array, Abs) */                       \

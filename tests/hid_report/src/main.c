@@ -302,3 +302,72 @@ ZTEST(hid_report, test_international_keys)
 	zassert_equal(boot[3], 0x90);
 	zassert_equal(boot[4], 0x00);
 }
+
+/* ---- system-control descriptor (REMAPPR_HID_SYSTEM_REPORT_DESC) ---------------- */
+
+#include <remappr/hid_report_desc.h>
+
+/* Walk the short items of a report descriptor and pull out the System Control
+ * array's Usage Min/Max (unsigned) and Logical Min/Max (signed, per HID 1.11
+ * §6.2.2.7: a 1-byte 0x81 is -127). */
+struct sysctrl_items {
+	uint32_t usage_min, usage_max;
+	int32_t logical_min, logical_max;
+};
+
+static struct sysctrl_items parse_sysctrl(const uint8_t *d, size_t len)
+{
+	struct sysctrl_items it = {0};
+
+	for (size_t i = 0; i < len;) {
+		const uint8_t prefix = d[i];
+		const size_t sz = (prefix & 0x3U) == 3U ? 4U : (prefix & 0x3U);
+		uint32_t u = 0;
+
+		zassert_true(i + 1U + sz <= len, "truncated item at %zu", i);
+		for (size_t b = 0; b < sz; b++) {
+			u |= (uint32_t)d[i + 1U + b] << (8U * b);
+		}
+		const int32_t s = sz == 1U ? (int8_t)u : sz == 2U ? (int16_t)u : (int32_t)u;
+
+		switch (prefix & 0xFCU) {
+		case 0x18: it.usage_min = u; break;   /* Usage Minimum (local) */
+		case 0x28: it.usage_max = u; break;   /* Usage Maximum (local) */
+		case 0x14: it.logical_min = s; break; /* Logical Minimum (global) */
+		case 0x24: it.logical_max = s; break; /* Logical Maximum (global) */
+		default: break;
+		}
+		i += 1U + sz;
+	}
+	return it;
+}
+
+static bool usage_declared(const struct sysctrl_items *it, uint32_t usage)
+{
+	return usage >= it->usage_min && usage <= it->usage_max &&
+	       (int32_t)usage >= it->logical_min && (int32_t)usage <= it->logical_max;
+}
+
+/* Axes (0x30..0x38) or System D-Pad (0x90..0x93) in the System Control array
+ * make Linux map ABS_* / D-pad and udev tag the interface ID_INPUT_JOYSTICK. */
+ZTEST(hid_report, test_sysctrl_desc_no_joystick_usages)
+{
+	static const uint8_t desc[] = {REMAPPR_HID_SYSTEM_REPORT_DESC};
+	const struct sysctrl_items it = parse_sysctrl(desc, sizeof(desc));
+
+	for (uint32_t u = 0x30; u <= 0x38; u++) {
+		zassert_false(usage_declared(&it, u), "axis usage 0x%02x declared", u);
+	}
+	for (uint32_t u = 0x90; u <= 0x93; u++) {
+		zassert_false(usage_declared(&it, u), "D-pad usage 0x%02x declared", u);
+	}
+	/* Power Down / Sleep / Wake Up stay sendable (RSC_POWER/SLEEP/WAKE). */
+	zassert_true(usage_declared(&it, 0x81));
+	zassert_true(usage_declared(&it, 0x82));
+	zassert_true(usage_declared(&it, 0x83));
+	/* Release (0) lies outside Logical Min..Max: "no control asserted". */
+	zassert_true(it.logical_min > 0);
+	/* Array: logical value == usage (index offset 0). */
+	zassert_equal(it.logical_min, (int32_t)it.usage_min);
+	zassert_equal(it.logical_max, (int32_t)it.usage_max);
+}

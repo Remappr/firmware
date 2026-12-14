@@ -359,7 +359,8 @@ static uint64_t now_us64(void)
 
 static void submit_warn(const char *what, int err)
 {
-	if (err != 0 && err != -EAGAIN) {
+	/* -ENOTCONN: the gamepad interface is off the bus (no joystick online). */
+	if (err != 0 && err != -EAGAIN && err != -ENOTCONN) {
 		LOG_WRN("%s submit failed (%d)", what, err);
 	}
 }
@@ -508,6 +509,21 @@ static void update_link_led(void)
 {
 	remappr_status_led_link(hub.failsafe.roster != 0U);
 }
+
+#if defined(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD)
+/* The gamepad interface follows the roster-live joysticks (same horizon as the
+ * LED and the §5.9 "online" bit, so ordinary RF loss does not flap it). */
+static void update_gamepad_present(void)
+{
+	bool present = false;
+
+	for (uint8_t p = 1U; p <= REMAPPR_RADIO_MAX_DEVICES; p++) {
+		present |= (hub.failsafe.roster & BIT(p)) != 0U &&
+			   hub.pipe[p].device_type == REMAPPR_RADIO_DEV_JOYSTICK;
+	}
+	remappr_dongle_usb_set_gamepad_present(present);
+}
+#endif
 
 /* The RUCP §6 control relay (host_send_reply / serve_dongle_ns / relay_to_node
  * / host_control_in / host_control_poll / expire_pending) lives in
@@ -680,6 +696,9 @@ static void beacon_window(uint64_t now)
 	}
 
 	update_link_led();
+#if defined(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD)
+	update_gamepad_present();
+#endif
 }
 
 /* ---- event handling -------------------------------------------------------------- */

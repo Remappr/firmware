@@ -82,6 +82,11 @@ UDC_STATIC_BUF_DEFINE(gamepad_buf, REMAPPR_RADIO_GAMEPAD_PAYLOAD);
 
 static const struct device *iface_dev[IFACE_COUNT];
 static atomic_t iface_ready_bits;
+#if defined(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD)
+/* The gamepad interface is on the bus only while a joystick is online. */
+static const char *gamepad_class;
+static atomic_t gamepad_attached;
+#endif
 static atomic_t kbd_protocol = ATOMIC_INIT(HID_PROTOCOL_REPORT);
 /* 6KRO by default: relayed keystrokes go out the boot keyboard interface so a
  * BIOS/UEFI reading the boot endpoint in report-default (no SET_PROTOCOL(Boot))
@@ -454,6 +459,19 @@ int remappr_dongle_usb_init(void)
 	}
 #endif
 
+#if defined(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD)
+	/* Boot without the gamepad: a host would list an idle controller with no
+	 * joystick around. remappr_dongle_usb_set_gamepad_present() attaches it. */
+	gamepad_class = remappr_usbd_class_name(iface_dev[IFACE_GAMEPAD]);
+	err = remappr_usbd_defer_class(gamepad_class);
+	if (err) {
+		/* Keep the old always-on gamepad rather than lose USB. */
+		LOG_ERR("Gamepad class defer failed (%d): always on", err);
+		gamepad_class = NULL;
+		atomic_set(&gamepad_attached, 1);
+	}
+#endif
+
 	/* Shared bring-up + message handler (subsys/remappr/hid/usbd.c): the same
 	 * VBUS enable/disable this file used to carry, plus the bus-SUSPEND latch
 	 * the submit path reads (remappr_usbd_suspended). */
@@ -463,7 +481,8 @@ int remappr_dongle_usb_init(void)
 	}
 
 	LOG_INF("Composite HID up (kbd + nkro + mouse + consumer + system%s)",
-		IS_ENABLED(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD) ? " + gamepad" : "");
+		IS_ENABLED(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD) ?
+		" + gamepad on demand" : "");
 	return 0;
 }
 
@@ -561,8 +580,45 @@ int remappr_dongle_usb_system(uint8_t usage)
 }
 
 #if defined(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD)
+void remappr_dongle_usb_set_gamepad_present(bool present)
+{
+	/* Uptime (ms, never 0) the last joystick went offline; 0 = not pending. */
+	static uint32_t absent_since_ms;
+	const bool attached = atomic_get(&gamepad_attached) != 0;
+
+	if (present) {
+		absent_since_ms = 0U;
+	} else if (attached) {
+		const uint32_t now = k_uptime_get_32() | 1U;
+
+		if (absent_since_ms == 0U) {
+			absent_since_ms = now;
+		}
+		if (now - absent_since_ms < CONFIG_REMAPPR_DONGLE_GAMEPAD_DETACH_MS) {
+			return; /* debounce: an RF dropout must not flap USB */
+		}
+	}
+	/* A re-enumeration would disconnect a sleeping host's port (and may wake
+	 * it): wait for RESUME, this is re-evaluated every beacon. */
+	if (present == attached || gamepad_class == NULL || remappr_usbd_suspended()) {
+		return;
+	}
+
+	int err = remappr_usbd_set_class_enabled(gamepad_class, present);
+
+	if (err != 0) {
+		LOG_ERR("Gamepad interface %s failed (%d)",
+			present ? "attach" : "detach", err);
+	}
+	atomic_set(&gamepad_attached, present ? 1 : 0);
+	absent_since_ms = 0U;
+}
+
 int remappr_dongle_usb_gamepad(const uint8_t report[REMAPPR_RADIO_GAMEPAD_PAYLOAD])
 {
+	if (atomic_get(&gamepad_attached) == 0) {
+		return -ENOTCONN; /* interface off the bus: no joystick online */
+	}
 	if (!iface_ready(IFACE_GAMEPAD)) {
 		return -EAGAIN;
 	}
