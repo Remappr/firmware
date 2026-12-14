@@ -92,3 +92,12 @@ def test_app_class_matches_bootloader_c():
                             "CONFIG_REMAPPR_NODE_KEYBOARD": "y"}) == "dongle"
     assert fwpkg.app_class({"CONFIG_REMAPPR_NODE_MOUSE": "y"}) == "mouse"
     assert fwpkg.app_class({}) == ""
+
+
+def test_nordic_zip_of_a_full_image_verifies_its_mcuboot_part():
+    """On an MCUboot board the nordic-dfu zip holds MCUboot + the signed app
+    from the boot partition start; verify slices slot 0 out of the zip's app."""
+    flat = bytes([0xAA]) * 0x100 + bytes(range(256)) * 2
+    parts = fwpkg._nordic_parts(fwpkg.nordic_zip(flat))
+    assert parts[0] == flat
+    assert parts[0][0x100:] == bytes(range(256)) * 2

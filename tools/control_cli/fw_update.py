@@ -304,7 +304,7 @@ class UsbBootBackend:
     Read from sysfs: the serial is world-readable there, while reading it
     through libusb needs write access to the device node."""
 
-    level = 1  # C
+    level = 2  # C
     SYSFS = "/sys/bus/usb/devices"
 
     def sight(self, usb_ids) -> list[dict]:
@@ -323,6 +323,29 @@ class UsbBootBackend:
                 found.append({"kind": self.kind, "serial": attr(dev, "serial"),
                               "usb_id": [int(vid, 16), int(pid, 16)]})
         return found
+
+
+class UsbDfuBackend(UsbBootBackend):
+    """usb-dfu (MCUboot's own DFU mode): dfu-util writes the signed image into
+    slot 1 (alt 1); MCUboot checks it, swaps it in as a test image and boots it,
+    and the image confirms itself or reverts."""
+
+    kind = "usb-dfu"
+    level = 1  # B
+
+    def write(self, sighting: dict, image: bytes, meta: dict) -> None:
+        vid, pid = sighting["usb_id"]
+        with tempfile.NamedTemporaryFile(suffix=".bin") as f:
+            f.write(image)
+            f.flush()
+            # shortcut: alt 1 = slot 1; a single-slot memory map would need alt 0.
+            args = ["dfu-util", "-d", f"{vid:04x}:{pid:04x}", "-a", "1", "-D", f.name]
+            if sighting.get("serial"):
+                args[3:3] = ["-S", sighting["serial"]]
+            r = _run(args, "usb-dfu")
+        # MCUboot leaves DFU as soon as the image is in: a status error after is normal.
+        if "Download done" not in r.stdout + r.stderr:
+            raise ControlError(f"dfu-util failed: {(r.stderr or r.stdout).strip()[-300:]}")
 
 
 class DfuseBackend(UsbBootBackend):
@@ -371,7 +394,7 @@ class Uf2Backend:
     one-appeared fallback, or by hand."""
 
     kind = "uf2"
-    level = 1  # C
+    level = 2  # C
 
     @staticmethod
     def _mounts() -> list[str]:
@@ -400,7 +423,8 @@ class Uf2Backend:
             os.fsync(f.fileno())
 
 
-REGISTRY = {b.kind: b for b in (SlotBackend(), DfuseBackend(), NordicDfuBackend(), Uf2Backend())}
+REGISTRY = {b.kind: b for b in (SlotBackend(), UsbDfuBackend(), DfuseBackend(),
+                                NordicDfuBackend(), Uf2Backend())}
 
 
 def sightings(route: dict | None = None) -> list[dict]:

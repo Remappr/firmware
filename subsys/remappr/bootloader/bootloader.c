@@ -87,7 +87,11 @@ struct route {
 				 (DT_NODE_HAS_PROP(n, manual_entry)                        \
 					  ? REMAPPR_FW_ROUTE_F_MANUAL : 0U) |              \
 				 (DT_NODE_HAS_PROP(n, usb_id) ? REMAPPR_FW_ROUTE_F_USB_ID  \
-							       : 0U),                      \
+							       : 0U) |                     \
+				 (DT_PROP(n, image_checked) ? REMAPPR_FW_ROUTE_F_CHECKED   \
+							    : 0U) |                        \
+				 (DT_PROP(n, image_reverts) ? REMAPPR_FW_ROUTE_F_REVERTS   \
+							    : 0U),                         \
 			.manual = COND_CODE_1(DT_NODE_HAS_PROP(n, manual_entry),           \
 				(DT_ENUM_IDX(n, manual_entry) + 1U), (0U)),                \
 			.vid = COND_CODE_1(DT_NODE_HAS_PROP(n, usb_id),                    \
@@ -100,13 +104,27 @@ struct route {
 #define ROUTE_ELEM(node, prop, idx) ROUTE_INIT(DT_PHANDLE_BY_IDX(node, prop, idx))
 #define ROUTE_CHECK_ELEM(node, prop, idx) ROUTE_CHECKS(DT_PHANDLE_BY_IDX(node, prop, idx))
 
+/* MCUboot's own USB DFU mode (SB_CONFIG_REMAPPR_MCUBOOT_DFU_USB): sysbuild
+ * enables this catalog entry in the app, which lists it after the board's. */
+#define MCUBOOT_DFU_NODE DT_NODELABEL(mcuboot_usb_dfu)
+#define HAS_MCUBOOT_DFU  DT_NODE_HAS_STATUS_OKAY(MCUBOOT_DFU_NODE)
+
 #if DT_NODE_EXISTS(FWU_NODE)
 DT_FOREACH_PROP_ELEM(FWU_NODE, routes, ROUTE_CHECK_ELEM)
-static const struct route routes[] = {DT_FOREACH_PROP_ELEM(FWU_NODE, routes, ROUTE_ELEM)};
+#endif
+#if DT_NODE_EXISTS(FWU_NODE) || HAS_MCUBOOT_DFU
+static const struct route routes[] = {
+#if DT_NODE_EXISTS(FWU_NODE)
+	DT_FOREACH_PROP_ELEM(FWU_NODE, routes, ROUTE_ELEM)
+#endif
+#if HAS_MCUBOOT_DFU
+	ROUTE_INIT(MCUBOOT_DFU_NODE)
+#endif
+};
 static const uint8_t route_count = ARRAY_SIZE(routes);
 #else
 static const struct route routes[1];
-static const uint8_t route_count; /* no remappr,fw-update node: no routes */
+static const uint8_t route_count; /* no routes declared */
 #endif
 
 static bool route_ready(const struct route *r)
@@ -384,9 +402,10 @@ static size_t boot_serial(uint8_t fmt, const uint8_t *uid, ssize_t uid_len, char
 {
 	switch (fmt) {
 	case SERIAL_HWINFO: {
+		/* The last 8 bytes, as Zephyr's USB device stack makes its serial. */
 		size_t n = 0;
 
-		for (ssize_t i = 0; i < uid_len && i < 8; i++) {
+		for (ssize_t i = MAX(uid_len - 8, 0); i < uid_len; i++) {
 			n += put_hex(uid[i], 2, &out[n]);
 		}
 		return n;
