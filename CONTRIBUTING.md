@@ -88,12 +88,11 @@ minor, `fix` → patch while 0.x. Once the release flow is on, PRs go into **`de
 not `main`, and a PR `dev` → `main` is a release; until then, into `main`. See
 [RELEASING.md](RELEASING.md).
 
-## License
+## License and Contributor License Agreement (CLA)
 
 Remappr Firmware is licensed under `GPL-3.0-or-later WITH GPL-3.0-linking-exception`
 (see [LICENSE](LICENSE) and [LICENSE-EXCEPTION](LICENSE-EXCEPTION)).
 
-While the firmware is in beta, external pull requests are not yet accepted.
-Once external contributions open, a Contributor License Agreement (CLA) will be
-required before merge so the project can maintain the linking exception and
-offer commercial licensing in the future.
+Contributions are welcome. Before a pull request can be merged, contributors
+must sign the [Contributor License Agreement (CLA)](CLA.md) so the project can
+maintain the vendor-SDK linking exception and offer commercial licensing.
