@@ -3,7 +3,9 @@
 # Everything N5a needs in one flag, so the owed hardware run is a build command
 # rather than five -D flags:
 #
-#   west build -b nucleo_u575zi_q app/remappr -S remappr-failover-degrade -- -DFILE_SUFFIX=keyboard
+#   west build -b nucleo_u575zi_q app/remappr -S remappr-failover-degrade -- -DFILE_SUFFIX=keyboard \
+#     -Dremappr_EXTRA_CONF_FILE=../../tests/rigs/node_bus/nucleo_u575zi_q_follower.conf \
+#     -Dremappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/node_bus/nucleo_u575zi_q_follower.overlay
 #
 # What it turns on: a follower that loses its coordinator promotes itself to
 # standalone so its local keymap keeps typing (NODE_BUS_FAILOVER, which pulls in

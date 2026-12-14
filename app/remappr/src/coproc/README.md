@@ -21,8 +21,8 @@ backend) are in `Kconfig` next to this file.
 ## Hardware
 
 Any Zephyr board with a 2.4 GHz radio the radio layer supports and an SPI slave
-(SPIS) plus a data-ready GPIO toward the main MCU, wired in the board overlay
-(`remappr_coproc` node). Where it has run:
+(SPIS) plus a data-ready GPIO toward the main MCU, wired in a devicetree overlay
+(`remappr_coproc` node; the bench boards' wiring is in `tests/rigs/coproc/`). Where it has run:
 [tested microcontrollers](../../../../README.md#tested-microcontrollers).
 
 ## Build and flash

@@ -41,6 +41,7 @@ build_keyboard() {
 build_coproc() {
 	west build -p auto -b nrf52840dk/nrf52840 --sysbuild -d "$OUT/coproc" "$FW/app/remappr" -- -DFILE_SUFFIX=coproc \
 		-DREMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay \
+		"-Dremappr_EXTRA_DTC_OVERLAY_FILE=$FW/tests/rigs/coproc/nrf52840dk.overlay" \
 		"-Dremappr_EXTRA_CONF_FILE=$HIL/coproc/bench.conf"
 }
 

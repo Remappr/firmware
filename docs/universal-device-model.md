@@ -1342,7 +1342,7 @@ each with its own size budget:
 
 `esb_peer.conf` (node bus + `CLUSTER_ESB_PEER`) goes on top of the image's
 `radio_local_<preset>.conf`; the port is a bench overlay
-(`boards/nrf52840dk_nrf52840_esb_peer.overlay`), and board-gen learns the
+(`tests/rigs/peer/esb.overlay`), and board-gen learns the
 `esb-peer` port with real hardware. A node-bus keyboard holds a 16 KiB config,
 so the DK's config slots grew to 16 KiB each. Against the radio keyboard the
 peer keyboard costs ~45 KB flash and ~26 KB RAM: the 16 KiB config buffer
@@ -1355,7 +1355,7 @@ mini-hub's thread and queues.
   the handshake peaked at 2300 B). It is
   `CONFIG_REMAPPR_CLUSTER_ESB_PEER_HUB_STACK`, default 4096.
 - *Control on a DK half*: the keyboard peer scenario adds
-  `boards/nrf52840dk_nrf52840_control.overlay` (the control HID), so the app
+  `tests/rigs/peer/control.overlay` (the control HID), so the app
   reaches a DK half directly for `PEER_PAIR` and `GET_LATENCY`.
 - *USB core for control alone*: a keyboard whose devicetree has `hid_ctrl`
   now brings up `REMAPPR_USBD` itself; before, the control interface's
@@ -1719,7 +1719,7 @@ names it `ble-peer`; the binding's `transport` enum gains `ble-peer`.
 *Built (part 5).* The preset scenario `app.remappr.keyboard.nrf52840dk.ble_peer`
 (the D6 BLE peer HIL image): `app/remappr/ble_peer.conf` with the `remappr-ble`
 snippet, `election_keyboard.conf`, and the `ble-peer` port in
-`boards/nrf52840dk_nrf52840_ble_peer.overlay` beside the control overlay. Like
+`tests/rigs/peer/ble.overlay` beside the control overlay. Like
 `radio_local_keyboard.conf`, `ble_peer.conf` turns on the flash config store and
 the control core; the DK's config slots for either fragment come from the
 memory map input (`REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk_keyboard_store.overlay`). The image has its size budget, and the BLE peer symbol rules
@@ -1895,7 +1895,7 @@ Rulings (2026-11-26):
 - **Images**: only `nucleo_u5a5.bench14.node_bus_main` builds the coordinator
   side (node bus + HID mouse). Part 4 added the member image,
   `mouse.nrf52840dk.node_bus` (`node_bus_member.conf` plus the board's upstream
-  port on uart1, `boards/nrf52840dk_nrf52840_mouse_node_bus.overlay`). The
+  port on uart1, `tests/rigs/node_bus/nrf52840dk_member.overlay`). The
   mouse starts the node bus and registers the uplink at boot; each loop pass
   polls the uplink and calls `remappr_cluster_fwd_retry`, and while records are
   owed the loop wakes one report period later (the set rate, else the pointer

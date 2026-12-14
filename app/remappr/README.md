@@ -27,7 +27,8 @@ boot steps and one loop step.
 
 ```sh
 west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=coproc \
-	-DREMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+	-DREMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay \
+	-Dremappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/coproc/nrf52840dk.overlay
 ```
 
 ## Bootloader and memory map
@@ -56,4 +57,9 @@ map as config.
 `sample.yaml` pass them.
 
 Every file in `boards/` carries a preset suffix: an unsuffixed board file would
-be picked by every preset that has none of its own.
+be picked by every preset that has none of its own. `boards/` holds only what a
+controller board is (HID set, status LEDs, safe-boot button, update route,
+watchdog, USB limits), because Zephyr applies it to every build on that board.
+How the bench is wired (coprocessor SPI, node-bus ports, sensors on a DK, the
+sim preset on hardware) is a test rig in [`tests/rigs/`](../../tests/rigs/README.md),
+passed explicitly by the scenarios that need it.

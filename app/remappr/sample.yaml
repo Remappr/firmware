@@ -1,5 +1,7 @@
 # app/remappr build matrix (twister): one scenario per preset and board, through
 # sysbuild like `west build`. A preset is a FILE_SUFFIX (prj_<preset>.conf).
+# Bench wiring is a test rig (tests/rigs/, see its README): a scenario that
+# needs one passes it explicitly, so a product on the same board never gets it.
 sample:
   name: remappr
   description: Remappr firmware, one app for every image (presets)
@@ -11,14 +13,20 @@ tests:
   # Hardware only (no native_sim image), build only.
   app.remappr.coproc.nrf52840dk:
     build_only: true
-    extra_args: FILE_SUFFIX=coproc REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+    extra_args:
+      - FILE_SUFFIX=coproc
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/coproc/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   # The portable Zephyr SPIS backend (the default is the always-armed nrfx
   # one): kept building for coprocessor MCUs without the nrfx driver.
   app.remappr.coproc.nrf52840dk.zephyr_spis:
     build_only: true
-    extra_args: FILE_SUFFIX=coproc REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+    extra_args:
+      - FILE_SUFFIX=coproc
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/coproc/nrf52840dk.overlay
     extra_configs: [CONFIG_REMAPPR_COPROC_SPIS_ALWAYS_ARMED=n]
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
@@ -27,7 +35,10 @@ tests:
   # can flash-protect (62 KB, FPROTECT).
   app.remappr.coproc.nrf54l15dk:
     build_only: true
-    extra_args: FILE_SUFFIX=coproc SB_CONFIG_REMAPPR_MCUBOOT=n
+    extra_args:
+      - FILE_SUFFIX=coproc
+      - SB_CONFIG_REMAPPR_MCUBOOT=n
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/coproc/nrf54l15dk.overlay
     platform_allow: nrf54l15dk/nrf54l15/cpuapp
     integration_platforms: [nrf54l15dk/nrf54l15/cpuapp]
   # Preset dongle: the 2.4 GHz receiver. native_sim runs on every pull request
@@ -51,7 +62,11 @@ tests:
   # The same receiver on a DK (bench, J-Link).
   app.remappr.dongle.nrf52840dk:
     build_only: true
-    extra_args: FILE_SUFFIX=dongle REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+    extra_args:
+      - FILE_SUFFIX=dongle
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+      - remappr_EXTRA_CONF_FILE=../../tests/rigs/dongle/nrf52840dk.conf
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/dongle/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   # Release profile (snippet remappr-release, docs/dev/release-builds.md). No
@@ -66,7 +81,12 @@ tests:
     required_snippets: [remappr-release]
   app.remappr.dongle.nrf52840dk.release:
     build_only: true
-    extra_args: FILE_SUFFIX=dongle REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
+    extra_args:
+      - FILE_SUFFIX=dongle
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+      - remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
+      - remappr_EXTRA_CONF_FILE=../../tests/rigs/dongle/nrf52840dk.conf
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/dongle/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
     required_snippets: [remappr-release]
@@ -84,7 +104,11 @@ tests:
         - "Remappr mouse(_node)? boot"
   app.remappr.mouse.nrf52840dk:
     build_only: true
-    extra_args: FILE_SUFFIX=mouse REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay SB_CONFIG_REMAPPR_MCUBOOT_DFU_USB=y
+    extra_args:
+      - FILE_SUFFIX=mouse
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+      - SB_CONFIG_REMAPPR_MCUBOOT_DFU_USB=y
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/mouse/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.mouse.nrf52840dk.radio:
@@ -93,11 +117,17 @@ tests:
       - FILE_SUFFIX=mouse
       - remappr_EXTRA_CONF_FILE=radio_local_mouse.conf
       - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/mouse/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.mouse.nrf52840dk.release:
     build_only: true
-    extra_args: FILE_SUFFIX=mouse REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y SB_CONFIG_REMAPPR_MCUBOOT_DFU_USB=y
+    extra_args:
+      - FILE_SUFFIX=mouse
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+      - remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
+      - SB_CONFIG_REMAPPR_MCUBOOT_DFU_USB=y
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/mouse/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
     required_snippets: [remappr-release]
@@ -108,7 +138,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=mouse
       - remappr_EXTRA_CONF_FILE=node_bus_member.conf
-      - remappr_EXTRA_DTC_OVERLAY_FILE=boards/nrf52840dk_nrf52840_mouse_node_bus.overlay
+      - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/mouse/nrf52840dk.overlay;../../tests/rigs/node_bus/nrf52840dk_member.overlay"
       - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
@@ -119,7 +149,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=mouse
       - remappr_EXTRA_CONF_FILE="node_bus_member.conf;radio_local_mouse.conf;esb_peer.conf"
-      - remappr_EXTRA_DTC_OVERLAY_FILE=boards/nrf52840dk_nrf52840_esb_peer.overlay
+      - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/mouse/nrf52840dk.overlay;../../tests/rigs/peer/esb.overlay"
       - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
@@ -137,7 +167,10 @@ tests:
         - "Remappr joystick(_node)? boot"
   app.remappr.joystick.nrf52840dk:
     build_only: true
-    extra_args: FILE_SUFFIX=joystick REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+    extra_args:
+      - FILE_SUFFIX=joystick
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/joystick/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.joystick.nrf52840dk.radio:
@@ -146,11 +179,16 @@ tests:
       - FILE_SUFFIX=joystick
       - remappr_EXTRA_CONF_FILE=radio_local_joystick.conf
       - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/joystick/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.joystick.nrf52840dk.release:
     build_only: true
-    extra_args: FILE_SUFFIX=joystick REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
+    extra_args:
+      - FILE_SUFFIX=joystick
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+      - remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/joystick/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
     required_snippets: [remappr-release]
@@ -250,7 +288,7 @@ tests:
       - remappr_SHIELD=remappr_proto_matrix
       - remappr_EXTRA_CONF_FILE="radio_local_keyboard.conf;election_keyboard.conf;esb_peer.conf"
       - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk_keyboard_store.overlay
-      - remappr_EXTRA_DTC_OVERLAY_FILE="boards/nrf52840dk_nrf52840_esb_peer.overlay;boards/nrf52840dk_nrf52840_control.overlay"
+      - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/peer/esb.overlay;../../tests/rigs/peer/control.overlay"
       - SB_CONFIG_REMAPPR_MCUBOOT=n
   # D6 (§8.5): two DKs as the halves of a BLE peer link, both flashed with this
   # image, each with its own BLE host link; the elected one is the central.
@@ -265,7 +303,7 @@ tests:
       - remappr_SHIELD=remappr_proto_matrix
       - remappr_EXTRA_CONF_FILE="election_keyboard.conf;ble_peer.conf"
       - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk_keyboard_store.overlay
-      - remappr_EXTRA_DTC_OVERLAY_FILE="boards/nrf52840dk_nrf52840_ble_peer.overlay;boards/nrf52840dk_nrf52840_control.overlay"
+      - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/peer/ble.overlay;../../tests/rigs/peer/control.overlay"
       - SB_CONFIG_REMAPPR_MCUBOOT=n
 
   # ---- promicro nRF52840 (nice!nano-class, UF2) ----------------------------
@@ -368,13 +406,21 @@ tests:
 
   # ---- STM32U575 (node-bus follower, MCUboot) ------------------------------
   app.remappr.keyboard.nucleo_u575:
-    extra_args: FILE_SUFFIX=keyboard REMAPPR_FLASHMAP=boards/flashmap/nucleo_u575zi_q.overlay
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - REMAPPR_FLASHMAP=boards/flashmap/nucleo_u575zi_q.overlay
+      - remappr_EXTRA_CONF_FILE=../../tests/rigs/node_bus/nucleo_u575zi_q_follower.conf
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/node_bus/nucleo_u575zi_q_follower.overlay
     build_only: true
     platform_allow: nucleo_u575zi_q
     integration_platforms: [nucleo_u575zi_q]
   # §N5a degrade-only failover.
   app.remappr.keyboard.nucleo_u575.failover_degrade:
-    extra_args: FILE_SUFFIX=keyboard REMAPPR_FLASHMAP=boards/flashmap/nucleo_u575zi_q.overlay
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - REMAPPR_FLASHMAP=boards/flashmap/nucleo_u575zi_q.overlay
+      - remappr_EXTRA_CONF_FILE=../../tests/rigs/node_bus/nucleo_u575zi_q_follower.conf
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/node_bus/nucleo_u575zi_q_follower.overlay
     build_only: true
     platform_allow: nucleo_u575zi_q
     integration_platforms: [nucleo_u575zi_q]
@@ -501,17 +547,22 @@ tests:
     extra_args:
       - FILE_SUFFIX=sim
       - remappr_EXTRA_CONF_FILE="rgb_sim.conf;haptic_sim.conf;oled_sim.conf"
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/sim/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   # P7 node-bus ports on the owner's bench board.
   app.remappr.sim.nucleo_u5a5:
     build_only: true
-    extra_args: FILE_SUFFIX=sim
+    extra_args:
+      - FILE_SUFFIX=sim
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/sim/nucleo_u5a5zj_q.overlay
     platform_allow: nucleo_u5a5zj_q
     integration_platforms: [nucleo_u5a5zj_q]
   # The stock STM32U575 proxy for the custom multi-USART node board.
   app.remappr.sim.nucleo_u575:
     build_only: true
-    extra_args: FILE_SUFFIX=sim
+    extra_args:
+      - FILE_SUFFIX=sim
+      - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/sim/nucleo_u575zi_q.overlay
     platform_allow: nucleo_u575zi_q
     integration_platforms: [nucleo_u575zi_q]

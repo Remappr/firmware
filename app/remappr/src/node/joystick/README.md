@@ -38,7 +38,7 @@ GPIOs for the buttons, described in the board overlay:
 - a `remappr,input-layout` node (form, where each input sits) for the app;
 - the `config_a` / `config_b` partitions.
 
-On the nRF52840 DK (`boards/nrf52840dk_nrf52840.overlay`): stick X and Y on
+On the nRF52840 DK (bench rig `tests/rigs/joystick/nrf52840dk.overlay`): stick X and Y on
 Arduino A0 / A1, the stick click on D2, a d-pad on D3–D6 (up, down, left,
 right), and the DK's four buttons as A, B, X and Y. Switches go to GND; the
 pins are pulled up, so whatever is not wired reads released.
@@ -46,7 +46,9 @@ pins are pulled up, so whatever is not wired reads released.
 ## Build
 
 ```sh
-west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=joystick
+west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=joystick \
+	-DREMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay \
+	-Dremappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/joystick/nrf52840dk.overlay
 ```
 
 App options: `REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH`,

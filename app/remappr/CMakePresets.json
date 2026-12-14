@@ -9,7 +9,8 @@
       "displayName": "coproc \u00b7 nrf52840dk (2.4 GHz)",
       "inherits": "nrf52840dk",
       "cacheVariables": {
-        "FILE_SUFFIX": "coproc"
+        "FILE_SUFFIX": "coproc",
+        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/coproc/nrf52840dk.overlay"
       }
     },
     {
@@ -34,7 +35,9 @@
       "displayName": "dongle \u00b7 nrf52840dk",
       "inherits": "nrf52840dk",
       "cacheVariables": {
-        "FILE_SUFFIX": "dongle"
+        "FILE_SUFFIX": "dongle",
+        "EXTRA_CONF_FILE": "../../tests/rigs/dongle/nrf52840dk.conf",
+        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/dongle/nrf52840dk.overlay"
       }
     },
     {
@@ -51,7 +54,8 @@
       "inherits": "nrf52840dk",
       "cacheVariables": {
         "FILE_SUFFIX": "mouse",
-        "EXTRA_CONF_FILE": "radio_local_mouse.conf"
+        "EXTRA_CONF_FILE": "radio_local_mouse.conf",
+        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/mouse/nrf52840dk.overlay"
       }
     },
     {
@@ -67,7 +71,8 @@
       "displayName": "joystick \u00b7 nrf52840dk (USB)",
       "inherits": "nrf52840dk",
       "cacheVariables": {
-        "FILE_SUFFIX": "joystick"
+        "FILE_SUFFIX": "joystick",
+        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/joystick/nrf52840dk.overlay"
       }
     },
     {
@@ -76,7 +81,8 @@
       "inherits": "nrf52840dk",
       "cacheVariables": {
         "FILE_SUFFIX": "joystick",
-        "EXTRA_CONF_FILE": "radio_local_joystick.conf"
+        "EXTRA_CONF_FILE": "radio_local_joystick.conf",
+        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/joystick/nrf52840dk.overlay"
       }
     },
     {
@@ -140,7 +146,8 @@
       "inherits": "nrf52840dk",
       "cacheVariables": {
         "FILE_SUFFIX": "sim",
-        "EXTRA_CONF_FILE": "rgb_sim.conf;haptic_sim.conf;oled_sim.conf"
+        "EXTRA_CONF_FILE": "rgb_sim.conf;haptic_sim.conf;oled_sim.conf",
+        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/sim/nrf52840dk.overlay"
       }
     }
   ],
