@@ -20,6 +20,18 @@ config REMAPPR_BOOTLOADER
 	  pin or ROM jump. A board without the node still answers FW_GET_INFO,
 	  with no routes. On wherever a control channel is.
 
+config REMAPPR_HW_ID
+	string "Hardware identity an update must match"
+	default BOARD_TARGET
+	help
+	  What this image is for, as the hardware sees it (boards-and-config
+	  plan, step 11): <maker>/<device>/<node>[@rev] from board-gen, or the
+	  Zephyr board target by default. Sysbuild sets it from
+	  SB_CONFIG_REMAPPR_HW_ID and signs the same string into the image as
+	  TLV 0xa1; FW_APPLY refuses an image whose 0xa1 differs, and
+	  FW_GET_INFO reports it (HW_ID record). ASCII [a-z0-9/_:@-], at most
+	  63 characters.
+
 if REMAPPR_BOOTLOADER
 
 config REMAPPR_BOOTLOADER_ROM_JUMP
