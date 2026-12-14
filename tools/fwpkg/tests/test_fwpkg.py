@@ -101,3 +101,10 @@ def test_nordic_zip_of_a_full_image_verifies_its_mcuboot_part():
     parts = fwpkg._nordic_parts(fwpkg.nordic_zip(flat))
     assert parts[0] == flat
     assert parts[0][0x100:] == bytes(range(256)) * 2
+
+
+def test_nordic_zip_pads_to_whole_words():
+    """The Open Bootloader writes words: 0xFF pads the app to a multiple of 4."""
+    app_bin = fwpkg._nordic_parts(fwpkg.nordic_zip(bytes(range(7))))[0]
+    assert app_bin == bytes(range(7)) + b"\xff"
+    fwpkg.check_nordic_zip(fwpkg.nordic_zip(bytes(range(7))))

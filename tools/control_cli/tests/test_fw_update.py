@@ -326,8 +326,8 @@ def test_route_levels_slot_then_mcuboot_dfu_then_vendor(node, dev):
 
 
 def test_usb_dfu_writes_slot_1_of_the_unit(monkeypatch):
-    """dfu-util writes alt 1 (slot 1) of the bootloader with the unit's serial;
-    MCUboot leaves DFU at once, so "Download done" is success."""
+    """dfu-util writes alt 1 of the bootloader with the unit's serial; MCUboot
+    resets once the image is in, so "Download done" is success."""
     seen = []
 
     def run(args, what):

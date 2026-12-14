@@ -89,8 +89,6 @@ struct route {
 				 (DT_NODE_HAS_PROP(n, usb_id) ? REMAPPR_FW_ROUTE_F_USB_ID  \
 							       : 0U) |                     \
 				 (DT_PROP(n, image_checked) ? REMAPPR_FW_ROUTE_F_CHECKED   \
-							    : 0U) |                        \
-				 (DT_PROP(n, image_reverts) ? REMAPPR_FW_ROUTE_F_REVERTS   \
 							    : 0U),                         \
 			.manual = COND_CODE_1(DT_NODE_HAS_PROP(n, manual_entry),           \
 				(DT_ENUM_IDX(n, manual_entry) + 1U), (0U)),                \

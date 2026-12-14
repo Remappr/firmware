@@ -48,4 +48,7 @@ if(SB_CONFIG_REMAPPR_MCUBOOT_DFU_USB)
                      ${CMAKE_CURRENT_LIST_DIR}/sysbuild/usb-dfu-mcuboot.conf)
   sysbuild_cache_set(VAR ${DEFAULT_IMAGE}_EXTRA_DTC_OVERLAY_FILE APPEND REMOVE_DUPLICATES
                      ${CMAKE_CURRENT_LIST_DIR}/sysbuild/usb-dfu-app.overlay)
+elseif(SB_CONFIG_REMAPPR_MCUBOOT_DFU_NONE)
+  sysbuild_cache_set(VAR mcuboot_EXTRA_CONF_FILE APPEND REMOVE_DUPLICATES
+                     ${CMAKE_CURRENT_LIST_DIR}/sysbuild/no-dfu-mcuboot.conf)
 endif()
