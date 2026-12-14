@@ -31,7 +31,7 @@ ZEPHYR = os.environ.get("ZEPHYR_BASE") or "/home/wolffyx/Projects/remappr-ws/zep
 sys.path.insert(0, os.path.join(ZEPHYR, "scripts", "dts", "python-devicetree", "src"))
 
 # Bench-rig files that must not shape a product build (plan F1/F2).
-BENCH_FILES = [r"/app/remappr/boards/[^/]*\.overlay$",
+BENCH_FILES = [r"/app/remappr/boards/[^/]*\.overlay$", r"/tests/rigs/",
                r"/snippets/remappr-(ble|radio-spi|node-bus-main|onboard-btn)/"]
 
 
@@ -52,7 +52,9 @@ def expect_from_device(dev):
         exp["fw_update"] = True
     m = board.get("matrix")
     if isinstance(m, dict) and "rows" in m and "cols" in m:
-        exp["matrix"] = {"rows": m["rows"], "cols": m["cols"]}
+        # A device JSON lists the pins; an expect.json gives the counts.
+        n = [len(v) if isinstance(v, list) else v for v in (m["rows"], m["cols"])]
+        exp["matrix"] = {"rows": n[0], "cols": n[1]}
     return exp
 
 

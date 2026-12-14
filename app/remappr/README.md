@@ -27,7 +27,7 @@ boot steps and one loop step.
 
 ```sh
 west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=coproc \
-	-DREMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay \
+	-DREMAPPR_FLASHMAP=nrf52840dk \
 	-Dremappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/coproc/nrf52840dk.overlay
 ```
 

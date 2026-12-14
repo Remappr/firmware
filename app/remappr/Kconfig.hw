@@ -21,6 +21,26 @@ config FLASH_MAP
 config SETTINGS
 	default y if $(DT_CONFIG_SLOTS)
 
+# A node or dongle on hardware without config slots is refused (CMakeLists.txt),
+# so a build that forgot its memory map cannot lose the config store unnoticed
+# (boards-and-config plan J4). This opts out on purpose. native_sim keeps its
+# config in RAM.
+config REMAPPR_NO_CONFIG_STORE
+	bool "Build without a config store (no config_a_partition)"
+	default y if ARCH_POSIX
+	help
+	  Build a node or dongle image whose memory map has no config_a /
+	  config_b partitions: it runs on its compiled-in config and refuses a
+	  config push. Without this, such a build fails at configure time; pass
+	  a memory map instead (REMAPPR_FLASHMAP).
+
+# The safe-boot button (devicetree alias safe-boot, a controller fact): held
+# at power-on it forces safe mode (§G) and opens the §19 rebind window. The
+# reader takes the alias's raw pin, so the alias counts even when its gpio-keys
+# node is disabled (a rig or snippet that polls the same pin).
+config REMAPPR_SAFE_MODE_SVC
+	default y if REMAPPR_NODE_KEYBOARD && $(dt_node_has_prop,safe-boot,gpios)
+
 # Keys and buttons (a key matrix, gpio-keys such as a pairing button, analog
 # axes) report through the input subsystem; the matrix and the buttons read
 # their pins through the GPIO driver.

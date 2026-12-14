@@ -53,7 +53,7 @@ controller. Status LEDs are `remappr,status-led` nodes in the board overlay.
 The memory map is a config input (`-DREMAPPR_FLASHMAP`, see the
 [app README](../../README.md#bootloader-and-memory-map)): it places MCUboot, the
 image slots and the settings and config partitions, away from a USB
-bootloader's pages where the board has one (`boards/flashmap/nrf52840dongle.overlay`
+bootloader's pages where the board has one (`REMAPPR_FLASHMAP=nrf52840dongle`
 for the nRF52840 Dongle). Where it has
 run: [tested microcontrollers](../../../../README.md#tested-microcontrollers).
 
