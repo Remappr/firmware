@@ -326,9 +326,9 @@ class UsbBootBackend:
 
 
 class UsbDfuBackend(UsbBootBackend):
-    """usb-dfu (MCUboot's own DFU mode): dfu-util writes the signed image into
-    slot 1 (alt 1); MCUboot checks it, swaps it in as a test image and boots it,
-    and the image confirms itself or reverts."""
+    """usb-dfu (MCUboot's own DFU mode): dfu-util writes the signed image with
+    alt 1, which MCUboot's DFU class puts over slot 0; MCUboot checks its
+    signature at the next boot. No revert."""
 
     kind = "usb-dfu"
     level = 1  # B
@@ -338,12 +338,12 @@ class UsbDfuBackend(UsbBootBackend):
         with tempfile.NamedTemporaryFile(suffix=".bin") as f:
             f.write(image)
             f.flush()
-            # shortcut: alt 1 = slot 1; a single-slot memory map would need alt 0.
+            # alt 1: the only alt MCUboot's DFU class lets the host write.
             args = ["dfu-util", "-d", f"{vid:04x}:{pid:04x}", "-a", "1", "-D", f.name]
             if sighting.get("serial"):
                 args[3:3] = ["-S", sighting["serial"]]
             r = _run(args, "usb-dfu")
-        # MCUboot leaves DFU as soon as the image is in: a status error after is normal.
+        # MCUboot resets once the image is in: a status error after it is normal.
         if "Download done" not in r.stdout + r.stderr:
             raise ControlError(f"dfu-util failed: {(r.stderr or r.stdout).strip()[-300:]}")
 

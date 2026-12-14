@@ -38,12 +38,13 @@ choice REMAPPR_MCUBOOT_DFU
 	  A way into MCUboot itself, for when the app cannot take an update:
 	  both slots damaged, or a board whose app never got a working link.
 	  The unit then shows as the usb-dfu route (level B: MCUboot checks
-	  the signature, and an image that does not confirm itself reverts).
+	  the signature and stays in DFU until a good image is in; no revert).
 
 config REMAPPR_MCUBOOT_DFU_NONE
 	bool "None"
 	help
-	  MCUboot only boots. Updates go through the app (remappr-slot) or a
+	  MCUboot only boots (a board's MCUboot default of serial recovery is
+	  turned off too). Updates go through the app (remappr-slot) or a
 	  route of the chip's own (a ROM bootloader, a probe). The choice for
 	  a chip with a ROM USB bootloader, and for a sub-chip updated through
 	  its host chip.
@@ -54,12 +55,15 @@ config REMAPPR_MCUBOOT_DFU_USB
 	  MCUboot enters USB DFU (DFU 1.1) when the button the board's
 	  devicetree names as the mcuboot-button0 alias is held at reset, and
 	  when no slot holds a bootable image. The host writes a signed image
-	  into slot 1 (the usb-dfu route, dfu-util); MCUboot swaps it in as a
-	  test image. MCUboot enumerates as 1209:0005 "Remappr Bootloader"
-	  with the chip's hwinfo id as its serial
+	  over the one in slot 0 (the usb-dfu route, dfu-util); MCUboot checks
+	  it and resets into it. MCUboot enumerates as 1209:0005 "Remappr
+	  Bootloader" with the chip's hwinfo id as its serial
 	  (dts/remappr/fw-update/mcuboot-usb-dfu.dtsi).
 
-	  Needs a USB device controller and the mcuboot-button0 alias. Costs
+	  Needs a USB device controller and the mcuboot-button0 alias, and
+	  MCUboot must be the first thing to see that button: a vendor
+	  bootloader in front of MCUboot that enters its own DFU on the same
+	  button (the nRF52840 Dongle's) leaves this mode unreachable. Costs
 	  MCUboot a USB stack: about 25 KB (57.3 KB in all on an nRF52840 with
 	  ECDSA P-256 on the CC310), so the memory map's boot partition must
 	  hold it.

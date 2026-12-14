@@ -160,6 +160,9 @@ def _read_fields(b):
 
 
 def nordic_zip(app_bin):
+    # The bootloader writes whole words: an image not a multiple of 4 fails its
+    # CRC check. nrfutil pads the same way.
+    app_bin += b"\xff" * (-len(app_bin) % 4)
     buf = io.BytesIO()
     man = {"manifest": {"application": {"bin_file": "app.bin", "dat_file": "app.dat"}}}
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:

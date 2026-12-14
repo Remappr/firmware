@@ -94,9 +94,3 @@ properties:
   image-checked:
     type: boolean
     description: The bootloader checks the image's signature before it runs it.
-
-  image-reverts:
-    type: boolean
-    description: |
-      An image written this way runs as a test image and reverts unless it
-      confirms itself (MCUboot's swap modes).
