@@ -1,6 +1,6 @@
 // Pattern check: no GoF pattern (-) — rejected — one service thread around the pure core, the same shape as the existing device link glue
 /*
- * Remappr radio_link service on an ESB peer image (docs/universal-device-model.md
+ * Remappr radio_link service on an ESB peer image (docs/plans/universal-device-model.md
  * §8.4, D6 part 8c): the remappr_radio_* calls over the follower core of the
  * ACK-payload link (lib/peer_link), in place of radio_link.c and lib/radio_link.
  *

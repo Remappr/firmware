@@ -1,6 +1,6 @@
 // Pattern check: Facade (Tier 1) — applied — the datasheet's settings and procedures behind one device API; init stages stay a Dispatch Map (Tier 0).
 /*
- * PixArt PAW3395 optical motion sensor, SPI (docs/paw3395-driver-plan.md).
+ * PixArt PAW3395 optical motion sensor, SPI (docs/plans/paw3395-driver-plan.md).
  *
  * The bus side of lib/paw3395: that core says what to write, read and wait;
  * this driver does it. Power-up runs on a delayable work item (supplies, reset,

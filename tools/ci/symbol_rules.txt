@@ -1,5 +1,5 @@
 # Symbol-absence rules for tools/ci/symbol_absence.py (invariant 1 of
-# docs/universal-device-model.md). One rule per line:
+# docs/plans/universal-device-model.md). One rule per line:
 #
 #   CONFIG_<feature>  <regex over ELF symbol names>
 #

@@ -1,13 +1,13 @@
 # Rewrite remappr_firmware_architecture_plan.md as v2
 
 > **Historical (2026-06).** The working plan used to write the v2 architecture
-> plan. The result is [the architecture plan](../remappr_firmware_architecture_plan.md);
+> plan. The result is [the architecture plan](remappr_firmware_architecture_plan.md);
 > decisions recorded here (for example "license undecided") have since been
 > settled there. Kept for the rationale only.
 
 ## Context
 
-The user's architecture plan ([remappr_firmware_architecture_plan.md](../remappr_firmware_architecture_plan.md), 33 sections at the time) was reviewed by a 7-agent workflow (6 dimension reviewers + 1 explorer of the user's existing Remappr app). Result: **87 critiques, 45 additions, ~55 confirmations**. Core architecture confirmed sound (follower→main event model, fast/slow path split, JSON→binary config, fire-and-forget input packets), but the plan reinvents large parts of Zephyr, contains internal contradictions (packet size vs latency budget, diagnostics-early vs tooling-last, config ownership vs any-node-can-be-main), and is missing whole subsystems (host→device path, RF coexistence, power architecture, behavior-engine spec, testing strategy).
+The user's architecture plan ([remappr_firmware_architecture_plan.md](remappr_firmware_architecture_plan.md), 33 sections at the time) was reviewed by a 7-agent workflow (6 dimension reviewers + 1 explorer of the user's existing Remappr app). Result: **87 critiques, 45 additions, ~55 confirmations**. Core architecture confirmed sound (follower→main event model, fast/slow path split, JSON→binary config, fire-and-forget input packets), but the plan reinvents large parts of Zephyr, contains internal contradictions (packet size vs latency budget, diagnostics-early vs tooling-last, config ownership vs any-node-can-be-main), and is missing whole subsystems (host→device path, RF coexistence, power architecture, behavior-engine spec, testing strategy).
 
 
 **Deliverable: rewrite `remappr_firmware_architecture_plan.md` in place as v2** — fixes integrated into existing sections, new sections added, folder structure replaced. Single file, single source of truth.

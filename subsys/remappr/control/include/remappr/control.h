@@ -42,7 +42,7 @@ extern "C" {
  * always-legacy first GET_DEVICE_INFO call is the permanent bootstrap floor, so a
  * host can always discover proto_max in plain v1 framing. PROTO_MAX 2 = the device
  * also speaks the universal (0xE2/UCH) request-response protocol (RUCP, see
- * docs/universal-request-response-protocol.md). A host learns this from the
+ * docs/protocols/universal-request-response-protocol.md). A host learns this from the
  * unchanged 16-byte GET_DEVICE_INFO reply and only then may emit 0xE2 frames. */
 #define REMAPPR_CONTROL_PROTO_MIN 1
 #define REMAPPR_CONTROL_PROTO_MAX 2
@@ -394,7 +394,7 @@ enum remappr_control_event_id {
 #define REMAPPR_CONTROL_KEYMAP_BOUNDS_LEN 4
 
 /* ---- Universal request-response protocol (RUCP) — transport-agnostic core ----
- * See docs/universal-request-response-protocol.md. A universal frame is
+ * See docs/protocols/universal-request-response-protocol.md. A universal frame is
  * [0xE2][UCH:8][inner], where the inner frame is the existing request/response
  * above, byte-for-byte. The UCH gives each personality its own namespace and
  * carries a host correlation id + target node. Phase 1 is direct-attach only
@@ -485,7 +485,7 @@ enum remappr_control_event_id {
 #define REMAPPR_FEAT_UNICODE           (1U << 18) /* Unicode keys                       */
 #define REMAPPR_FEAT_CONDITIONALS      (1U << 19) /* TBL_CONDITIONAL                    */
 #define REMAPPR_FEAT_KEY_OVERRIDES     (1U << 20) /* TBL_KEY_OVERRIDE                   */
-/* TBL_PERSONALITY cluster_mode byte (docs/universal-device-model.md §5.4). */
+/* TBL_PERSONALITY cluster_mode byte (docs/plans/universal-device-model.md §5.4). */
 #define REMAPPR_FEAT_CLUSTER_MODE      (1U << 21)
 /* TBL_PERSONALITY cluster_power byte (§5.8). */
 #define REMAPPR_FEAT_CLUSTER_POWER     (1U << 22)
@@ -524,15 +524,15 @@ enum remappr_control_namespace {
 	REMAPPR_NS_DONGLE   = 0x07,
 	REMAPPR_NS_RADIO    = 0x08,
 	/* Personality-neutral input verbs: the input layout of any device
-	 * (docs/input-layout-joystick-plan.md §2). */
+	 * (docs/plans/input-layout-joystick-plan.md §2). */
 	REMAPPR_NS_INPUT    = 0x09,
 	/* Personality-neutral sensor settings, procedures and readings of any
-	 * sensor class (docs/sensor-settings-plan.md §3). */
+	 * sensor class (docs/plans/sensor-settings-plan.md §3). */
 	REMAPPR_NS_SENSOR   = 0x0A,
 	/* Values the host pushes for the device's screens (display part design
 	 * §4, lib/host_values/include/remappr/host_values.h). */
 	REMAPPR_NS_HOST     = 0x0B,
-	/* The node's cluster identity and members (docs/universal-device-model.md
+	/* The node's cluster identity and members (docs/plans/universal-device-model.md
 	 * §7.1, subsys/remappr/cluster/include/remappr/cluster_ns.h). */
 	REMAPPR_NS_CLUSTER  = 0x0C,
 	/* 0x0D-0x7F reserved (append-only); 0x80-0xFF never valid */
@@ -933,7 +933,7 @@ struct remappr_control_joystick_ops {
 };
 
 // pattern-check: skip Strategy extended — sensor_ops mirrors the joystick_ops wired-handler idiom above; consts + one struct
-/* ---- PART namespace (0x0A, was SENSOR; docs/part-wire-v1.md) -----------------
+/* ---- PART namespace (0x0A, was SENSOR; docs/protocols/part-wire-v1.md) -----------------
  * Namespace-scoped opcodes, served ONLY via the 0xE2/UCH router under
  * REMAPPR_NS_SENSOR (the PART namespace keeps the id). FROZEN at ns_version 1:
  * the layouts below; new verbs, registry ids and appended reply bytes only.
@@ -1067,7 +1067,7 @@ struct remappr_control_rate_ops {
 
 /**
  * Forget the bonded dongle and re-arm for a fresh pair (UNPAIR_RADIO, P1 node
- * re-pair — see docs/node-repair-design.md). The glue calls the radio core
+ * re-pair — see docs/design/node-repair-design.md). The glue calls the radio core
  * (remappr_radio_unpair), which drops the bond in RAM and at rest and, on a
  * split tier, relays the unpair to the radio coprocessor over SPI. Runs on the
  * dispatch thread. @return 0 on success; non-zero (e.g. the link queue is full)
@@ -1660,7 +1660,7 @@ size_t remappr_control_dispatch_universal_relayed(struct remappr_control *c,
 
 /**
  * Universal dispatch for a frame that reached this node over the CLUSTER relay
- * (docs/universal-device-model.md §7.3, REMAPPR_PKT_RUCP_RELAY). As the relayed
+ * (docs/plans/universal-device-model.md §7.3, REMAPPR_PKT_RUCP_RELAY). As the relayed
  * entry, and plaintext mutating verbs answer ERR_AUTH whatever the auth setting
  * (ruling Q13): a member reads in plaintext and changes only sealed.
  */

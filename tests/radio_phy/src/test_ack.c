@@ -1,6 +1,6 @@
 // Pattern check: no GoF pattern (-) — rejected — ztest cases against the mock PHY, no design surface.
 /*
- * ESB peer ACK-payload modes of the PHY (docs/universal-device-model.md §8.4,
+ * ESB peer ACK-payload modes of the PHY (docs/plans/universal-device-model.md §8.4,
  * D6 part 8a), on the mock backend: the device transmit-only, the hub in
  * receive with one armed ACK payload, delivered on the device's next new
  * frame. One test process plays both ends, so the role switches between the

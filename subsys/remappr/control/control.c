@@ -1478,7 +1478,7 @@ static const uint8_t uni_namespaces[] = {
 /* GET_PERSONALITY_MAP (§7.2): role | personality | proto_major | ns_count |
  * ns_count x {ns, u16 verb_mask} | u32 hw_caps | u32 function_bits |
  * u64 cluster_id | u8 uid_len | uid[uid_len]. The tail after hw_caps is
- * append-only (docs/universal-device-model.md §3.4): a client that reads up to
+ * append-only (docs/plans/universal-device-model.md §3.4): a client that reads up to
  * hw_caps ignores it. cluster_id 0 = not in a cluster; uid_len 0 = no chip id. */
 static uint8_t h_personality_map(struct remappr_control *c, uint8_t *data,
 				 size_t dcap, uint16_t *dlen)
@@ -1589,7 +1589,7 @@ static void man_joystick_verbs(const struct remappr_control_joystick_ops *ops,
 #endif
 
 #ifdef CONFIG_REMAPPR_PART_SETTINGS
-/* The PART verb records (docs/part-wire-v1.md): the reads that need only
+/* The PART verb records (docs/protocols/part-wire-v1.md): the reads that need only
  * the descriptors always, the rest per wired op; counted into *count,
  * *count = UINT16_MAX on overflow. */
 static void man_sensor_verbs(const struct remappr_control_sensor_ops *ops,

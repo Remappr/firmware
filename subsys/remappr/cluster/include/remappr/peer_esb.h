@@ -1,6 +1,6 @@
 // Pattern check: no GoF pattern (-) — rejected — thin glue around the existing hub library, two plain callbacks
 /*
- * ESB peer cluster link (docs/universal-device-model.md §8.4, D6).
+ * ESB peer cluster link (docs/plans/universal-device-model.md §8.4, D6).
  *
  * Two single-chip nRF halves talk half to half over ESB, no dongle. The
  * coordinator runs a one-member mini-hub (lib/dongle_hub driven by
@@ -106,7 +106,7 @@ struct remappr_peer_esb_state {
 };
 
 /**
- * The radio role an esb-peer cluster port wants (docs/universal-device-model.md
+ * The radio role an esb-peer cluster port wants (docs/plans/universal-device-model.md
  * §8.4). Unlinked, a half with @c hub_first runs the hub, so the bond's hub and
  * a pairing half are found before an election ran. Otherwise a follower runs
  * the device role, except that while linked it keeps its role until it joined

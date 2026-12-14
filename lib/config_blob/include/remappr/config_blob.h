@@ -1219,7 +1219,7 @@ int remappr_config_encoders_check(const uint8_t *buf, size_t len, uint16_t encod
  * An input with no entry keeps the default (same axis, linear, no deadzone).
  * Bytes past the entries are skipped so a later version may append.
  *
- * v2 (docs/part-wire-v1.md §4): what an input MEANS only; its shaping (invert,
+ * v2 (docs/protocols/part-wire-v1.md §4): what an input MEANS only; its shaping (invert,
  * radial, curve, deadzones) is the AXES part's, in TBL_PART:
  *
  *   u8  hat_ways
@@ -1258,7 +1258,7 @@ struct remappr_joystick_config {
 int remappr_config_decode_joystick(const uint8_t *buf, size_t len,
 				   struct remappr_joystick_config *out);
 
-/* ---- part settings decode (docs/part-wire-v1.md §2) ---------------------------- */
+/* ---- part settings decode (docs/protocols/part-wire-v1.md §2) ---------------------------- */
 
 /*
  * TBL_PART (id 29, was TBL_SENSOR) wire layout (little-endian): settings for

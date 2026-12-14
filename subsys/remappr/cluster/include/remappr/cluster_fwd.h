@@ -1,6 +1,6 @@
 // pattern-check: skip — service API declarations only.
 /*
- * A cluster member's forward path (subsys/remappr/cluster, docs/universal-device-model.md
+ * A cluster member's forward path (subsys/remappr/cluster, docs/plans/universal-device-model.md
  * §9.1): a follower's function reports go upstream to its coordinator as node-bus
  * input events, and the cluster uplink is the host-link arbiter's sink for them.
  *

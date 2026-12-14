@@ -1,5 +1,5 @@
 /*
- * Joystick report unit tests (docs/input-layout-joystick-plan.md §4): the
+ * Joystick report unit tests (docs/plans/input-layout-joystick-plan.md §4): the
  * 17-byte HID encoding, counted holds, the hat from held cardinals and the
  * default action of an unbound button. Pure, native_sim-tested.
  *

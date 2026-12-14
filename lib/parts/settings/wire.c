@@ -1,7 +1,7 @@
 // Pattern check: no GoF pattern (-) — rejected — fixed byte layouts written with bounds checks, one encoder per reply.
 /*
  * Remappr parts — the PART-namespace reply bodies (ns_version 1,
- * docs/part-wire-v1.md). Every reply starts with a version byte; a reader
+ * docs/protocols/part-wire-v1.md). Every reply starts with a version byte; a reader
  * stops where a newer firmware may append. Little-endian.
  *
  * SPDX-License-Identifier: Apache-2.0

@@ -125,7 +125,7 @@ on to count an output the coordinator has, or off to count only local ones.
 
 The KEYBOARD `GET_BEHAVIORS` verb lists the built behaviors, the ones the active
 keymap binds but the image lacks, the outputs each one misses, and how many keys
-do nothing (docs/universal-request-response-protocol.md §5.3). Set
+do nothing (docs/protocols/universal-request-response-protocol.md §5.3). Set
 `CONFIG_REMAPPR_BEHAVIOR_NAMES=n` to leave the names out of the image.
 
 ## Adding a behavior

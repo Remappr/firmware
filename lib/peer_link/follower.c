@@ -2,7 +2,7 @@
 /*
  * lib/peer_link follower core: lifecycle, the pairing and session handshakes,
  * the containers the hub's ACKs carry, and the PHY verdict on each frame
- * (docs/universal-device-model.md §8.4). Frame choice and the sweep live in
+ * (docs/plans/universal-device-model.md §8.4). Frame choice and the sweep live in
  * follower_tx.c.
  *
  * SPDX-License-Identifier: Apache-2.0

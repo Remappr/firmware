@@ -1,6 +1,6 @@
 // pattern-check: skip — service API declarations only.
 /*
- * Cluster identity service (subsys/remappr/cluster, docs/universal-device-model.md
+ * Cluster identity service (subsys/remappr/cluster, docs/plans/universal-device-model.md
  * §5.1, §5.2): this node's cluster id and side. The rules live in the pure core
  * (lib/node_proto/include/remappr/cluster_id.h); this service persists the id and reads the strap.
  *

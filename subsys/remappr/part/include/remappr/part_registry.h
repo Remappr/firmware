@@ -1,6 +1,6 @@
 // Pattern check: Adapter (Tier 1) — applied — each part driver's own API is adapted to one remappr_part_api the subsystem drives, so drivers stay unchanged and every part looks the same to the framework.
 /*
- * Remappr part registry and subsystem (docs/sensor-settings-plan.md §6) — the
+ * Remappr part registry and subsystem (docs/plans/sensor-settings-plan.md §6) — the
  * Zephyr side of <remappr/part.h>. Every hardware addon plugs in here the same
  * way: driver + adapter + binding, nothing else.
  *

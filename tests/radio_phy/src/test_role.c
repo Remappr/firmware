@@ -1,5 +1,5 @@
 /*
- * One radio, both PHY roles (ESB peer, docs/universal-device-model.md §8.4):
+ * One radio, both PHY roles (ESB peer, docs/plans/universal-device-model.md §8.4):
  * remappr_phy_set_role() hands the radio to one role, and every call of the
  * other role's vtable is refused (-EBUSY) without touching it. Runs the mock
  * backend, whose guards match the ESB backend's.

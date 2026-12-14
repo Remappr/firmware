@@ -23,7 +23,7 @@
  * remappr_system_action value up to REMAPPR_SYS_ACTION_LAST), the connectivity
  * verbs (enum remappr_output_action) and the lighting verbs (struct
  * remappr_lighting_event, lossless) and the gamepad report (a button, a hat
- * direction or an axis value; docs/input-layout-joystick-plan.md §4). The rest
+ * direction or an axis value; docs/plans/input-layout-joystick-plan.md §4). The rest
  * of the gamepad block and the audio kinds are RESERVED up front so a future
  * config can declare one without renumbering; the resolver returns UNSUPPORTED
  * for them.
@@ -80,7 +80,7 @@ enum remappr_action_kind {
 #define REMAPPR_GAMEPAD_AXES     6U
 
 /**
- * DEVICE action codes (docs/input-layout-joystick-plan.md §3): settings of the
+ * DEVICE action codes (docs/plans/input-layout-joystick-plan.md §3): settings of the
  * device itself, not tied to a personality. Wire-frozen once shipped; append
  * only. 0 is not an action.
  */

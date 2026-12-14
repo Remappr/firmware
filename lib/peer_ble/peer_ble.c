@@ -1,6 +1,6 @@
 // Pattern check: no GoF pattern (-) — rejected — pure decision core with one caller; a plan function over three link states.
 /*
- * BLE peer link core (docs/universal-device-model.md §8.5, D6 BLE part 2a).
+ * BLE peer link core (docs/plans/universal-device-model.md §8.5, D6 BLE part 2a).
  * See lib/peer_ble/include/remappr/peer_ble.h.
  *
  * SPDX-License-Identifier: Apache-2.0

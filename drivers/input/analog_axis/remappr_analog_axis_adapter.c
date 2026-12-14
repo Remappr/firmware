@@ -1,7 +1,7 @@
 // Pattern check: Adapter (Tier 1) — extended — another remappr_part_api implementation (like remappr_paw3395_adapter.c), mapping registry ids onto lib/joystick calibration and shaping.
 /*
  * Remappr analog axes as an AXES part (<remappr/part_axes.h>,
- * docs/part-wire-v1.md): every analog-axis node is one part, its children its
+ * docs/protocols/part-wire-v1.md): every analog-axis node is one part, its children its
  * channels. Per channel: invert, radial, curve and both deadzones (PER_CHANNEL
  * settings), and the AXIS_CALIBRATION procedure:
  *
@@ -65,7 +65,7 @@ BUILD_ASSERT(AXIS_COUNT <= REMAPPR_JOY_INPUTS_MAX,
 	     "more analog-axis channels than the joystick report has axes");
 
 /* The state below is sized from the board's channels (invariant 1 of
- * docs/universal-device-model.md), at least one so an empty board still
+ * docs/plans/universal-device-model.md), at least one so an empty board still
  * builds. */
 #define INPUTS_MAX MAX(AXIS_COUNT, 1U)
 #define PAIRS_MAX  MAX(AXIS_COUNT / 2U, 1U)

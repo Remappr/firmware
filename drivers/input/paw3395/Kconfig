@@ -11,7 +11,7 @@ config REMAPPR_PAW3395_INPUT
 	select REMAPPR_PAW3395
 	select REMAPPR_PART_ADAPTERS
 	help
-	  SPI driver for the PixArt PAW3395 (docs/paw3395-driver-plan.md):
+	  SPI driver for the PixArt PAW3395 (docs/plans/paw3395-driver-plan.md):
 	  loads the datasheet power-up setting in the background, then reports
 	  relative motion from MOTION-pin level interrupts, at most once per
 	  report period. Auto-enabled when a node with compatible
@@ -86,7 +86,7 @@ config REMAPPR_PAW3395_ADAPTER
 	help
 	  The PAW3395's part adapter (drivers/input/paw3395/remappr_paw3395_adapter.c):
 	  its settings, lift calibration and readings under the generic
-	  part registry (docs/sensor-settings-plan.md), so the app and the JSON
+	  part registry (docs/plans/sensor-settings-plan.md), so the app and the JSON
 	  config reach them by registry id.
 
 config REMAPPR_PAW3395_SHELL

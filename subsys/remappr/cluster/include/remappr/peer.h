@@ -1,5 +1,5 @@
 /*
- * Peer cluster link, transport-neutral (docs/universal-device-model.md §8.4,
+ * Peer cluster link, transport-neutral (docs/plans/universal-device-model.md §8.4,
  * §8.5): the one pairing entry the PEER_PAIR verb, &peerpair and a bound
  * button reach. The ESB peer (subsys/remappr/cluster/peer_esb) or the BLE peer
  * (subsys/remappr/cluster/peer_ble) implements it; an image builds one.

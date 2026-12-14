@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 description: |
-  Side-gated parts (docs/universal-device-model.md §2.2, §5.2): the parts a
+  Side-gated parts (docs/plans/universal-device-model.md §2.2, §5.2): the parts a
   same-image split has on one side only. Each listed node is marked
   zephyr,deferred-init, so nothing starts it at boot; on the first side this
   half runs, the firmware starts that side's list (device_init), once per

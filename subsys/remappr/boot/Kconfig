@@ -17,7 +17,7 @@ config REMAPPR_BOOT_SEQUENCE
 	  The module phase runs only when the image builds the module manager
 	  (REMAPPR_MODULE_MGR, selected by each runtime module: RGB, haptic,
 	  OLED). An image with no runtime modules resolves its role and builds
-	  no module code (invariant 1, docs/universal-device-model.md).
+	  no module code (invariant 1, docs/plans/universal-device-model.md).
 
 if REMAPPR_BOOT_SEQUENCE
 

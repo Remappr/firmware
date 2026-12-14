@@ -15,7 +15,7 @@ Every wire change here is mirrored in the app's `protocol.ts` and in
 `tools/control_cli.py`, with byte-locked goldens on both sides
 ([device-config-plan.md](device-config-plan.md), "wire-change rule"). Logic
 lands in `lib/` with a `tests/<module>` suite first, `subsys/` glue next and
-`app/` last ([CONTRIBUTING](../CONTRIBUTING.md)).
+`app/` last ([CONTRIBUTING](../../CONTRIBUTING.md)).
 
 ## §0 Where things stand
 
@@ -23,7 +23,7 @@ lands in `lib/` with a `tests/<module>` suite first, `subsys/` glue next and
   entries `{u16 keycode, x, y, w, h, rot, rotx, roty}` in centi-units, with no
   input class. Its source, `remappr,keymap` `placement`, takes whole units only.
   A mouse or a joystick has no way to say where its controls are
-  ([keymap-dsl.md](keymap-dsl.md) §0.7 gap #4).
+  ([../protocols/keymap-dsl.md](../protocols/keymap-dsl.md) §0.7 gap #4).
 - **Capabilities.** `hw_caps` in `GET_PERSONALITY_MAP` has 17 bits. The
   keyboard never sets ENCODERS or POINTER; the mouse and the dongle send 0.
   `remappr_board_caps()` reads the `remappr,capabilities` node, but nothing
@@ -34,7 +34,7 @@ lands in `lib/` with a `tests/<module>` suite first, `subsys/` glue next and
   but no image wires them.
 - **Joystick.** Reserved ids only: personality slots 5..15, namespace 0x03 with
   no handler, action kinds 16..23 unnamed. No HID gamepad descriptor, no axis
-  binding. [RUCP](universal-request-response-protocol.md) §5.5 names four verbs
+  binding. [RUCP](../protocols/universal-request-response-protocol.md) §5.5 names four verbs
   with no opcodes or payloads, "provisional behind `proto_minor`", which no
   frame defines.
 - **Table ids** are used up to 26; 27 is promised to `TBL_UPDATE` (the

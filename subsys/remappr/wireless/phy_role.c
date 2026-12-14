@@ -1,6 +1,6 @@
 /*
  * The one owner of the radio in an image with both PHY roles (ESB peer,
- * docs/universal-device-model.md §8.4). The device and hub backends each bring
+ * docs/plans/universal-device-model.md §8.4). The device and hub backends each bring
  * the driver up their own way and install their own event handler; nothing
  * else stops one role's glue from reconfiguring the radio under the other.
  * Every backend call checks REMAPPR_PHY_OWNS() first (radio_phy.h), and a role

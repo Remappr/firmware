@@ -1,6 +1,6 @@
 /*
  * Remappr input layout — the GET_INPUT_LAYOUT pager and the table source
- * (docs/input-layout-joystick-plan.md §2). Pure C, native_sim-tested.
+ * (docs/plans/input-layout-joystick-plan.md §2). Pure C, native_sim-tested.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(remappr_cluster_mouse_test)
 
-# D5 part 3 (docs/universal-device-model.md §9.2): a mouse member's forwarder and
+# D5 part 3 (docs/plans/universal-device-model.md §9.2): a mouse member's forwarder and
 # uplink sink against a keyboard coordinator's node-bus sink and pointer
 # accumulator, joined by a stubbed node bus. The cluster, HID and node-bus
 # symbols are set for this app only, so neither subsystem (USB stack, bus

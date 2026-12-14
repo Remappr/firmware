@@ -76,7 +76,7 @@ exists in-tree:
   (16–23) and `AUDIO` (24–31)** blocks for joystick/audio nodes. `struct
   remappr_action` is the 8-byte blob record — one wire format for every kind.
   Kind 7 `DEVICE` (the device's own settings: DPI stages, sniper) followed
-  ([input-layout plan](input-layout-joystick-plan.md) §3), then the first
+  ([input-layout plan](../plans/input-layout-joystick-plan.md) §3), then the first
   gamepad kinds: 16 `GAMEPAD_BUTTON`, 17 `GAMEPAD_HAT`, 18 `GAMEPAD_AXIS`
   (§4; 19–23 stay reserved).
 - **Per-personality gate** (`remappr_personality_can_emit(personality, kind)`) — a
@@ -662,7 +662,7 @@ nRF52840 + STM32U5 (signed) + nRF54LM20 (signed):**
   `REMAPPR_BH_*` enum entries (40 kinds today, 0..39) + dispatch + tests. `&type` lowers to a
   MACRO; `&<peripheral>` lower to one generic `BH_PERIPHERAL`.
 - External-control encoding of the behavior types is documented in
-  `docs/remappr-app-client-firmware-spec.md` §6.2 (written when there were 37;
+  `docs/protocols/remappr-app-client-firmware-spec.md` §6.2 (written when there were 37;
   `BH_CONSUMER`, `BH_SYS_CTRL` and `BH_STICKY_KEY` came after — see
   `lib/behavior/include/remappr/behavior_table.h`).
 
@@ -703,6 +703,6 @@ nRF52840 + STM32U5 (signed) + nRF54LM20 (signed):**
 Spec the **JSON board schema** + the **generator** (JSON → overlay/conf/blob), since
 JSON is now the source of truth. That schema mirrors this doc 1:1 (same action
 registry, same layout tokens) and connects to the existing config-json pipeline
-(docs/remappr_firmware_architecture_plan.md §44; the missing `remappr` compiler target). The devicetree
+(docs/plans/remappr_firmware_architecture_plan.md §44; the missing `remappr` compiler target). The devicetree
 build of P1–P3 below remains the bring-up path and the generator's emit target.
 ```

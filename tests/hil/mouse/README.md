@@ -29,7 +29,7 @@ input report 2 1 -10 1
 With a `pixart,paw3395` node in the board overlay (the DK's, on the Arduino
 header), `shell.conf` also brings the `paw3395` commands
 (`CONFIG_REMAPPR_PAW3395_SHELL`) over every setting and procedure of the
-datasheet ([plan §7](../../../docs/paw3395-driver-plan.md)):
+datasheet ([plan §7](../../../docs/plans/paw3395-driver-plan.md)):
 
 ```
 paw3395 info                    IDs, state, settings in force
@@ -54,12 +54,12 @@ sensor resting flat on the surface. For a periodic log of the same readings,
 add `-DCONFIG_REMAPPR_PAW3395_DIAG_MS=500` to the build.
 
 If the DK's console drops characters (a `frame` dump with short rows), turn
-off the J-Link's mass-storage drive ([plan §6](../../../docs/paw3395-driver-plan.md)).
+off the J-Link's mass-storage drive ([plan §6](../../../docs/plans/paw3395-driver-plan.md)).
 Measure lift-off while sliding, not resting: the lift bit holds its state
 near the cut-off.
 
 The same settings, procedures and readings through the generic SENSOR verbs
-(docs/sensor-settings-plan.md) are `control_cli.py sensors`, `sensor-set`,
+(docs/plans/sensor-settings-plan.md) are `control_cli.py sensors`, `sensor-set`,
 `sensor-cal` and `sensor-metrics`. `sensor_defaults.overlay` adds product
 defaults through `remappr,setting-defaults`, as a board built from a JSON
 config gets them:

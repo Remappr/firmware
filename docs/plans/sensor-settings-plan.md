@@ -52,7 +52,7 @@ the same rules:
 - **Everything else the PAW3395 can do** (lift cut-off and its calibration,
   angle snap and tune, performance modes, rest modes and timings, readings) is
   reachable only from the driver API, devicetree defaults and the bench shell
-  (docs/paw3395-driver-plan.md §7).
+  (docs/plans/paw3395-driver-plan.md §7).
 - `mouse_sensor.c` names the PAW3395 in an `#if`; a second sensor would add a
   second branch. That goes away (§6).
 

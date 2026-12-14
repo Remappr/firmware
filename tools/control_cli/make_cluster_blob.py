@@ -42,7 +42,7 @@ TBL_COMBO = 5
 TBL_PERSONALITY = 16
 TBL_ENCODER = 20
 TBL_CLUSTER = 21
-TBL_PART = 29                    # was TBL_SENSOR (docs/part-wire-v1.md)
+TBL_PART = 29                    # was TBL_SENSOR (docs/protocols/part-wire-v1.md)
 
 # §4a encoder table sentinels (behavior_table.h).
 ENC_ANY_LAYER = 0xFF

@@ -47,7 +47,7 @@ Run `beta.yml` from the Actions tab **on `dev`**, with the version the beta
 leads to (`0.3.0`). It tags dev's head `v0.3.0-beta.N` (N counts up), builds
 every image with that version stamped in (`EXTRAVERSION = beta.N`, in the CI
 checkout only), and publishes a GitHub **pre-release**: the beta channel of
-`docs/firmware-update-plan.md` (D5). It refuses a version that is already
+`docs/plans/firmware-update-plan.md` (D5). It refuses a version that is already
 released.
 
 ## What the images are, for now
@@ -57,7 +57,7 @@ dev key, no §19 control auth, no watchdog (`docs/dev/release-builds.md`). They
 are for the bench, not for devices you ship, and the release notes say so.
 Signed release builds (`-S remappr-release`, image keys per image class in a
 protected `release` environment), `tools/fwpkg` packages, `manifest.json` and
-`index.json` come with phases 1 and 6 of `docs/firmware-update-plan.md`. They
+`index.json` come with phases 1 and 6 of `docs/plans/firmware-update-plan.md`. They
 slot into the build and publish jobs. The flow above does not change.
 
 ## Switching it on

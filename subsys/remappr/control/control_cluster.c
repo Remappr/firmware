@@ -1,6 +1,6 @@
 // Pattern check: Strategy (Tier 1) — extended — dispatches through the remappr_control_cluster_ops table the cluster service fills, as control_host.c does; verbs are a Dispatch Map.
 /*
- * Remappr control core — the CLUSTER namespace (docs/universal-device-model.md
+ * Remappr control core — the CLUSTER namespace (docs/plans/universal-device-model.md
  * §7.1): this node's cluster identity and members, and the identity verbs.
  *
  * SPDX-License-Identifier: Apache-2.0

@@ -89,7 +89,7 @@ static const struct remappr_hid_sink usb_sink = {
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC) && !defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
 /* An ESB peer image's device link reaches the other half, not a host: its input
- * goes there only through the cluster uplink (docs/universal-device-model.md §8.4).
+ * goes there only through the cluster uplink (docs/plans/universal-device-model.md §8.4).
  *
  * The 2.4 GHz leg carries a system-control usage as a u8 (§5 REPORT_SYSTEM),
  * while the sink vtable — like the USB interface — is u16. The width is not a

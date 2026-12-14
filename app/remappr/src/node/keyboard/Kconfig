@@ -30,7 +30,7 @@ config REMAPPR_CLUSTER_LATE_US
 	default 2000
 	range 0 20000
 	help
-	  docs/universal-device-model.md §5.10: while a coordinator has a
+	  docs/plans/universal-device-model.md §5.10: while a coordinator has a
 	  member, its combo and tap-hold deadlines fire this long after they
 	  fall due, so a member's edge captured before a deadline but still
 	  on the link counts in capture order. The default is the wired
@@ -38,7 +38,7 @@ config REMAPPR_CLUSTER_LATE_US
 
 # A coordinator with the HID mouse interface takes a mouse member's motion,
 # scroll and buttons into its pointer report and advertises cap 13 (D5,
-# docs/universal-device-model.md §9.3 ruling 6).
+# docs/plans/universal-device-model.md §9.3 ruling 6).
 config REMAPPR_CLUSTER_MOTION
 	default y if REMAPPR_HID_MOUSE && REMAPPR_HID && REMAPPR_CLUSTER
 
@@ -48,7 +48,7 @@ config REMAPPR_KB_CONFIG_SYNC
 	default y
 	select REMAPPR_NODE_BUS_CONFIG_SYNC
 	help
-	  docs/universal-device-model.md §5.5: a member pulls its coordinator's
+	  docs/plans/universal-device-model.md §5.5: a member pulls its coordinator's
 	  active config over the node bus and adopts it through the same gate,
 	  store and COMMIT as a pushed config (persisted). A config it cannot
 	  take is refused (NS_CLUSTER CONFIG_REFUSED) and its own stays. The
@@ -60,7 +60,7 @@ config REMAPPR_KB_CLUSTER_SIDES
 	default 2
 	range 1 16
 	help
-	  docs/universal-device-model.md §5.3: the sides a TBL_CLUSTER v2 side
+	  docs/plans/universal-device-model.md §5.3: the sides a TBL_CLUSTER v2 side
 	  map may hold, and the sides of the map derived from this build when
 	  the config carries none (side s starts at s times this node's own
 	  positions, encoders and sliders). A follower whose side is not in
@@ -213,12 +213,12 @@ config REMAPPR_CONFIG_BLOB_SLIDERS
 	default n
 
 # Report the board's hardware to the host (GET_PERSONALITY_MAP hw_caps) from
-# its devicetree plus the build (docs/input-layout-joystick-plan.md §1).
+# its devicetree plus the build (docs/plans/input-layout-joystick-plan.md §1).
 config REMAPPR_CAPABILITIES_DT
 	default y
 
 # The keyboard boots through the unified boot path, remappr_boot_run() (ruling
-# Q16, docs/universal-device-model.md §3.3), on every board with its HID and
+# Q16, docs/plans/universal-device-model.md §3.3), on every board with its HID and
 # engine path (the native_sim boot-log build has neither).
 config REMAPPR_BOOT_SEQUENCE
 	default y if REMAPPR_HID && REMAPPR_BEHAVIOR

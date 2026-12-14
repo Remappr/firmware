@@ -77,7 +77,7 @@ config REMAPPR_RADIO_PEER_AGE
 	depends on REMAPPR_RADIO_PROTO
 	default y if REMAPPR_CLUSTER_ESB_PEER
 	help
-	  docs/universal-device-model.md §8.4: on an ESB peer link the input
+	  docs/plans/universal-device-model.md §8.4: on an ESB peer link the input
 	  reports (KBD_STATE, KBD_EXT, MOUSE, CONSUMER, SYSTEM) end with a u16
 	  capture age in µs, so the coordinator stamps each member's input in
 	  its own clock. Both halves of a peer link build it; a dongle image

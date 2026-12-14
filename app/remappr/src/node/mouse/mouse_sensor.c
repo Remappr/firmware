@@ -1,7 +1,7 @@
 // Pattern check: Facade (Tier 1) — extended — the mouse's three calls over its motion sensor, now through the generic sensor registry instead of one part's driver.
 /*
  * Remappr mouse — the board's motion sensor, through the generic sensor
- * registry (docs/sensor-settings-plan.md §0, §6): the pointer sensor that
+ * registry (docs/plans/sensor-settings-plan.md §0, §6): the pointer sensor that
  * lists RESOLUTION takes the DPI in hardware, and its range is the DPI range;
  * the one that lists READ_PERIOD reads at the report pace. No part is named:
  * a board without such a sensor keeps software scaling and the

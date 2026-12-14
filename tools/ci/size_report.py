@@ -14,7 +14,7 @@ any scenario failed or errored, so the step fails too while the summary still
 shows what did build.
 
 With --budget tools/ci/size_budget.json each hardware image must stay within its
-ROM/RAM budget (invariant 1 of docs/universal-device-model.md: the single app
+ROM/RAM budget (invariant 1 of docs/plans/universal-device-model.md: the single app
 must not grow any image). An image over budget, or one with no budget yet, fails
 the run. After a deliberate growth, rewrite the budget from a full run:
 

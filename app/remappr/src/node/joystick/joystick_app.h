@@ -54,7 +54,7 @@ uint16_t joystick_key_code(uint16_t pos);
 
 /** Binding positions a config may bind (TBL_ACTION_BINDING): one per button
  *  the board declares, sized from the devicetree (invariant 1 of
- *  docs/universal-device-model.md); at least one, since 0 would mean "any
+ *  docs/plans/universal-device-model.md); at least one, since 0 would mean "any
  *  position" to the shared table check. */
 #define JOYSTICK_POSITIONS_MAX MAX(JOYSTICK_KEY_COUNT, 1U)
 

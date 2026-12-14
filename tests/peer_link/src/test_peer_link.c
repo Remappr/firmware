@@ -1,6 +1,6 @@
 // Pattern check: no GoF pattern (-) — rejected — ztest cases with a fake hub rig on the mock radio, no design surface
 /*
- * ESB peer ACK-payload link core (docs/universal-device-model.md §8.4, D6 part
+ * ESB peer ACK-payload link core (docs/plans/universal-device-model.md §8.4, D6 part
  * 8b): the follower (lib/peer_link) against a fake hub, the real lib/dongle_hub
  * plus the lib/peer_link ACK queue, over the mock PHY's ESB model (packet ids,
  * retransmits, ACK payloads delivered on the next new frame, loss injection).

@@ -1,5 +1,5 @@
 /*
- * Relayed control request timing (docs/link-speed-plan.md S3): per-leg
+ * Relayed control request timing (docs/plans/link-speed-plan.md S3): per-leg
  * latency counters for one app -> dongle -> node -> dongle -> app request, so
  * the relay floor can be split into its legs. Each device counts the legs it
  * sees, on its own clock; COMMON GET_RELAY_TIMING (0x55) serves them, and the

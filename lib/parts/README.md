@@ -8,7 +8,7 @@ binding. Nothing else names a part.
 
 - `settings/` — what an adapter's descriptor means, value and config checks,
   and the replies of the namespace the parts are served under (SENSOR on the
-  wire for now; docs/sensor-settings-plan.md). The adapters and the registry
+  wire for now; docs/plans/sensor-settings-plan.md). The adapters and the registry
   are in `subsys/remappr/part`.
 
 Pure, native_sim-testable models owned by no device type live here (mirroring

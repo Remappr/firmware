@@ -1,6 +1,6 @@
 /*
  * Remappr input layout — where every input of a device sits, for the INPUT
- * namespace's GET_INPUT_LAYOUT (docs/input-layout-joystick-plan.md §2).
+ * namespace's GET_INPUT_LAYOUT (docs/plans/input-layout-joystick-plan.md §2).
  *
  * SPDX-License-Identifier: Apache-2.0
  *

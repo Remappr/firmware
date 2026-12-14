@@ -10,7 +10,7 @@ driver for the PixArt PAW3395DM-T6QU, behind the mouse image, first on the
 nRF52840 DK. No code is taken from any third-party driver; those were read only
 to cross-check hardware facts against the datasheet. Logic lands in `lib/` with
 a `tests/<module>` suite first, the Zephyr glue in `drivers/input/` next, and the
-mouse app last ([CONTRIBUTING](../CONTRIBUTING.md)). No wire or table change.
+mouse app last ([CONTRIBUTING](../../CONTRIBUTING.md)). No wire or table change.
 
 ## §0 Where things stand
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 description: |
-  Generic sensor settings (docs/sensor-settings-plan.md §4b), included by the
+  Generic sensor settings (docs/plans/sensor-settings-plan.md §4b), included by the
   binding of every sensor that has a Remappr sensor adapter. The ids and option
   codes are the registry in <dt-bindings/remappr/sensor.h>; the board compiler
   writes them from the JSON config's node.sensor.defaults.

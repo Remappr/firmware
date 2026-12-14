@@ -74,7 +74,7 @@ enum remappr_personality {
 	 * realizes it, so remappr_personality_is_known() leaves it out. */
 	REMAPPR_PERSONALITY_DONGLE        = 4,
 	/* Gamepad / flight stick: analog axes, buttons and a hat → one HID
-	 * gamepad or joystick report (docs/input-layout-joystick-plan.md §4). */
+	 * gamepad or joystick report (docs/plans/input-layout-joystick-plan.md §4). */
 	REMAPPR_PERSONALITY_JOYSTICK_NODE = 5,
 	/* 6..15 reserved: AUDIO_IN, AUDIO_OUT, … (§29). */
 };

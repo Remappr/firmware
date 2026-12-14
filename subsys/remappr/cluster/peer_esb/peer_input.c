@@ -1,7 +1,7 @@
 // Pattern check: no GoF pattern (-) — rejected — one diff function plus the mini-hub callback that feeds it
 /*
  * ESB peer: the member's native input into the coordinator's merge
- * (docs/universal-device-model.md §8.4, D6 part 4).
+ * (docs/plans/universal-device-model.md §8.4, D6 part 4).
  *
  * The member sends full-state input packets (keyboard, consumer, system, mouse)
  * with a capture age. Here each one is diffed against what was taken from it
