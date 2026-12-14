@@ -3,6 +3,26 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+# Its own USB identity (the shared usbd core defaults to the keyboard's).
+if REMAPPR_USBD
+config REMAPPR_USBD_PRODUCT
+	default "Remappr Joystick"
+
+config REMAPPR_USBD_PID
+	default 0x0004
+endif
+
+# One active host link at a time: USB when it is configured, else the 2.4 GHz
+# dongle in a radio build (radio_local_joystick.conf), plan §7.
+config REMAPPR_HOST_LINK
+	default y if REMAPPR_HID_GAMEPAD
+
+# Settings from a pushed config (TBL_JOYSTICK, TBL_ACTION_BINDING) and the
+# JOYSTICK verbs, on a board whose memory map has the config slots
+# (../../Kconfig.hw).
+config REMAPPR_DEVICE_CONFIG
+	default y if $(DT_CONFIG_SLOTS)
+
 # The image boots through the unified boot path, remappr_boot_run() (ruling
 # Q16, docs/universal-device-model.md §3.3): it reads and checks the stored
 # config and resolves the role. No runtime module runs here, so the module

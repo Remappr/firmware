@@ -237,6 +237,7 @@ tests:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_proto_matrix
       - remappr_EXTRA_CONF_FILE=radio_local_keyboard.conf
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk_keyboard_store.overlay
       - SB_CONFIG_REMAPPR_MCUBOOT=n
   # D6 (§8.4): two DKs as the halves of an ESB peer link, both flashed with
   # this image; the elected one runs the mini-hub. The D6 HIL image.
@@ -248,6 +249,7 @@ tests:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_proto_matrix
       - remappr_EXTRA_CONF_FILE="radio_local_keyboard.conf;election_keyboard.conf;esb_peer.conf"
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk_keyboard_store.overlay
       - remappr_EXTRA_DTC_OVERLAY_FILE="boards/nrf52840dk_nrf52840_esb_peer.overlay;boards/nrf52840dk_nrf52840_control.overlay"
       - SB_CONFIG_REMAPPR_MCUBOOT=n
   # D6 (§8.5): two DKs as the halves of a BLE peer link, both flashed with this
@@ -262,6 +264,7 @@ tests:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_proto_matrix
       - remappr_EXTRA_CONF_FILE="election_keyboard.conf;ble_peer.conf"
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk_keyboard_store.overlay
       - remappr_EXTRA_DTC_OVERLAY_FILE="boards/nrf52840dk_nrf52840_ble_peer.overlay;boards/nrf52840dk_nrf52840_control.overlay"
       - SB_CONFIG_REMAPPR_MCUBOOT=n
 

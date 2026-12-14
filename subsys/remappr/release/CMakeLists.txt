@@ -34,8 +34,8 @@ endif()
 if(NOT CONFIG_REMAPPR_WATCHDOG)
   message(FATAL_ERROR
     "${_rel_tag}: CONFIG_REMAPPR_WATCHDOG is off. It needs the devicetree alias "
-    "watchdog0 pointing at an enabled watchdog node. Enable that node for "
-    "${BOARD} in snippets/remappr-release (see boards/stm32_iwdg.overlay), or "
+    "watchdog0 pointing at an enabled watchdog node. Enable that node in the "
+    "board's devicetree overlay (for example &iwdg { status = \"okay\"; };), or "
     "remove the fragment that sets CONFIG_REMAPPR_WATCHDOG=n.")
 endif()
 

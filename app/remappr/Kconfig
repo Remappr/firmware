@@ -26,6 +26,12 @@ config REMAPPR_IMAGE_SIM
 
 endchoice
 
+# Defaults from the board's hardware (devicetree) for the images that face a
+# USB host: the input nodes and the dongle.
+if REMAPPR_IMAGE_NODE || REMAPPR_IMAGE_DONGLE
+rsource "Kconfig.hw"
+endif
+
 if REMAPPR_IMAGE_COPROC
 rsource "src/coproc/Kconfig"
 endif

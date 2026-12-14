@@ -1721,8 +1721,8 @@ names it `ble-peer`; the binding's `transport` enum gains `ble-peer`.
 snippet, `election_keyboard.conf`, and the `ble-peer` port in
 `boards/nrf52840dk_nrf52840_ble_peer.overlay` beside the control overlay. Like
 `radio_local_keyboard.conf`, `ble_peer.conf` turns on the flash config store and
-the control core, and `radio_local.cmake` gives the DK its config slots for
-either fragment. The image has its size budget, and the BLE peer symbol rules
+the control core; the DK's config slots for either fragment come from the
+memory map input (`REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk_keyboard_store.overlay`). The image has its size budget, and the BLE peer symbol rules
 now match a CI image.
 
 *HIL (part 6, 2026-12-09).* Two nRF52840 DKs on the J-Link consoles, the

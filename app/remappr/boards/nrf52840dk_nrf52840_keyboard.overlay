@@ -3,9 +3,10 @@
  * 1 kHz). A borrowed devkit, not product silicon: it uses the board's stock
  * flash map and builds without MCUboot, so a single `west flash` types.
  *
- * The config store is off here, so the stock map stays as it is: the dual
- * config slots come only with radio_local.conf, which turns the store on
- * (radio_local/nrf52840dk_nrf52840.overlay).
+ * The config store is off here, so the stock map stays as it is: a build
+ * that turns the store on (radio_local_keyboard.conf, ble_peer.conf) passes
+ * REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk_keyboard_store.overlay for the
+ * dual config slots.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
