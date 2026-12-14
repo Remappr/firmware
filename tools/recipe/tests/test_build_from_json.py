@@ -26,3 +26,16 @@ def test_one_image_with_the_known_traps():
 def test_unknown_format_refused():
     with pytest.raises(ValueError):
         b.commands({"format": 2, "images": []}, "/b", "/fw", "o")
+
+
+def test_sysbuild_strings_are_quoted():
+    recipe = {"format": 1, "images": [{
+        "name": "main", "app": "app/remappr", "board": "b", "preset": "keyboard",
+        "sysbuild": {"REMAPPR_HW_ID": "acme/pad/main@2", "REMAPPR_HW_HASH": "0011223344556677",
+                     "REMAPPR_MCUBOOT": "n", "SOME_INT": 3,
+                     "ALREADY": '"q"'}}]}
+    (cmd,) = b.commands(recipe, "/bundle", "/fw", "out")
+    assert [a for a in cmd if a.startswith("-DSB_CONFIG_")] == [
+        '-DSB_CONFIG_ALREADY="q"', '-DSB_CONFIG_REMAPPR_HW_HASH="0011223344556677"',
+        '-DSB_CONFIG_REMAPPR_HW_ID="acme/pad/main@2"', "-DSB_CONFIG_REMAPPR_MCUBOOT=n",
+        "-DSB_CONFIG_SOME_INT=3"]

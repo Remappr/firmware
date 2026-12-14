@@ -6,12 +6,14 @@ the `mouse` preset of [`app/remappr`](../../../app/remappr/src/node/mouse/README
 
 - `shell.conf` — a console shell with Zephyr's `input` commands, so motion and
   wheel can be injected on a board with no sensor (the nRF52840 DK). Its four
-  buttons are already mouse buttons in the board overlay.
+  buttons are already mouse buttons in the bench rig
+  (`tests/rigs/mouse/nrf52840dk.overlay`).
 
 ```sh
 HIL=$PWD/remappr-firmware/tests/hil/mouse
 west build -b nrf52840dk/nrf52840 remappr-firmware/app/remappr -- -DFILE_SUFFIX=mouse \
-	-Dremappr_EXTRA_CONF_FILE="radio_local_mouse.conf;$HIL/shell.conf"
+	-Dremappr_EXTRA_CONF_FILE="radio_local_mouse.conf;$HIL/shell.conf" \
+	-Dremappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/mouse/nrf52840dk.overlay
 ```
 
 Inject on the console (`input report <type> <code> <value> [sync]`, type 2 =
@@ -65,5 +67,5 @@ config gets them:
 ```sh
 west build -b nrf52840dk/nrf52840 remappr-firmware/app/remappr -- -DFILE_SUFFIX=mouse \
 	-Dremappr_EXTRA_CONF_FILE="$HIL/shell.conf" \
-	-Dremappr_EXTRA_DTC_OVERLAY_FILE="$HIL/sensor_defaults.overlay"
+	-Dremappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/mouse/nrf52840dk.overlay;$HIL/sensor_defaults.overlay"
 ```

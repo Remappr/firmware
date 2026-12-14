@@ -5,3 +5,12 @@ tests:
     integration_platforms:
       - native_sim
     tags: remappr bootloader dfu
+  # A board-gen hardware identity: the board target alone no longer matches.
+  remappr.fw_slot.hw_id:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr bootloader dfu
+    extra_configs:
+      - CONFIG_REMAPPR_HW_ID="acme/kb60/left@2"

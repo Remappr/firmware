@@ -966,8 +966,11 @@ product hand overlays are deleted; bench fixtures stay.
      refused with the count. Progress and the transfer id are kept in settings
      every 16 KiB, so a transfer resumes after a reset.
    - `FW_APPLY` also checks two protected TLVs sysbuild adds through imgtool:
-     `0xA0` image class and `0xA1` board target. A different hardware hash is
-     only the host's warning (D15 changes it on purpose).
+     `0xA0` image class and `0xA1` hardware identity (`CONFIG_REMAPPR_HW_ID`:
+     board-gen's `<maker>/<device>/<node>[@rev]` from `SB_CONFIG_REMAPPR_HW_ID`,
+     else the board target; `FW_GET_INFO` record `0x0B` HW_ID). An optional
+     `0xA2` 8-byte hardware hash (`SB_CONFIG_REMAPPR_HW_HASH`) and a different
+     hardware hash are only the host's warning (D15 changes it on purpose).
    - Confirm: a test image (MCUboot swap type `revert`) polls its checks
      (`usb`, `app`; the board's `confirm-checks`, default `app`) and confirms
      itself when they hold; past the confirm window it reboots so MCUboot

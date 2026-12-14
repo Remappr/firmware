@@ -109,6 +109,32 @@ config REMAPPR_IMAGE_CLASS
 	default "coproc" if REMAPPR_IMAGE_CLASS_COPROC
 	default ""
 
+# Image identity (boards-and-config plan, step 11). Both go into the image as
+# protected TLVs (sysbuild.cmake); board-gen sets them from the product JSON.
+config REMAPPR_HW_ID
+	string "Hardware identity (TLV 0xa1)"
+	default ""
+	help
+	  <maker>/<device>/<node>[@rev]: the hardware this image is for.
+	  FW_APPLY refuses an image whose identity differs from the running
+	  one's, so two products (or two sides, or two PCB revisions) on the
+	  same Zephyr board cannot take each other's images. ASCII
+	  [a-z0-9/_:@-], at most 63 characters. Empty: the Zephyr board
+	  target, as before. The app gets the same string as
+	  CONFIG_REMAPPR_HW_ID.
+
+	  Changing it on a unit means one install over a route that does not
+	  go through FW_APPLY (usb-dfu, the chip's own bootloader, a probe).
+
+config REMAPPR_HW_HASH
+	string "Hardware view hash (TLV 0xa2), 16 hex digits"
+	default ""
+	help
+	  The first 8 bytes of the resolved hardware view's SHA-256, as 16 hex
+	  digits. Advisory: the host compares it with the unit's before
+	  FW_BEGIN and warns on a pinout change; the device does not check it.
+	  Empty: no TLV.
+
 if BOOTLOADER_MCUBOOT
 
 choice BOOT_SIGNATURE_TYPE

@@ -35,7 +35,7 @@ from remappr_proto import (
     CMD_ENTER_BOOTLOADER, CMD_FW_APPLY, CMD_FW_BEGIN, CMD_FW_CONFIRM, CMD_FW_GET_INFO,
     CMD_FW_STATUS, CMD_FW_WRITE, CMD_GET_CONFIG_METADATA, CMD_GET_LIMITS, CMD_READ_CONFIG_CHUNK,
     FW_APPLY_REASONS, FW_CLASSES, FW_ENTER_GUARD, FW_INFO_BOARD, FW_INFO_BOOT_SERIAL,
-    FW_INFO_CLASS, FW_INFO_HW_HASH, FW_INFO_ROUTE, FW_INFO_SLOT, FW_INFO_UNIT_ID,
+    FW_INFO_CLASS, FW_INFO_HW_ID, FW_INFO_HW_HASH, FW_INFO_ROUTE, FW_INFO_SLOT, FW_INFO_UNIT_ID,
     FW_INFO_VERSION, FW_MANUAL_ENTRY, FW_ROUTE_F_SOFTWARE, FW_ROUTE_F_USB_ID, FW_ROUTE_KINDS,
     FW_SLOT_F_TEST, NS_COMMON, RMBC_HEADER_LEN, ControlError, StatusError, parse_limits,
     parse_rmbc_header,
@@ -88,6 +88,8 @@ def read_info(ctrl) -> dict:
             info["unit"] = v.hex()
         elif t == FW_INFO_BOARD:
             info["board"] = v.decode(errors="replace")
+        elif t == FW_INFO_HW_ID:
+            info["hw_id"] = v.decode(errors="replace")
         elif t == FW_INFO_VERSION:
             info["versions"][v[0]] = f"{v[1]}.{v[2]}.{v[3]}"
         elif t == FW_INFO_HW_HASH:
@@ -203,9 +205,12 @@ def load_package(path: str, info: dict, keys_dir: str | None,
     except fwpkg.PkgError as e:
         raise ControlError(f"package refused: {e}") from None
     ident = m["identity"]
-    if ident["image_class"] != info.get("class") or ident["board"] != info.get("board"):
-        raise ControlError(f"package is for {ident['image_class']} on {ident['board']}, "
-                           f"the unit is {info.get('class')} on {info.get('board')}")
+    # hw_id (TLV 0xa1): the board target on firmware and packages from before it.
+    want = ident.get("hw_id", ident["board"])
+    have = info.get("hw_id", info.get("board"))
+    if ident["image_class"] != info.get("class") or want != have:
+        raise ControlError(f"package is for {ident['image_class']} on {want}, "
+                           f"the unit is {info.get('class')} on {have}")
     if ident.get("hw_hash") and info.get("hw_hash") and ident["hw_hash"] != info["hw_hash"]:
         print("  warning: the package's hardware hash differs from the unit's "
               "(a hardware change in the JSON)", file=sys.stderr)

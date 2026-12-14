@@ -27,8 +27,38 @@ boot steps and one loop step.
 
 ```sh
 west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=coproc \
-	-DREMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
+	-DREMAPPR_FLASHMAP=nrf52840dk \
+	-Dremappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/coproc/nrf52840dk.overlay
 ```
+
+## Building a catalog device
+
+A product is a device JSON from the `Remappr/boards` catalog (or your own
+source). The firmware tree names no board: board-gen turns the JSON into a
+bundle (`boards/shields/<slug>[_<node>]/` + `<slug>.build.json` + the memory
+map), and one script builds every image in it, passing the bundle as
+`-DBOARD_ROOT`:
+
+```sh
+python3 remappr-firmware/tools/recipe/build_from_json.py <bundle or build.json> --out builds/<name> --run
+```
+
+A checkout that carries the catalog as the `remappr_boards` west module can also
+build a catalog device by hand: the shield comes from the module and the memory
+map is named as `<controller>[:<map>]`, resolved under
+`controllers/*/<controller>/flashmap/<map>.overlay` (exactly one match, else the
+build fails):
+
+```sh
+west build -p always -b nucleo_u5a5zj_q --sysbuild remappr-firmware/app/remappr -- \
+	-DFILE_SUFFIX=keyboard -DSHIELD=remappr_bench14 \
+	-DREMAPPR_FLASHMAP=nucleo_u5a5zj_q
+west build ... -DREMAPPR_FLASHMAP=nrf52840dk:store   # a named, non-default map
+```
+
+`boards/<board>_<preset>.*` here holds controller facts only. Bench-rig wiring
+(node-bus USART, coproc SPIS, sim overlays) lives in `tests/rigs/` and the
+twister scenarios pass it explicitly.
 
 ## Bootloader and memory map
 
@@ -37,7 +67,8 @@ sim preset has none), with the options and their defaults in
 `Kconfig.sysbuild`. Nothing here names a board: a build supplies the memory
 map as config.
 
-- `-DREMAPPR_FLASHMAP=<overlay>` is one devicetree overlay with the partitions
+- `-DREMAPPR_FLASHMAP=<overlay>` (a path, or `<controller>[:<map>]` from the
+  `remappr_boards` module, see above) is one devicetree overlay with the partitions
   (`boot_partition`, `slot0_partition`, `slot1_partition`, `config_a_partition`,
   `config_b_partition`, `storage_partition`) and any RAM block both images must
   agree on. Sysbuild applies it to the app and to MCUboot. Without it the build
@@ -52,8 +83,13 @@ map as config.
   25 KB. On Linux, dfu-util needs a udev rule giving the user `1209:0005`.
 - A product JSON sets both: `sysbuild` options and the map file (`tools/recipe`).
 
-`boards/flashmap/` holds the maps of the bench boards; the twister scenarios in
-`sample.yaml` pass them.
+The maps belong to the controllers in the boards repo; a board-gen bundle
+carries its own copy. The twister scenarios in `sample.yaml` pass them by name.
 
 Every file in `boards/` carries a preset suffix: an unsuffixed board file would
-be picked by every preset that has none of its own.
+be picked by every preset that has none of its own. `boards/` holds only what a
+controller board is (HID set, status LEDs, safe-boot button, update route,
+watchdog, USB limits), because Zephyr applies it to every build on that board.
+How the bench is wired (coprocessor SPI, node-bus ports, sensors on a DK, the
+sim preset on hardware) is a test rig in [`tests/rigs/`](../../tests/rigs/README.md),
+passed explicitly by the scenarios that need it.

@@ -24,13 +24,15 @@ Mouse" (1209:0003) and pairs with the dongle as a mouse.
 
 Any Zephyr board with a USB device controller and a pointer input that reports
 Zephyr input events (a sensor driver, or buttons for testing), described in the
-board overlay. The overlay also declares:
+devicetree overlay (on the nRF52840 DK the bench rig
+`tests/rigs/mouse/nrf52840dk.overlay`, passed with
+`-Dremappr_EXTRA_DTC_OVERLAY_FILE`). The overlay also declares:
 
 - `hid_ctrl`, the control interface;
 - a `remappr,mouse` node: the sensor's own resolution (`native-cpi`) and the
   DPI range a config may pick; motion is scaled in software;
 - the `config_a` / `config_b` partitions, in the build's memory map
-  (`-DREMAPPR_FLASHMAP`; `boards/flashmap/nrf52840dk.overlay` on the DK).
+  (`-DREMAPPR_FLASHMAP`; `nrf52840dk` on the DK).
 
 On the nRF52840 DK the four buttons are left, right, middle and back.
 `radio_local_mouse.conf` (in `app/remappr`) adds an on-chip 2.4 GHz radio. Where it has been built:

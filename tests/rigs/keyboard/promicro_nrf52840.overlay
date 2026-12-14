@@ -1,0 +1,17 @@
+/*
+ * The nrf52840_test wiring on promicro_nrf52840/nrf52840/uf2: uart0 defaults
+ * to P0.09/P0.10 on this board, the pins the shield's matrix uses for rows
+ * 2/3, and pwm0 shares P0.15 with the onboard status LED (led0). Free both
+ * for GPIO use (the USB console is off anyway: the HID device owns the UDC).
+ * The board-gen shield does not free them yet, so the scenario passes this.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&uart0 {
+	status = "disabled";
+};
+
+&pwm0 {
+	status = "disabled";
+};

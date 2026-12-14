@@ -1,7 +1,8 @@
 /*
  * Remappr dongle on the nRF52840 Dongle (M7.3b bring-up target). The USB
  * interfaces and radio seed are the dongle preset's (remappr/dongle.dtsi);
- * this file holds the stick's own LEDs and firmware-update route.
+ * this file holds the stick's own LEDs and firmware-update route, until the
+ * boards catalog has a dongle device for it.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

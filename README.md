@@ -99,7 +99,7 @@ firmware's golden test decodes a blob that compiler wrote
 | [`subsys/remappr/`](subsys/remappr) | The only code that touches Zephyr: USB/BLE HID, host-link arbiter, node bus, radio link, control plane, config store, UI, OTA |
 | [`app/`](app) | One thin image per device type ([table above](#device-types)) |
 | [`include/remappr/`](include/remappr) | Public headers shared by several modules; every other public header sits in its module's `include/remappr/`, and all are included as `<remappr/x.h>` |
-| [`boards/shields/`](boards/shields) | Shields: the keys, LEDs and other parts of a device, in devicetree, on top of any board |
+| `modules/remappr-boards` (west project `remappr_boards`) | The boards catalog: controllers, their memory maps, and the board-gen shields (keys, LEDs and other parts of a device, in devicetree) the build matrix uses |
 | [`snippets/`](snippets) | Build add-ons: radio over SPI, BLE, node-bus roles, failover, the release profile |
 | [`drivers/`](drivers), [`dts/`](dts) | Out-of-tree drivers and devicetree bindings (e.g. `remappr,kbd-matrix`) |
 | [`tests/`](tests) | One `native_sim` twister suite per module |
