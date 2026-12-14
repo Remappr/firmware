@@ -5,10 +5,13 @@ name: release
 # batch; main-guard.yml refuses any other PR into `main`. release-please turns
 # the batch's conventional commits into a version (feat → minor, fix → patch
 # while 0.x), app/remappr/VERSION and CHANGELOG.md, in a release PR that is
-# merged at once. Merging it tags vX.Y.Z and creates the release as a DRAFT;
-# the build job makes every hardware image (hardware.yml), publish uploads them,
-# checks them by downloading them again, and publishes. A failed build leaves
-# the draft unpublished. Last, sync-dev brings `dev` level with `main`.
+# merged at once. Merging it tags vX.Y.Z and creates the release as a DRAFT.
+# The release is source only (the firmware is board-agnostic; boards come from
+# remappr_boards or board-gen): build runs hardware.yml as a gate, every preset
+# must compile and pass the size and symbol gates, and publish attaches the
+# tagged west.yml, VERSION and SHA256SUMS, checks them by downloading them
+# again, and publishes. A failed gate leaves the draft unpublished. Last,
+# sync-dev brings `dev` level with `main`.
 # Off until the repo variable RELEASE_FLOW is 'on' (Settings → Secrets and variables
 # → Actions → Variables; RELEASING.md): until then every job is skipped.
 on:
@@ -90,10 +93,9 @@ jobs:
     needs: [release, build]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: firmware-images
-          path: images
+          ref: ${{ needs.release.outputs.tag_name }}
       - name: Upload, check, publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,15 +103,16 @@ jobs:
         run: |
           set -euo pipefail
           R="$GITHUB_REPOSITORY"
-          gh release upload "$TAG" images/* --clobber --repo "$R"
+          mkdir assets
+          cp west.yml assets/
+          cp app/remappr/VERSION assets/VERSION
+          (cd assets && sha256sum west.yml VERSION > SHA256SUMS)
+          gh release upload "$TAG" assets/* --clobber --repo "$R"
           # Check what was uploaded, as a user would get it.
-          gh release download "$TAG" --repo "$R" --dir check --pattern '*.zip' --pattern SHA256SUMS
+          gh release download "$TAG" --repo "$R" --dir check \
+            --pattern west.yml --pattern VERSION --pattern SHA256SUMS
           (cd check && sha256sum -c SHA256SUMS)
-          body=$(gh release view "$TAG" --repo "$R" --json body -q .body)
-          printf '%s\n\n%s\n' \
-            "> Images are dev builds (dev MCUboot key, no control auth, see RELEASING.md): for the bench, not for devices you ship." \
-            "$body" > notes.md
-          gh release edit "$TAG" --repo "$R" --notes-file notes.md --draft=false
+          gh release edit "$TAG" --repo "$R" --draft=false
 
   # Brings `dev` level with `main` once the release is out, so `dev` carries the
   # release commit (VERSION, CHANGELOG) before the next batch: a PR `main` →

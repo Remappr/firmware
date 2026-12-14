@@ -7,6 +7,7 @@ Run: python3 -m pytest tools/ci/tests
 
 import hashlib
 import os
+import subprocess
 import sys
 import zipfile
 
@@ -53,6 +54,21 @@ def test_repo_version_file_parses():
         text = f.read()
     have = ".".join(stamp_version.read_field(text, f) for f in stamp_version.FIELDS)
     assert stamp_version.stamp(text, have) == text
+
+
+def test_check_mode_validates_without_writing(tmp_path):
+    vf = tmp_path / "VERSION"
+    vf.write_text(VERSION)
+    script = os.path.join(os.path.dirname(__file__), "..", "stamp_version.py")
+
+    def run(*args):
+        return subprocess.run([sys.executable, script, "--check", *args, str(vf)]).returncode
+
+    assert run() == 0
+    assert run("0.2.0") == 0
+    assert run("0.3.0") != 0
+    assert run("0.3.0-beta.1") == 0  # a pre-release is checkable, but not written
+    assert vf.read_text() == VERSION
 
 
 def touch(path, data=b"x"):
