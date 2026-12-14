@@ -2,7 +2,7 @@
 
 description: |
   PixArt PAW3395 optical motion sensor on SPI (Remappr driver,
-  drivers/input/remappr_paw3395.c). Reports relative motion as two input
+  drivers/input/paw3395/remappr_paw3395.c). Reports relative motion as two input
   events, the X axis then the Y axis with sync set. Everything below sets the
   sensor at power-up; <remappr/paw3395.h> changes it at run time.
 

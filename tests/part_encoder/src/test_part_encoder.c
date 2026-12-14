@@ -1,5 +1,5 @@
 /*
- * Rotary encoders as parts (drivers/input/remappr_qdec_adapter.c): every
+ * Rotary encoders as parts (drivers/input/qdec/remappr_qdec_adapter.c): every
  * gpio-qdec node is an ENCODER part, and its rank among them follows
  * devicetree order, so two encoders reporting the same axis code are still
  * encoder 0 and encoder 1 to a personality.

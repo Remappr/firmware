@@ -5,7 +5,7 @@ description: |
   An analog slider (a potentiometer wiper on an ADC channel). The firmware
   hardcodes no slider: a device has the sliders its board or shield declares
   here, one node per slider (found by compatible). Each is an input device
-  (drivers/input/remappr_slider.c) reporting its position 0..255, and a SLIDER
+  (drivers/input/slider/remappr_slider.c) reporting its position 0..255, and a SLIDER
   part (read period, invert, deadband, calibrated travel).
 
       fader: fader {

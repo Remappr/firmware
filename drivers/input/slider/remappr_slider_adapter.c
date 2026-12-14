@@ -1,4 +1,4 @@
-// Pattern check: Adapter (Tier 1) — extended — maps the part registry ids onto the slider driver's calls (<remappr/slider_input.h>), as drivers/input/remappr_kbd_matrix_adapter.c does for the matrix.
+// Pattern check: Adapter (Tier 1) — extended — maps the part registry ids onto the slider driver's calls (<remappr/slider_input.h>), as drivers/input/kbd_matrix/remappr_kbd_matrix_adapter.c does for the matrix.
 /*
  * Remappr analog slider — part adapter. Each `remappr,slider` node is one
  * SLIDER part: its read period, invert and deadband are part settings, and

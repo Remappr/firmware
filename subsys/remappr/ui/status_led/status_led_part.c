@@ -1,4 +1,4 @@
-// Pattern check: Adapter (Tier 1) — extended — registers the status LED service under the part registry, as drivers/input/remappr_qdec_adapter.c does for gpio-qdec.
+// Pattern check: Adapter (Tier 1) — extended — registers the status LED service under the part registry, as drivers/input/qdec/remappr_qdec_adapter.c does for gpio-qdec.
 /*
  * Status LEDs as one part: a channel per `remappr,status-led` node, each with
  * its own "In sleep" setting. A GPIO LED cannot dim, so the options are off
