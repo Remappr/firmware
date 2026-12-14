@@ -1,22 +1,18 @@
 /*
- * MCUboot's copy of the Remappr flash map — STM32U575ZI (2 MiB flash, &flash0,
+ * Config input, not firmware: the memory map a build of this board passes as
+ * REMAPPR_FLASHMAP (firmware update plan, phase 4). sysbuild applies the one
+ * file to the app and to MCUboot, so the two cannot disagree.
+ */
+
+/*
+ * Remappr flash map — STM32U575ZI (2 MiB flash, &flash0,
  * 8 KiB sectors). boot_partition (64 KiB @0x0) holds MCUboot itself and is left
  * as the board defines it; two 896 KiB image slots plus the dual config and
  * storage partitions follow (no coredump partition: no coredump feature).
  *
  * Half the U5A5's 4 MiB, so the slots shrink to 896 KiB (the signed image is
- * ~325 KiB, comfortably inside). KEEP IN SYNC with
- * app/remappr/boards/nucleo_u575zi_q_keyboard.overlay.
+ * ~325 KiB, comfortably inside).
  */
-
-/* MCUboot must link into boot_partition (64 KiB @0x0), not slot0 — see the U5A5
- * map for why this is re-asserted here (mcuboot_DTC_OVERLAY_FILE replaces the
- * default boot/zephyr/app.overlay). */
-/ {
-	chosen {
-		zephyr,code-partition = &boot_partition;
-	};
-};
 
 /delete-node/ &slot0_partition;
 /delete-node/ &slot1_partition;
@@ -59,7 +55,7 @@
 /* The last 1 KiB of SRAM survives a reset and is linked by nobody: the ROM-jump
  * marker of the st-rom-stm32u5 update route (firmware update plan, phase 1a).
  * The application carves the same block (boards/nucleo_u575zi_q_keyboard.overlay), so the
- * marker crosses its boot untouched. KEEP THE TWO IN SYNC. */
+ * marker crosses its boot untouched. */
 &sram0 {
 	reg = <0x20000000 DT_SIZE_K(767)>; /* 768 KiB less the retained block */
 };
@@ -71,7 +67,7 @@
 		zephyr,memory-region = "RetainedMem";
 		status = "okay";
 
-		retainedmem {
+		fwu_retained: retainedmem {
 			compatible = "zephyr,retained-ram";
 			status = "okay";
 		};

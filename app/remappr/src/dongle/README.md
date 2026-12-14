@@ -44,21 +44,24 @@ python3 tools/control_cli/control_cli.py --pid 0x0002 push dongle.rmbc
 ```
 
 The config lives in two 4 KiB slots (`config_a_partition` / `config_b_partition`
-in the board's `pm_static_*.yml`) and survives a firmware update.
+in the build's memory map) and survives a firmware update.
 
 ## Hardware
 
 Any Zephyr board with a 2.4 GHz radio the radio layer supports and a USB device
 controller. Status LEDs are `remappr,status-led` nodes in the board overlay.
-The flash map comes from a `pm_static_<board>.yml` (Partition Manager): it
-places the settings and config partitions, away from a USB bootloader's pages
-where the board has one. Where it has
+The memory map is a config input (`-DREMAPPR_FLASHMAP`, see the
+[app README](../../README.md#bootloader-and-memory-map)): it places MCUboot, the
+image slots and the settings and config partitions, away from a USB
+bootloader's pages where the board has one (`boards/flashmap/nrf52840dongle.overlay`
+for the nRF52840 Dongle). Where it has
 run: [tested microcontrollers](../../../../README.md#tested-microcontrollers).
 
 ## Build and flash
 
 ```sh
-west build -p always -b <board> --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=dongle
+west build -p always -b <board> --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=dongle \
+	-DREMAPPR_FLASHMAP=<memory map overlay>
 ```
 
 Flash it the way the board allows: a debug probe, or USB DFU for a USB-stick

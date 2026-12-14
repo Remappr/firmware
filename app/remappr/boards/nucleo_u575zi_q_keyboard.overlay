@@ -9,8 +9,8 @@
  * PC13) is the one pressable input: a polling gpio-keys node reports it as
  * INPUT_KEY_SPACE, which the keymap below places at position 0.
  *
- * Flash: 2 MiB &flash0, 8 KiB sectors. Frozen Remappr map (§19/§22) at half the
- * U5A5 sizes — KEEP IN SYNC with sysbuild/mcuboot_flashmap/nucleo_u575zi_q.overlay.
+ * Its memory map is a separate config input, boards/flashmap/nucleo_u575zi_q.overlay,
+ * passed as REMAPPR_FLASHMAP.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -118,44 +118,6 @@
 	};
 };
 
-/delete-node/ &slot0_partition;
-/delete-node/ &slot1_partition;
-/delete-node/ &storage_partition;
-
-&flash0 {
-	partitions {
-		slot0_partition: partition@10000 {
-			label = "image-0";
-			reg = <0x10000 DT_SIZE_K(896)>;
-		};
-
-		slot1_partition: partition@f0000 {
-			label = "image-1";
-			reg = <0xf0000 DT_SIZE_K(896)>;
-		};
-
-		/* Config slots fit the largest config this board builds: a cluster
-		 * member (CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES 16 KiB, asserted in
-		 * device_config.c). 0x1d8000-0x1e8000 is unallocated. */
-		config_a_partition: partition@1d0000 {
-			label = "config-a";
-			reg = <0x1d0000 DT_SIZE_K(16)>;
-		};
-
-		config_b_partition: partition@1d4000 {
-			label = "config-b";
-			reg = <0x1d4000 DT_SIZE_K(16)>;
-		};
-
-		/* Settings hold a few hundred bytes; 3 sectors leave the backend
-		 * room to garbage-collect. 0x1ee000-0x200000 is unallocated. */
-		storage_partition: partition@1e8000 {
-			label = "storage";
-			reg = <0x1e8000 DT_SIZE_K(24)>;
-		};
-	};
-};
-
 /* Status LEDs (dts/bindings/remappr,status-led.yaml): which board LED shows
  * what. Nothing in the image hardcodes an LED. */
 / {
@@ -163,28 +125,6 @@
 		compatible = "remappr,status-led";
 		led = <&blue_led_1>;
 		function = "link";
-	};
-};
-
-/* The last 1 KiB of SRAM survives a reset and is linked by nobody: the ROM-jump
- * marker of the st-rom-stm32u5 update route (firmware update plan, phase 1a).
- * MCUboot carves the same block (sysbuild/mcuboot_flashmap/nucleo_u575zi_q.overlay), so the
- * marker crosses its boot untouched. KEEP THE TWO IN SYNC. */
-&sram0 {
-	reg = <0x20000000 DT_SIZE_K(767)>; /* 768 KiB less the retained block */
-};
-
-/ {
-	sram@200bfc00 {
-		compatible = "zephyr,memory-region", "mmio-sram";
-		reg = <0x200bfc00 DT_SIZE_K(1)>;
-		zephyr,memory-region = "RetainedMem";
-		status = "okay";
-
-		fwu_retained: retainedmem {
-			compatible = "zephyr,retained-ram";
-			status = "okay";
-		};
 	};
 };
 

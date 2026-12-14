@@ -23,7 +23,7 @@ The pure decode/flood/dispatch and the wire builders are already unit-tested
 
 | Board | Image | Build |
 |---|---|---|
-| nRF52840 dongle | the receiver/hub | `west build -p always -b nrf52840dongle app/remappr -- -DFILE_SUFFIX=dongle` → `build/remappr/zephyr/zephyr.hex` |
+| nRF52840 dongle | the receiver/hub | `west build -p always -b nrf52840dongle --sysbuild app/remappr -- -DFILE_SUFFIX=dongle -DREMAPPR_FLASHMAP=boards/flashmap/nrf52840dongle.overlay` → `build/merged.hex` (MCUboot + the app) |
 | A node (to pair) | keyboard_node, radio personality | per [control-auth-bench.md](control-auth-bench.md) / split-tier bench |
 
 Flash the dongle over **USB DFU** (it has no debugger): hold the dongle's button
