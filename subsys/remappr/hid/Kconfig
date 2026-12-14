@@ -39,6 +39,13 @@ config REMAPPR_USBD_PID
 	  0x0002 dongle, 0x0003 mouse, 0x0004 joystick. Replace with a project allocation before any public
 	  release.
 
+config REMAPPR_USBD_CLASS_TOGGLE
+	bool
+	help
+	  remappr_usbd_defer_class() / remappr_usbd_set_class_enabled(): keep a
+	  usbd class off the bus at boot and attach or detach it at runtime (a
+	  USB re-enumeration). Selected by the image feature that needs it.
+
 config REMAPPR_USBD_WAKEUP_WAIT_MS
 	int "Wait for the host to resume after a remote wakeup (ms)"
 	default 200

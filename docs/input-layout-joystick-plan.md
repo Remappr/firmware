@@ -335,9 +335,11 @@ gamepad report reaches the host through a gamepad interface on the dongle.
   `joystick-52840-radio`). The SPI coprocessor tier has no gamepad yet
   (`remappr_radio_input_gamepad()` returns `-ENOTSUP`).
 - **Dongle.** A sixth input interface, `hid_gamepad` (17 bytes, Gamepad
-  usage, after `hid_ctrl` so the existing interface numbers stay), is always
-  present: a joystick works with no rebuild, and the host lists an idle
-  gamepad while none is paired. Disabling the node drops it
+  usage, after `hid_ctrl` so the existing interface numbers stay), is built in
+  so a joystick works with no rebuild, but is on the bus only while a joystick
+  node is online: the dongle boots without it, re-enumerates with it when one
+  comes online, and without it `REMAPPR_DONGLE_GAMEPAD_DETACH_MS` (5 s) after
+  the last goes offline. Disabling the node drops it
   (`REMAPPR_DONGLE_HID_GAMEPAD` follows the devicetree). It takes the last
   free IN endpoint on the nRF52840. One gamepad at a time: the pipe that last
   moved it off neutral owns it, and the failsafe, an unbond or the owner's

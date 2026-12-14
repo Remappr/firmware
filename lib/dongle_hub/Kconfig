@@ -74,14 +74,27 @@ config REMAPPR_DONGLE_HID_GAMEPAD
 	depends on REMAPPR_DONGLE_HUB
 	depends on $(dt_nodelabel_enabled,hid_gamepad)
 	default y
+	select REMAPPR_USBD_CLASS_TOGGLE
 	help
 	  A sixth HID input interface (Gamepad usage, the joystick's 17-byte
 	  report) that a joystick paired over the radio reports through
-	  (docs/input-layout-joystick-plan.md §7). Always present when the board
-	  has the hid_gamepad node, so a joystick works with no rebuild; the host
-	  then lists an idle gamepad while none is paired. To drop it, disable
-	  the node in an overlay (&hid_gamepad { status = "disabled"; };). It
-	  takes the last free IN endpoint on the nRF52840.
+	  (docs/input-layout-joystick-plan.md §7). Built in when the board has
+	  the hid_gamepad node, so a joystick works with no rebuild, but only on
+	  the bus while a joystick node is online: the dongle boots without it,
+	  re-enumerates with it when one comes online and without it
+	  REMAPPR_DONGLE_GAMEPAD_DETACH_MS after the last one goes offline. To
+	  drop it, disable the node in an overlay
+	  (&hid_gamepad { status = "disabled"; };). It takes the last free IN
+	  endpoint on the nRF52840.
+
+config REMAPPR_DONGLE_GAMEPAD_DETACH_MS
+	int "Gamepad interface detach delay after the last joystick goes offline (ms)"
+	depends on REMAPPR_DONGLE_HID_GAMEPAD
+	default 5000
+	help
+	  The gamepad interface leaves the bus (a USB re-enumeration) only after
+	  no joystick node has been online for this long, so a brief RF dropout
+	  does not flap the host's controller list.
 
 config REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS
 	int "USB HID submit wait for a busy report buffer (ms)"

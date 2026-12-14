@@ -13,8 +13,11 @@
 #include <remappr/usbd.h>
 
 #include <errno.h>
+#include <string.h>
 
+#include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/iterable_sections.h>
 #include <zephyr/usb/usbd.h>
 
 #include <zephyr/logging/log.h>
@@ -24,6 +27,9 @@
 #endif
 #if defined(CONFIG_REMAPPR_POWER)
 #include <remappr/power_svc.h>
+#endif
+#if defined(CONFIG_REMAPPR_USBD_CLASS_TOGGLE) && defined(CONFIG_UDC_NRF)
+#include <nrfx_power.h>
 #endif
 LOG_MODULE_REGISTER(remappr_usbd, CONFIG_REMAPPR_HID_LOG_LEVEL);
 
@@ -49,6 +55,19 @@ USBD_DESC_CONFIG_DEFINE(fs_cfg_desc, "FS Configuration");
 USBD_DESC_CONFIG_DEFINE(hs_cfg_desc, "HS Configuration");
 
 static const uint8_t attributes = USB_SCD_SELF_POWERED | USB_SCD_REMOTE_WAKEUP;
+
+#if defined(CONFIG_REMAPPR_USBD_CLASS_TOGGLE)
+/* Classes kept off the bus (remappr_usbd_set_class_enabled): the blocklist
+ * usbd_register_all_classes() skips. Contiguous and NULL-terminated — Zephyr
+ * stops at the first NULL. */
+#define DEFERRED_MAX 4
+static const char *class_blocklist[DEFERRED_MAX + 1];
+static bool usbd_started;
+K_MUTEX_DEFINE(class_lock);
+#define CLASS_BLOCKLIST class_blocklist
+#else
+#define CLASS_BLOCKLIST NULL
+#endif
 
 USBD_CONFIGURATION_DEFINE(remappr_fs_config, attributes,
 			  CONFIG_REMAPPR_USBD_MAX_POWER, &fs_cfg_desc);
@@ -100,7 +119,7 @@ static int register_config(enum usbd_speed speed,
 		return err;
 	}
 
-	err = usbd_register_all_classes(&remappr_usbd, speed, 1, NULL);
+	err = usbd_register_all_classes(&remappr_usbd, speed, 1, CLASS_BLOCKLIST);
 	if (err) {
 		LOG_ERR("Failed to register classes (%d)", err);
 		return err;
@@ -242,8 +261,155 @@ int remappr_usbd_start(void)
 			return err;
 		}
 	}
+#if defined(CONFIG_REMAPPR_USBD_CLASS_TOGGLE)
+	k_mutex_lock(&class_lock, K_FOREVER);
+	usbd_started = true;
+	k_mutex_unlock(&class_lock);
+#endif
 	return 0;
 }
+
+/* ---- class deferral / hot toggle ------------------------------------------------ */
+
+#if defined(CONFIG_REMAPPR_USBD_CLASS_TOGGLE)
+
+const char *remappr_usbd_class_name(const struct device *dev)
+{
+	/* Every usbd class instance has an FS node; device-backed classes
+	 * (usbd_hid: USBD_DEFINE_CLASS(hid_<inst>, ..., DEVICE_DT_GET(inst)))
+	 * carry their device as the class private data. */
+	STRUCT_SECTION_FOREACH_ALTERNATE(usbd_class_fs, usbd_class_node, c_nd) {
+		if (c_nd->c_data->priv == dev) {
+			return c_nd->c_data->name;
+		}
+	}
+	return NULL;
+}
+
+static int blocklist_index(const char *name)
+{
+	for (int i = 0; class_blocklist[i] != NULL; i++) {
+		if (strcmp(class_blocklist[i], name) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+static void clear_iface_strings(struct usbd_class_data *c_data, enum usbd_speed speed)
+{
+	struct usb_desc_header **dh = c_data->api->get_desc(c_data, speed);
+
+	for (; dh != NULL && *dh != NULL; dh++) {
+		if ((*dh)->bDescriptorType == USB_DESC_INTERFACE) {
+			((struct usb_if_descriptor *)*dh)->iInterface = 0U;
+		}
+	}
+}
+
+/* Rebuild the device with the current blocklist: the host sees a disconnect and
+ * a fresh enumeration. usbd only (un)registers classes while uninitialized. */
+static int usbd_rebuild(void)
+{
+	const bool was_enabled = remappr_usbd.status.enabled;
+	int err;
+
+	if (was_enabled) {
+		(void)usbd_disable(&remappr_usbd);
+		/* Let the host observe D+ low as a clean disconnect and let
+		 * usbd_thread drain cancelled-transfer events before shutdown. */
+		k_msleep(50);
+	}
+	(void)usbd_shutdown(&remappr_usbd);
+
+	/* usbd_shutdown() drops every string descriptor, but a class (usbd_hid,
+	 * cdc_acm, ...) re-adds its interface string only while iInterface == 0:
+	 * clear the stale indices or the host reads wrong/missing interface names. */
+	STRUCT_SECTION_FOREACH_ALTERNATE(usbd_class_fs, usbd_class_node, c_nd) {
+		clear_iface_strings(c_nd->c_data, USBD_SPEED_FS);
+	}
+	if (USBD_SUPPORTS_HIGH_SPEED) {
+		STRUCT_SECTION_FOREACH_ALTERNATE(usbd_class_hs, usbd_class_node, c_nd) {
+			clear_iface_strings(c_nd->c_data, USBD_SPEED_HS);
+		}
+	}
+
+	/* NULL: usbd_shutdown() keeps the message callback registered. */
+	if (remappr_usbd_init_device(NULL) == NULL) {
+		return -EIO;
+	}
+	/* Without VBUS (disabled) the VBUS-ready message enables it later. A
+	 * VBUS message queued meanwhile may have enabled it already. */
+	if (was_enabled) {
+		err = usbd_enable(&remappr_usbd);
+		if (err != 0 && err != -EALREADY) {
+			LOG_ERR("Failed to re-enable USB device (%d)", err);
+			return err;
+		}
+#if defined(CONFIG_UDC_NRF) && NRF_POWER_HAS_USBREG
+		/* Zephyr's udc_nrf only asserts USBPULLUP + USBD_IRQn from its
+		 * USBPWRRDY power handler, which does not re-fire while VBUS
+		 * stayed present across disable/enable. Re-trigger it so the
+		 * host re-enumerates immediately. */
+		if (nrfx_power_usbstatus_get() == NRFX_POWER_USB_STATE_READY) {
+			NRF_POWER->EVENTS_USBPWRRDY = 1U;
+		}
+#endif
+	}
+	return 0;
+}
+
+int remappr_usbd_set_class_enabled(const char *class_name, bool enabled)
+{
+	int err = 0;
+
+	if (class_name == NULL) {
+		return -EINVAL;
+	}
+
+	k_mutex_lock(&class_lock, K_FOREVER);
+
+	const int idx = blocklist_index(class_name);
+
+	if ((idx < 0) == enabled) {
+		goto out; /* already in that state */
+	}
+	if (enabled) {
+		int last = idx;
+
+		while (class_blocklist[last + 1] != NULL) {
+			last++;
+		}
+		class_blocklist[idx] = class_blocklist[last];
+		class_blocklist[last] = NULL;
+	} else {
+		int free_slot = 0;
+
+		while (free_slot < DEFERRED_MAX && class_blocklist[free_slot] != NULL) {
+			free_slot++;
+		}
+		if (free_slot == DEFERRED_MAX) {
+			err = -ENOMEM;
+			goto out;
+		}
+		class_blocklist[free_slot] = class_name;
+	}
+
+	if (usbd_started) {
+		err = usbd_rebuild();
+		LOG_INF("USB class %s %s, re-enumerated (%d)", class_name,
+			enabled ? "attached" : "detached", err);
+	}
+out:
+	k_mutex_unlock(&class_lock);
+	return err;
+}
+
+int remappr_usbd_defer_class(const char *class_name)
+{
+	return usbd_started ? -EBUSY : remappr_usbd_set_class_enabled(class_name, false);
+}
+#endif /* CONFIG_REMAPPR_USBD_CLASS_TOGGLE */
 
 bool remappr_usbd_suspended(void)
 {
