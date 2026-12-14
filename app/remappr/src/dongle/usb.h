@@ -59,7 +59,15 @@ int remappr_dongle_usb_consumer(uint16_t usage);
 int remappr_dongle_usb_system(uint8_t usage);
 
 /** Submit a joystick's gamepad report (17 bytes, verbatim; input-layout plan
- *  §7). Only with CONFIG_REMAPPR_DONGLE_HID_GAMEPAD. */
+ *  §7). Only with CONFIG_REMAPPR_DONGLE_HID_GAMEPAD. @return -ENOTCONN while
+ *  the gamepad interface is off the bus (no joystick online). */
 int remappr_dongle_usb_gamepad(const uint8_t report[REMAPPR_RADIO_GAMEPAD_PAYLOAD]);
+
+/** Whether any joystick node is online; call every beacon period. The gamepad
+ *  interface (booted off the bus) is attached as soon as one is, and detached
+ *  once none has been for CONFIG_REMAPPR_DONGLE_GAMEPAD_DETACH_MS — each a USB
+ *  re-enumeration, held off while the bus is suspended. Only with
+ *  CONFIG_REMAPPR_DONGLE_HID_GAMEPAD. */
+void remappr_dongle_usb_set_gamepad_present(bool present);
 
 #endif /* REMAPPR_APP_DONGLE_USB_H_ */
