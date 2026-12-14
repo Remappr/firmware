@@ -13,6 +13,7 @@ how configuration flows, and the repo layout. Then pick from below.
 | [`dev/`](dev/) | Developer how-tos |
 | [`hil/`](hil/) | Hardware-in-the-loop procedures and results |
 | [`plans/`](plans/) | Architecture plans, roadmaps, audits and history |
+| [`wiki/`](wiki/) | Source pages of the GitHub Wiki (user guides: getting started, building, flashing, release builds); push them to the repository's `.wiki.git` as they are |
 
 ## Firmware documentation
 
@@ -22,6 +23,8 @@ how configuration flows, and the repo layout. Then pick from below.
 | [firmware/drivers-and-parts.md](firmware/drivers-and-parts.md) | The input drivers in `drivers/input/`, the part subsystem, and how to add a driver or part adapter |
 | [firmware/transports-and-clusters.md](firmware/transports-and-clusters.md) | USB, BLE and 2.4 GHz host links, arbitration, clusters (node bus, wireless peers, election and failover) and the control plane |
 | [firmware/building-and-testing.md](firmware/building-and-testing.md) | Workspace setup, building presets with boards, shields and snippets, unit tests, the cluster simulator and `control_cli` |
+| [firmware/building-with-json.md](firmware/building-with-json.md) | Building a device from its JSON: board-gen bundles, `build.json`, `tools/recipe/build_from_json.py`, catalog devices, snippets, and pushing the runtime JSON→RMBC config |
+| [firmware/building-without-json.md](firmware/building-without-json.md) | Building with plain `west build`: board, preset, shield, memory map, snippets, a hand-written shield (matrix, encoders, sliders) and release builds |
 
 ## Start here
 
