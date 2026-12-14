@@ -1,4 +1,4 @@
-# Remappr cluster port — one cluster link (docs/universal-device-model.md §8.2).
+# Remappr cluster port — one cluster link (docs/plans/universal-device-model.md §8.2).
 #
 # The node_bus subsystem runs the join pipeline and the COBS/CRC framing over
 # every enabled cluster port, whatever carries the bytes: "transport" picks the

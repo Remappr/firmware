@@ -5,7 +5,7 @@
     twister -T app --all --build-only -O twister-hw
     tools/ci/symbol_absence.py twister-hw
 
-Invariant 1 of docs/universal-device-model.md: a feature a preset does not use
+Invariant 1 of docs/plans/universal-device-model.md: a feature a preset does not use
 adds no code. Each rule in tools/ci/symbol_rules.txt names a Kconfig symbol and
 a regex over ELF symbol names; in every Remappr app image whose .config does
 not set that Kconfig symbol, no ELF symbol may match the regex. The images are

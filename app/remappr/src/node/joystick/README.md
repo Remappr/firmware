@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # joystick
 
-A standalone gamepad or flight stick (docs/input-layout-joystick-plan.md §4).
+A standalone gamepad or flight stick (docs/plans/input-layout-joystick-plan.md §4).
 Zephyr input events — buttons from `gpio-keys`, axes from the `analog-axis`
 driver — feed `lib/joystick`, which builds one 17-byte HID report (32
 buttons, an 8-way hat, six 16-bit axes) and sends it over USB when it changes.

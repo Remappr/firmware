@@ -1,4 +1,4 @@
-# Cluster identity (docs/universal-device-model.md §5.1, §5.2).
+# Cluster identity (docs/plans/universal-device-model.md §5.1, §5.2).
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_CLUSTER
@@ -26,7 +26,7 @@ config REMAPPR_SIDE_PARTS
 	default y
 	depends on DT_HAS_REMAPPR_SIDE_PARTS_ENABLED
 	help
-	  docs/universal-device-model.md §2.2, §5.2: the parts a same-image
+	  docs/plans/universal-device-model.md §2.2, §5.2: the parts a same-image
 	  split has on one side only (the remappr,side-parts node). The first
 	  side of the boot starts its list; the other side's parts stay off and
 	  are absent from the part list.
@@ -35,7 +35,7 @@ config REMAPPR_CLUSTER_LATENCY
 	bool "Per-member link latency histograms"
 	default y if REMAPPR_CLUSTER_UPLINK
 	help
-	  docs/universal-device-model.md §11.1: the coordinator counts each
+	  docs/plans/universal-device-model.md §11.1: the coordinator counts each
 	  member's capture → arrival latency (from the INPUT_EVENT capture
 	  stamp) in log2 microsecond buckets, served by NS_CLUSTER GET_LATENCY.
 	  RAM: 24 B per roster slot.
@@ -69,7 +69,7 @@ config REMAPPR_CLUSTER_FWD_MOUSE
 	bool
 	depends on REMAPPR_HID_MOUSE
 	help
-	  docs/universal-device-model.md §9.2: the forwarder takes the pointer
+	  docs/plans/universal-device-model.md §9.2: the forwarder takes the pointer
 	  report (the uplink sink's mouse op): buttons as POINTER edges, motion
 	  and scroll summed into MOTION / SCROLL records at report pace, sent
 	  only to a parent that advertises cap 13 (MOTION). Set by the mouse
@@ -79,14 +79,14 @@ config REMAPPR_CLUSTER_FWD
 	bool
 	default y if REMAPPR_CLUSTER_FWD_KBD || REMAPPR_CLUSTER_FWD_MOUSE
 	help
-	  docs/universal-device-model.md §9.1: a follower forwards its
+	  docs/plans/universal-device-model.md §9.1: a follower forwards its
 	  function reports (keyboard, consumer, system control, pointer edges,
 	  pointer motion) upstream to its coordinator (cluster_fwd.c).
 
 config REMAPPR_CLUSTER_MOTION
 	bool
 	help
-	  docs/universal-device-model.md §9.3, ruling 6: this node takes a
+	  docs/plans/universal-device-model.md §9.3, ruling 6: this node takes a
 	  member's MOTION and SCROLL records into its own pointer report and
 	  advertises cap 13 (MOTION). Set by an image that builds the HID
 	  mouse interface and merges remote input: the keyboard coordinator.
@@ -97,7 +97,7 @@ config REMAPPR_CLUSTER_UPLINK
 	depends on REMAPPR_CLUSTER_FWD && REMAPPR_HOST_LINK
 	default y
 	help
-	  docs/universal-device-model.md §5.4: on a follower, the coordinator
+	  docs/plans/universal-device-model.md §5.4: on a follower, the coordinator
 	  is the host-link arbiter's highest sink while the node-bus link is
 	  up (coordinated); while it is down, or with cluster_mode ALONE, the
 	  node resolves and types on its own USB / radio / BLE. The switch
@@ -111,7 +111,7 @@ config REMAPPR_CLUSTER_RELAY
 	default y
 	select REMAPPR_CONTROL_FRAG
 	help
-	  docs/universal-device-model.md §7.3: serve CLUSTER.RELAY (forward an
+	  docs/plans/universal-device-model.md §7.3: serve CLUSTER.RELAY (forward an
 	  app's frame to another member as REMAPPR_PKT_RUCP_RELAY and return
 	  its reply later), and serve the frames members relay to this node:
 	  plaintext reads only, writes sealed (ruling Q13).
@@ -126,7 +126,7 @@ choice REMAPPR_CLUSTER_PEER_LINK
 	prompt "Peer cluster link"
 	default REMAPPR_CLUSTER_PEER_NONE
 	help
-	  The radio link between two halves (docs/universal-device-model.md
+	  The radio link between two halves (docs/plans/universal-device-model.md
 	  §8.4, §8.5). A preset's choice: one peer link per image, never both.
 
 config REMAPPR_CLUSTER_PEER_NONE
@@ -141,7 +141,7 @@ config REMAPPR_CLUSTER_ESB_PEER
 	select REMAPPR_DONGLE_HUB
 	select REMAPPR_PEER_LINK
 	help
-	  docs/universal-device-model.md §8.4: two single-chip nRF halves linked
+	  docs/plans/universal-device-model.md §8.4: two single-chip nRF halves linked
 	  half to half over ESB, no dongle. The coordinator runs the hub role
 	  (a one-member mini-hub), the follower the device role, on the one
 	  radio. A preset's choice; off everywhere else.
@@ -162,7 +162,7 @@ config REMAPPR_CLUSTER_BLE_PEER
 	select BT_GATT_AUTO_DISCOVER_CCC
 	select REMAPPR_PEER_BLE
 	help
-	  docs/universal-device-model.md §8.5: two halves linked over BLE, the
+	  docs/plans/universal-device-model.md §8.5: two halves linked over BLE, the
 	  coordinator the central, the follower the peripheral. Identity 0 is
 	  the peer link (a central always uses it), so the host profile slots
 	  move up one identity. Off by default: it adds at least 7.5 ms. No ESB

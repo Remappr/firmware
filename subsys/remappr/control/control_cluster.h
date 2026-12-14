@@ -1,5 +1,5 @@
 /*
- * Remappr control core — the CLUSTER namespace (docs/universal-device-model.md
+ * Remappr control core — the CLUSTER namespace (docs/plans/universal-device-model.md
  * §7.1), private to subsys/remappr/control: control.c routes a CLUSTER inner
  * frame here.
  *

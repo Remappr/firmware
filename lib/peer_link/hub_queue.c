@@ -1,6 +1,6 @@
 // Pattern check: no GoF pattern (-) — rejected — a small fixed array queue with per pipe flags and one arming rule
 /*
- * lib/peer_link hub ACK queue (docs/universal-device-model.md §8.4): what the
+ * lib/peer_link hub ACK queue (docs/plans/universal-device-model.md §8.4): what the
  * hub owes each pipe (frames, the POLL echo, the resume flag), built into one
  * container at a time for the PHY's ack_put(). ESB keeps a pipe's ACK payload
  * until that pipe's next new frame, which proves it arrived; the PHY can hold

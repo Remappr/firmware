@@ -1,7 +1,7 @@
 // Pattern check: no GoF pattern (-) — rejected — lookups and range rules over a descriptor table, guard clauses only.
 /*
  * Remappr sensor settings — value rules and config validation
- * (docs/sensor-settings-plan.md §2, §4): find a setting or procedure in an
+ * (docs/plans/sensor-settings-plan.md §2, §4): find a setting or procedure in an
  * adapter's descriptor, check and snap a value against its type, and check a
  * config's TBL_SENSOR entries against the sensors present.
  *

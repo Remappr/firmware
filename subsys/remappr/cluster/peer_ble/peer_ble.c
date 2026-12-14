@@ -1,6 +1,6 @@
 // Pattern check: no GoF pattern (-) — rejected — Bluetooth glue that applies the core's plan from one work item; adapters around Zephyr calls would add nothing.
 /*
- * BLE peer link connection manager (docs/universal-device-model.md §8.5, D6
+ * BLE peer link connection manager (docs/plans/universal-device-model.md §8.5, D6
  * BLE part 2b). Applies the plan of the pure core (lib/peer_ble) to the
  * Bluetooth stack:
  *

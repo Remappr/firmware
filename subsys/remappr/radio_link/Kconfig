@@ -51,7 +51,7 @@ config REMAPPR_RADIO_DEVICE_JOYSTICK
 	help
 	  A gamepad or flight stick: it sends its gamepad report over the
 	  radio (REMAPPR_RADIO_REPORT_GAMEPAD) and the dongle hands it to its
-	  gamepad interface (docs/input-layout-joystick-plan.md §7).
+	  gamepad interface (docs/plans/input-layout-joystick-plan.md §7).
 
 endchoice
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Track J1 coverage check (docs/firmware-update-plan.md): no Zephyr SDK.
+"""Track J1 coverage check (docs/plans/firmware-update-plan.md): no Zephyr SDK.
 
 Usage: coverage_check.py [<firmware tree>]
 

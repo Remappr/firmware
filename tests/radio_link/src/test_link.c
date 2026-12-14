@@ -2126,7 +2126,7 @@ ZTEST(radio_link, test_new_request_supersedes_stale_ctrl_reply)
 	air_teardown(&a);
 }
 
-/* The ESB peer's node-bus pipe (0xE3, docs/universal-device-model.md §8.4) is
+/* The ESB peer's node-bus pipe (0xE3, docs/plans/universal-device-model.md §8.4) is
  * full-duplex: a coordinator heartbeat arriving while the member's chunk is
  * still in flight must not retire that chunk. Only a 0xE2 request supersedes. */
 ZTEST(radio_link, test_peer_pipe_downlink_keeps_staged_uplink)

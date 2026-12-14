@@ -1,5 +1,5 @@
 /*
- * Joystick analog-input unit tests (docs/input-layout-joystick-plan.md §4):
+ * Joystick analog-input unit tests (docs/plans/input-layout-joystick-plan.md §4):
  * calibration with an off-centre rest, deadzones, the four response curves,
  * invert and config range checks. Pure, native_sim-tested.
  *

@@ -2,7 +2,7 @@
  * Unified boot on an image with no runtime modules (a mouse, a joystick):
  * remappr_boot_run() still loads and checks the config and resolves the role,
  * but the module manager is not built, so the image carries no module code
- * (invariant 1, docs/universal-device-model.md; ruling Q16).
+ * (invariant 1, docs/plans/universal-device-model.md; ruling Q16).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

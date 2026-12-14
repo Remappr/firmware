@@ -41,7 +41,7 @@ manifest:
           - picolibc
           - littlefs
 
-    # The boards catalog (docs/boards-and-config-plan.md §4.3): controllers,
+    # The boards catalog (docs/plans/boards-and-config-plan.md §4.3): controllers,
     # their memory maps (REMAPPR_FLASHMAP=<controller>[:<map>]) and the
     # board-gen shields the twister scenarios build (a Zephyr module whose
     # generated/ is a board root). Product builds do not need it: a board-gen

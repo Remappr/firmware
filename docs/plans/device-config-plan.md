@@ -6,7 +6,7 @@ settings and the coprocessor) done and proven on hardware 2026-10-13. Step 3
 (the mouse) done and proven on hardware 2026-10-13.** Rulings: dongle first;
 the coprocessor takes its radio settings from the main MCU's config; a live
 command sticks until the next COMMIT. Closes the Known gap "only `keyboard_node`
-is JSON-configurable" ([docs/README.md](README.md)).
+is JSON-configurable" ([docs/README.md](../README.md)).
 
 ## Where things stand
 

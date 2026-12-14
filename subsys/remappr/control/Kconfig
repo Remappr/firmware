@@ -100,7 +100,7 @@ config REMAPPR_CONTROL_NS_CLUSTER
 	bool "CLUSTER namespace (0x0C)"
 	default REMAPPR_CLUSTER
 	help
-	  The cluster identity verbs (docs/universal-device-model.md §7.1):
+	  The cluster identity verbs (docs/plans/universal-device-model.md §7.1):
 	  GET_CLUSTER_INFO, GET_MEMBERS and the sealed SET_CLUSTER_ID,
 	  SET_SIDE and SPLIT. Served once the cluster service wires its ops.
 

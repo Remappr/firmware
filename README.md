@@ -22,8 +22,8 @@ Three rules shape the whole tree:
   and decodes the blob, and a blob it cannot honor is refused.
 
 The long-form vision is in the
-[architecture plan](docs/remappr_firmware_architecture_plan.md) (§0–§1) and the
-[universal modular architecture plan](docs/universal_modular_firmware_architecture_plan.md).
+[architecture plan](docs/plans/remappr_firmware_architecture_plan.md) (§0–§1) and the
+[universal modular architecture plan](docs/plans/universal_modular_firmware_architecture_plan.md).
 
 ## Device types
 
@@ -85,7 +85,7 @@ board / shield devicetree ──(west build)──► firmware image ───�
   encoders, cluster map, link profile, autocorrect, …). Readers skip unknown
   tables, so newer configs load on older firmware where they can.
 - **The control protocol** that carries the blob (and diagnostics) is the
-  [universal request/response protocol](docs/universal-request-response-protocol.md).
+  [universal request/response protocol](docs/protocols/universal-request-response-protocol.md).
 
 The config schema and the compiler live only in the package above. The
 firmware's golden test decodes a blob that compiler wrote

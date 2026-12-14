@@ -1,4 +1,4 @@
-# Relayed control request timing (docs/link-speed-plan.md S3).
+# Relayed control request timing (docs/plans/link-speed-plan.md S3).
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_RELAY_TIMING

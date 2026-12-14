@@ -1,5 +1,5 @@
 /*
- * Joystick calibration capture unit tests (docs/input-layout-joystick-plan.md
+ * Joystick calibration capture unit tests (docs/plans/input-layout-joystick-plan.md
  * §4, CALIBRATE): begin, sweep, centre, finish; the not-ready and too-narrow
  * refusals keep the capture running; the centre is the midpoint of the rests
  * and the noise filter their widest jitter; the timed holds suggest the inner

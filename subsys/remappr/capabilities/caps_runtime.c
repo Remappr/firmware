@@ -4,7 +4,7 @@
  * the parts it registered.
  * One source for every image — keyboard, mouse, joystick, dongle — so a host can tell a
  * pointer, encoders or a radio from the bits alone
- * (docs/input-layout-joystick-plan.md §1).
+ * (docs/plans/input-layout-joystick-plan.md §1).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

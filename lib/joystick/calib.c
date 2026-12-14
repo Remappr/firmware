@@ -1,5 +1,5 @@
 /*
- * Remappr joystick — calibration capture (docs/input-layout-joystick-plan.md
+ * Remappr joystick — calibration capture (docs/plans/input-layout-joystick-plan.md
  * §4, CALIBRATE): begin, sweep the stick round its rim, let it go from each
  * side, centre, finish. The capture tracks the widest raw range seen and
  * notes where the stick is held still. Finish takes the midpoint of the

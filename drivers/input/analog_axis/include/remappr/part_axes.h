@@ -1,6 +1,6 @@
 // Pattern check: no GoF pattern (-) — rejected — module-function header over the analog-axis part adapter; the Adapter itself is remappr_part_api.
 /*
- * Remappr analog axes as a part (docs/part-wire-v1.md §3/§4): every
+ * Remappr analog axes as a part (docs/protocols/part-wire-v1.md §3/§4): every
  * analog-axis devicetree node is one AXES part (class ANALOG), its children
  * the part's channels. The part owns what belongs to the hardware: each
  * channel's calibration (the AXIS_CALIBRATION procedure, kept per unit), noise

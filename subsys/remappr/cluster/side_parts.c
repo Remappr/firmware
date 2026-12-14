@@ -1,6 +1,6 @@
 // Pattern check: no GoF pattern (-) — rejected — one once-per-boot loop over two devicetree phandle lists plus a membership test.
 /*
- * Side-gated parts (docs/universal-device-model.md §2.2, §5.2 D7 part 4): the
+ * Side-gated parts (docs/plans/universal-device-model.md §2.2, §5.2 D7 part 4): the
  * remappr,side-parts node lists, per side, parts marked zephyr,deferred-init.
  * The first side this half runs starts its list; the other list stays off.
  *

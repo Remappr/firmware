@@ -1,5 +1,5 @@
 /*
- * ESB peer link, D6 parts 2a, 2b, 3 and 8c (docs/universal-device-model.md
+ * ESB peer link, D6 parts 2a, 2b, 3 and 8c (docs/plans/universal-device-model.md
  * §8.4): the role glue hands the one radio between the device link and the
  * coordinator's mini-hub, the mini-hub listens on its own thread on the start
  * channel of the seed (the first one while pairing), runs on the shared bond's

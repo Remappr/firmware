@@ -1,6 +1,6 @@
 // Pattern check: no GoF pattern (-) — rejected — a pure header-only codec, modelled on radio_link bond_codec.h
 /*
- * The ESB peer bond (docs/universal-device-model.md §8.4, D6): one record both
+ * The ESB peer bond (docs/plans/universal-device-model.md §8.4, D6): one record both
  * halves of a peer pair keep under settings key "remappr/peer/bond", whichever
  * role paired. The mini-hub (coordinator) and the device link (follower) both
  * read and write it, so the halves swap roles without pairing again: the hub

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # remappr
 
-One app for every Remappr image ([universal device model](../../docs/universal-device-model.md) §3).
+One app for every Remappr image ([universal device model](../../docs/plans/universal-device-model.md) §3).
 A **preset** picks the image: pass `-DFILE_SUFFIX=<preset>` and Zephyr takes
 `prj_<preset>.conf`, `boards/<board>_<preset>.overlay` / `.conf` and
 `sysbuild_<preset>.conf` instead of the unsuffixed files. The preset's conf sets

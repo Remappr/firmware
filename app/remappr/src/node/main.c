@@ -1,6 +1,6 @@
 /*
  * Remappr node runtime: the one main() of every input device image (keyboard,
- * mouse, joystick; docs/universal-device-model.md §3.1, ruling Q16). The
+ * mouse, joystick; docs/plans/universal-device-model.md §3.1, ruling Q16). The
  * preset's function (node.h) supplies the boot steps and the loop step.
  *
  * SPDX-License-Identifier: Apache-2.0

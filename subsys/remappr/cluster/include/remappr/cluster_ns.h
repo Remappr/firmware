@@ -1,6 +1,6 @@
 // pattern-check: skip Strategy extended — cluster_ops mirrors host_ops; wire constants + one struct + one setter
 /*
- * RUCP CLUSTER namespace (0x0C, docs/universal-device-model.md §7.1): the wire
+ * RUCP CLUSTER namespace (0x0C, docs/plans/universal-device-model.md §7.1): the wire
  * constants, the records it carries, and the ops the cluster service fills.
  * Frozen at ns_version 1; append only.
  *

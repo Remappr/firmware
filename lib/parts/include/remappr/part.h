@@ -1,7 +1,7 @@
 // Pattern check: no GoF pattern (-) — rejected — plain descriptor structs and pure validate/encode functions; the adapter hooks live in part_registry.h.
 /*
  * Remappr parts — the pure side of the one interface every hardware addon
- * implements (docs/sensor-settings-plan.md; the part model generalizes it to
+ * implements (docs/plans/sensor-settings-plan.md; the part model generalizes it to
  * every addon kind).
  *
  * A part is one piece of hardware (a motion sensor today; matrices, encoders,

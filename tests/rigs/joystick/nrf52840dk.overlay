@@ -1,6 +1,6 @@
 /*
  * joystick_node on the nRF52840 DK — the §4 gamepad bring-up target
- * (docs/input-layout-joystick-plan.md). A borrowed devkit, not product
+ * (docs/plans/input-layout-joystick-plan.md). A borrowed devkit, not product
  * silicon: stock flash map, no MCUboot; `west flash` enumerates a gamepad.
  *
  * Wiring (Arduino header), for a 2-axis thumbstick with a push switch and an

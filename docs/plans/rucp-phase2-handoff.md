@@ -1,14 +1,14 @@
 # RUCP Phase 2 — Session Handoff
 
 > **Historical session handoff.** The protocol it built is specified in
-> [universal-request-response-protocol.md](../universal-request-response-protocol.md);
+> [universal-request-response-protocol.md](../protocols/universal-request-response-protocol.md);
 > treat the "next steps" below as done or superseded.
 
 Session-starter for continuing the **Remappr Universal Control Protocol (RUCP)**
 app↔firmware relay. Read this first, then the spec.
 
 ## Pointers
-- **Spec (source of truth):** `docs/universal-request-response-protocol.md`
+- **Spec (source of truth):** `docs/protocols/universal-request-response-protocol.md`
   - §6 relay design, §6.3 sealed outer/inner UCH, §9.2 fragmentation, §10 error/correlation,
     §5.9 DONGLE namespace, §11.3 phased rollout (has a Phase-2 STATUS block), §13 Appendix A (Phase-1 map).
 - **Memory:** `~/.claude/.../memory/rucp-universal-protocol.md` (full task-level status + gotchas).

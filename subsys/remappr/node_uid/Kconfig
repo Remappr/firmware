@@ -1,4 +1,4 @@
-# Stable 64-bit node UID (docs/universal-device-model.md §9.4).
+# Stable 64-bit node UID (docs/plans/universal-device-model.md §9.4).
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_NODE_UID

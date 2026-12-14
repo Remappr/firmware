@@ -1,6 +1,6 @@
 /*
  * Remappr joystick — the older calibration interface over the AXES part
- * (input-layout plan §4; docs/part-wire-v1.md §4).
+ * (input-layout plan §4; docs/protocols/part-wire-v1.md §4).
  *
  * The calibration is the AXES part's AXIS_CALIBRATION procedure now, its
  * result stored per channel by the part subsystem. Kept for one release:

@@ -1,5 +1,5 @@
 /*
- * Input layout unit tests (docs/input-layout-joystick-plan.md §2): the 20-byte
+ * Input layout unit tests (docs/plans/input-layout-joystick-plan.md §2): the 20-byte
  * entry codec (byte-locked golden, mirrored in the app's protocol tests), the
  * GET_INPUT_LAYOUT pager and the table source that merges keymap positions
  * with declared inputs. Pure, native_sim-tested.

@@ -1,6 +1,6 @@
 /*
  * Remappr mouse — the report rate (RUCP §7.4 GET_RATE_LIMITS / SET_REPORT_RATE;
- * docs/input-layout-joystick-plan.md §1).
+ * docs/plans/input-layout-joystick-plan.md §1).
  *
  * With no rate set, every input report goes out at once: as fast as the
  * slowest transport takes them (the USB poll interval, or the dongle's own USB

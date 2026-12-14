@@ -1,6 +1,6 @@
 // pattern-check: skip — one pure hash + one accessor declaration.
 /*
- * Stable 64-bit node UID (docs/universal-device-model.md §9.4): a hash of the
+ * Stable 64-bit node UID (docs/plans/universal-device-model.md §9.4): a hash of the
  * chip's whole hwinfo device id (STM32 12 bytes, nRF 8), so every chip gets a
  * unique fixed 8-byte value for HELLO, GET_PERSONALITY_MAP and the app's device
  * key.

@@ -2,7 +2,7 @@
 
 > **Status (2026-10-12).** This roadmap is mostly delivered:
 >
-> - **P1 re-pair** — done and proven on hardware (see `docs/node-repair-design.md`).
+> - **P1 re-pair** — done and proven on hardware (see `docs/design/node-repair-design.md`).
 > - **P2 power/battery** — battery telemetry is done (BLE BAS `d08f6a3`, node
 >   battery to the dongle `2d4a924`, real RSSI `34f2625`). `CONFIG_PM`/sleep and
 >   interrupt-idle matrix scanning are still open.
@@ -13,7 +13,7 @@
 > - **P6 JSON→RMBC compiler** — exists in `remapprClientFirmware`
 >   (`src/config/compilers/remappr/`) and emits every table the firmware
 >   decodes. What is left is making every *device type* configurable, not just
->   `keyboard_node` (see the known gaps in [docs/README.md](README.md#known-gaps)).
+>   `keyboard_node` (see the known gaps in [docs/README.md](../README.md#known-gaps)).
 > - **P7 node-bus HIL** — done (below).
 
 **Execution order (owner, 2026-06-26): P5 → P1 → P2 → P3 → P4 → P6 → P7.**
@@ -51,7 +51,7 @@ settings. P5 controls and queries the device; P6 reprograms its whole config.
 
 ## P1 — Re-pair to a new dongle (lost / replaced dongle)
 
-Full design: `docs/node-repair-design.md`.
+Full design: `docs/design/node-repair-design.md`.
 
 **Requirement (owner, 2026-06-26):** a node stays bonded to **one** dongle, but
 if that dongle is **lost or replaced**, the user can re-pair every device to a
@@ -127,7 +127,7 @@ the radio glue; `CONFIG_PM` + sleep; matrix interrupt-idle; real battery on HW.
 **Why:** field-updatable firmware is table stakes; today a fix needs a cable.
 
 **Scope:** SMP transport + signing keys + the LED UX + real-ops wiring that
-`lib/ota` / `subsys/remappr/ota` left open. See `docs/remappr_firmware_architecture_plan.md` (§22) and
+`lib/ota` / `subsys/remappr/ota` left open. See `docs/plans/remappr_firmware_architecture_plan.md` (§22) and
 memory `m11-ota-status`. Largely host/key-gated.
 
 ---
@@ -187,7 +187,7 @@ in one big push.
 
 **Scope:** app JSON → canonical (sibling `remapprClientFirmware/src/config`) →
 new `remappr` compiler target → RMBC blob → firmware. Contract in
-`docs/remappr_firmware_architecture_plan.md` §44.
+`docs/plans/remappr_firmware_architecture_plan.md` §44.
 
 ---
 
@@ -197,7 +197,7 @@ new `remappr` compiler target → RMBC blob → firmware. Contract in
 > (PR #67 node-bus USART STM32↔STM32 join/sync/input + HID relay; shield
 > PR #66). The remaining hardening work (roster sync, modifier/mouse
 > forwarding, runtime role, failover) is re-scoped and expanded by
-> `docs/universal-node-system-plan.md` — see its phases N4a/N4b/N5. That
+> `docs/plans/universal-node-system-plan.md` — see its phases N4a/N4b/N5. That
 > plan supersedes this section for all node-system architecture.
 
 **End of the roadmap** (owner: bug fixes + improvements first, then test/improve

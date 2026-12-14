@@ -1,4 +1,4 @@
-# Remappr device config service (docs/device-config-plan.md).
+# Remappr device config service (docs/plans/device-config-plan.md).
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_DEVICE_CONFIG

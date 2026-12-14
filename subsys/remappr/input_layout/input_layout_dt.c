@@ -1,5 +1,5 @@
 /*
- * Input layout from the devicetree (docs/input-layout-joystick-plan.md §2): the
+ * Input layout from the devicetree (docs/plans/input-layout-joystick-plan.md §2): the
  * board's `remappr,input-layout` node, one child per input, turned into a const
  * remappr_input_def table at compile time. The pure table source and pager are
  * in lib/input_layout.

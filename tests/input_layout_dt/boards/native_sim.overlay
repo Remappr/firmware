@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // A mouse-shaped remappr,input-layout node so the devicetree glue can be
-// exercised on native_sim (docs/input-layout-joystick-plan.md §2).
+// exercised on native_sim (docs/plans/input-layout-joystick-plan.md §2).
 
 #include <dt-bindings/remappr/input_layout.h>
 

@@ -2,7 +2,7 @@
 /*
  * lib/peer_link follower core, transmit side: the input and CTRL queues, which
  * frame goes next (input, a due POLL, CTRL, a POLL for "more"), sealing, the
- * timers and the channel sweep (docs/universal-device-model.md §8.4).
+ * timers and the channel sweep (docs/plans/universal-device-model.md §8.4).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

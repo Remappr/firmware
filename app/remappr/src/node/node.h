@@ -1,5 +1,5 @@
 /*
- * The node runtime (docs/universal-device-model.md §3.1): every input device
+ * The node runtime (docs/plans/universal-device-model.md §3.1): every input device
  * image (keyboard, mouse, joystick) is one function of the node, picked by the
  * preset (REMAPPR_NODE_<FUNCTION>). The node owns main(): it boots through
  * remappr_boot_run() with the function's ops and runs the loop, feeding the

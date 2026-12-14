@@ -1,6 +1,6 @@
 // Pattern check: no GoF pattern (-) — rejected — single loop thread around the hub library and its ACK queue, as before
 /*
- * The coordinator's mini-hub on an ESB peer link (docs/universal-device-model.md
+ * The coordinator's mini-hub on an ESB peer link (docs/plans/universal-device-model.md
  * §8.4, the ACK-payload link of D6 part 8). lib/dongle_hub does the protocol
  * (pairing, sessions, decrypt, merge, failsafe); lib/peer_link's hub queue
  * builds what goes back. The radio never leaves receive: everything for the

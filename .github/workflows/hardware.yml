@@ -50,7 +50,7 @@ jobs:
           west twister -T remappr-firmware/app --all --build-only --inline-logs \
             --disable-warnings-as-errors --enable-size-report -O twister-hw
 
-      # Invariant 1 (docs/universal-device-model.md): no image grows past its
+      # Invariant 1 (docs/plans/universal-device-model.md): no image grows past its
       # budget (tools/ci/size_budget.json; rewrite it with --write-budget after a
       # deliberate growth), and no image keeps the code of a feature it turns
       # off (tools/ci/symbol_rules.txt).
@@ -68,7 +68,7 @@ jobs:
 
       # One firmware update package per build, with exactly the files its
       # update routes need, then the same checks the app makes before it
-      # installs one (docs/firmware-update-plan.md, "Release package"). Dev
+      # installs one (docs/plans/firmware-update-plan.md, "Release package"). Dev
       # keys (keys/dev/); a release signs with its own (phase 6).
       - name: Firmware update packages
         if: always()

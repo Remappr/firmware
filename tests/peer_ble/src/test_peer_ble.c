@@ -1,6 +1,6 @@
 // Pattern check: no GoF pattern (-) — rejected — unit tests of a pure core; plain ztest cases, no abstraction.
 /*
- * BLE peer link core (docs/universal-device-model.md §8.5, D6 BLE part 2a):
+ * BLE peer link core (docs/plans/universal-device-model.md §8.5, D6 BLE part 2a):
  * the pairing window, the reconnect roles in turns, the link keeping its
  * roles, and the connection filters.
  *

@@ -1,5 +1,5 @@
 /*
- * Side-gated parts (docs/universal-device-model.md §2.2, §5.2 D7 part 4).
+ * Side-gated parts (docs/plans/universal-device-model.md §2.2, §5.2 D7 part 4).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

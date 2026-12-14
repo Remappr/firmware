@@ -1,6 +1,6 @@
 /*
  * Which behaviors this image has, and which the active keymap uses: the body of
- * the KEYBOARD GET_BEHAVIORS verb (docs/universal-request-response-protocol.md).
+ * the KEYBOARD GET_BEHAVIORS verb (docs/protocols/universal-request-response-protocol.md).
  *
  * A page is   u8 total | u8 start | u8 count | u16 inert_cells (LE)
  * then count  u8 id | u8 flags | u8 missing | u8 name_len | name_len bytes

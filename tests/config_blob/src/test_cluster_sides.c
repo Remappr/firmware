@@ -1,5 +1,5 @@
 /*
- * TBL_CLUSTER v2 side map (docs/universal-device-model.md §5.3): the decoder
+ * TBL_CLUSTER v2 side map (docs/plans/universal-device-model.md §5.3): the decoder
  * reads the side entries after the unchanged node entries and refuses a map it
  * cannot sum, and the side lookup gives each side the bases of the sides before
  * it, so a coordinator swap moves no key.

@@ -1,6 +1,6 @@
 /*
  * Remappr input-layout constants for `remappr,input-layout` devicetree nodes
- * (docs/input-layout-joystick-plan.md §2): an input's class, its draw shape
+ * (docs/plans/input-layout-joystick-plan.md §2): an input's class, its draw shape
  * and the device form. Values equal the wire enums in <remappr/input_layout.h>
  * (the glue BUILD_ASSERTs it).
  *

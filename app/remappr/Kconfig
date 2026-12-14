@@ -1,4 +1,4 @@
-# Remappr firmware: one app, every image (docs/universal-device-model.md §3).
+# Remappr firmware: one app, every image (docs/plans/universal-device-model.md §3).
 #
 # An application Kconfig becomes the Kconfig root, so it must source the Zephyr
 # tree (Kconfig.zephyr) at the end — that pulls in the board, SoC and Remappr

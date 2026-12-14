@@ -1,6 +1,6 @@
 /*
  * Remappr joystick — one analog input from raw counts to a report value
- * (docs/input-layout-joystick-plan.md §4): noise filter, calibration,
+ * (docs/plans/input-layout-joystick-plan.md §4): noise filter, calibration,
  * deadzone, response curve, invert; a radial stick's two inputs shaped on
  * their shared distance from centre. Pure C, integer math; see
  * lib/joystick/include/remappr/joystick.h.

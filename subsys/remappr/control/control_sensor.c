@@ -1,6 +1,6 @@
 /*
  * Remappr control core — the PART namespace (0x0A, was SENSOR;
- * docs/part-wire-v1.md): the parts present, each setting's descriptor and
+ * docs/protocols/part-wire-v1.md): the parts present, each setting's descriptor and
  * value per channel, a live setting change, procedures with their status and
  * suggestions, live readings and what each part emits or accepts, each through
  * the ops subsys/remappr/part wires. Reply bodies come from lib/parts/settings;

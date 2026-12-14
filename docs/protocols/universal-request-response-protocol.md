@@ -427,7 +427,7 @@ BEHAVIOR record; the extended system-action / lighting-target / mouse-op enums; 
 lock-action and peripheral-kind enums; which behaviors fire host-side sinks; and the
 rule that the DT/JSON **sugar `≥0x80` pseudo-types never appear on the wire** — the
 blob carries only `type` 0..36, and `&type "…"` is emitted as a normal MACRO) is
-`docs/remappr-app-client-firmware-spec.md` §6.2. The reserved `0x44-0x7F` KEYBOARD
+`docs/protocols/remappr-app-client-firmware-spec.md` §6.2. The reserved `0x44-0x7F` KEYBOARD
 opcodes are earmarked for *future* granular live-edit (PATCH_BINDING / per-cell GET,
 architecture plan §43.7.4) — **not built**; today a behavior change is a whole-blob push.
 
@@ -453,7 +453,7 @@ becomes active, and survives a reboot (device-config plan, step 3).
 
 ### 5.5 JOYSTICK namespace (0x03) — provisional
 
-Landed ([input-layout plan](input-layout-joystick-plan.md) §4; control core hook:
+Landed ([input-layout plan](../plans/input-layout-joystick-plan.md) §4; control core hook:
 `remappr_control_set_joystick_ops`). **PROVISIONAL**: the manifest describes the
 namespace with `ns_version` 0 until first hardware bring-up freezes these shapes
 (instead of the never-defined `proto_minor`); a host treats ns_version 0 as
@@ -553,7 +553,7 @@ Pairing window, channel/hop control, session stats. SPI link-management verbs.
 
 ### 5.12 INPUT namespace (0x09)
 
-Personality-neutral input verbs ([input-layout plan](input-layout-joystick-plan.md)
+Personality-neutral input verbs ([input-layout plan](../plans/input-layout-joystick-plan.md)
 §2). Landed (control core hook: `remappr_control_set_input_ops`). Opcodes are
 namespace-scoped and served only via the 0xE2/UCH router. The namespace joins
 the manifest and the personality map once a layout source is wired; ERR_CMD
@@ -827,7 +827,7 @@ u32 hw_caps_bitmask  (enum remappr_capability, lib/capabilities/include/remappr/
                       (powers off and an input wakes it), 24 HID_GAMEPAD.
                       Every image fills it from remappr_caps_runtime(): the
                       board's devicetree plus the build — keyboard, mouse and
-                      dongle alike; docs/input-layout-joystick-plan.md §1)
+                      dongle alike; docs/plans/input-layout-joystick-plan.md §1)
 ```
 Hardware caps (`hw_caps_bitmask`) and control-verb caps (`GET_CAPABILITIES`) are
 now **distinct** (the survey flagged that today's single bitmask conflates them).
@@ -1285,7 +1285,7 @@ is safe.
 > carries `short_id` (and `device_id`, `node_role`) in NVS (`app/dongle/src/bonds.c`);
 > the handshake also travels the relay (`9a63bd8`); (e) relayed reads, FRAG chains
 > and the split-tier relay are proven on the bench
-> ([hil/2026-10-audit-verification.md](hil/2026-10-audit-verification.md)).
+> ([../hil/2026-10-audit-verification.md](../hil/2026-10-audit-verification.md)).
 
 - Implement `remappr_hub_tx_control(hub, pipe, frame, len)` downlink injection
   (rejecting `len > 64`, the `REMAPPR_RADIO_CTRL_MAX` cap; `0xE2` is byte 0 of the

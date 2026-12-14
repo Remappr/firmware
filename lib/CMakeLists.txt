@@ -93,7 +93,7 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_SPI_LINK spi_link)
 add_subdirectory_ifdef(CONFIG_REMAPPR_UI_INPUT ui/input)
 
 # Part settings: descriptors, value rules, TBL_SENSOR checks, SENSOR-namespace
-# replies (pure C, native_sim-tested; docs/sensor-settings-plan.md). Grouped under
+# replies (pure C, native_sim-tested; docs/plans/sensor-settings-plan.md). Grouped under
 # parts/ with the other device-neutral part models.
 add_subdirectory_ifdef(CONFIG_REMAPPR_PART_SETTINGS parts/settings)
 
@@ -125,7 +125,7 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_MOUSE mouse)
 
 # PixArt PAW3395 sensor core: datasheet register sequences, the sequencer that
 # walks them, burst decode and resolution (pure C, native_sim-tested) —
-# docs/paw3395-driver-plan.md. The bus side is drivers/input/paw3395/remappr_paw3395.c.
+# docs/plans/paw3395-driver-plan.md. The bus side is drivers/input/paw3395/remappr_paw3395.c.
 add_subdirectory_ifdef(CONFIG_REMAPPR_PAW3395 paw3395)
 
 # Joystick report model: the 17-byte gamepad report, the analog-axis pipeline

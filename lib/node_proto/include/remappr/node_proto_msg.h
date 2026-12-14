@@ -88,7 +88,7 @@ enum remappr_pkt_type {
 	 *  never reached it. Additive: firmware that does not know the type applies
 	 *  the generic §11 forwarding verdict, exactly as for any other packet. */
 	REMAPPR_PKT_NODE_DESCRIPTOR     = 0x22,
-	/** docs/universal-device-model.md §7.3: a RUCP 0xE2 frame relayed between
+	/** docs/plans/universal-device-model.md §7.3: a RUCP 0xE2 frame relayed between
 	 *  cluster members (struct remappr_rucp_relay). Sent broadcast, the real
 	 *  target in its header; a peer without REMAPPR_NODE_CAP_RUCP_RELAY
 	 *  floods it on and never answers. */
@@ -116,7 +116,7 @@ enum remappr_input_kind {
 	 * `pressed` reserved (0). The position is absolute, so a lost event heals
 	 * at the next move. Append-only wire value. */
 	REMAPPR_INPUT_SLIDER   = 0x5,
-	/* Any-device clusters (docs/universal-device-model.md §9.2, D5). The next
+	/* Any-device clusters (docs/plans/universal-device-model.md §9.2, D5). The next
 	 * three kinds are sent with `pressed` = 0, so a relay that predates them
 	 * does not track them as held keys. They are built with
 	 * remappr_input_pair_pack / remappr_input_axis_pack (below).
@@ -361,7 +361,7 @@ int remappr_ctrl_parse_record(const uint8_t *rec, size_t len,
  *  without one) when the sender advertises REMAPPR_NODE_CAP_SLIDERS. */
 #define REMAPPR_HELLO_SLIDER_WIRE 1U
 
-/** Cluster tail (docs/universal-device-model.md §9.3), present iff the sender
+/** Cluster tail (docs/plans/universal-device-model.md §9.3), present iff the sender
  *  advertises REMAPPR_NODE_CAP_CLUSTER_ID, after the slider tail: u64
  *  cluster_id, u8 id_source, u32 function_bits, u8 fw_major, fw_minor,
  *  fw_patch. The member's own record: NODE_DESCRIPTOR restates it to the main,
@@ -442,7 +442,7 @@ enum remappr_node_cap {
 	 * and resolves its SLIDER input events. Gated by the bit; a coordinator
 	 * without it ignores the byte and the follower's slider moves. */
 	REMAPPR_NODE_CAP_SLIDERS = 1u << 12,
-	/* Any-device clusters (docs/universal-device-model.md §9.3, D5): the node
+	/* Any-device clusters (docs/plans/universal-device-model.md §9.3, D5): the node
 	 * sends and accepts MOTION and SCROLL input events. A member sends them
 	 * only to a parent that advertises the bit. */
 	REMAPPR_NODE_CAP_MOTION = 1u << 13,

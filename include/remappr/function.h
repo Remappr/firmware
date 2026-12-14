@@ -1,5 +1,5 @@
 /*
- * Remappr functions (docs/universal-device-model.md §2.3): the host interfaces
+ * Remappr functions (docs/plans/universal-device-model.md §2.3): the host interfaces
  * an image exposes, as a build-time bitmask. GET_PERSONALITY_MAP reports it in
  * the u32 tail after hw_caps (§3.4). The bit values are a wire ABI, mirrored in
  * tools/control_cli/remappr_proto.py (FUNCTION_NAMES) and the app's

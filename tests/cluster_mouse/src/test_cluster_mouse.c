@@ -1,5 +1,5 @@
 /*
- * D5 part 3 (docs/universal-device-model.md §9.2): a mouse member types through
+ * D5 part 3 (docs/plans/universal-device-model.md §9.2): a mouse member types through
  * a keyboard coordinator. The member half is the real cluster forwarder and
  * uplink sink (subsys/remappr/cluster); the coordinator half is the keyboard's
  * real node-bus input sink and pointer accumulator. A stubbed node bus carries

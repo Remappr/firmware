@@ -1,4 +1,4 @@
-# ESB peer link core (docs/universal-device-model.md §8.4, D6 part 8b).
+# ESB peer link core (docs/plans/universal-device-model.md §8.4, D6 part 8b).
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_PEER_LINK
