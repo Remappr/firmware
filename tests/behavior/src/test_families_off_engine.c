@@ -5,7 +5,7 @@
  * such behaviors out of a pushed config (test_family_check.c); a built-in
  * keymap is the only way one still reaches the engine.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases over plain engine presses
 

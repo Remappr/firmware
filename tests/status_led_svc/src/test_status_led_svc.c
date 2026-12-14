@@ -3,7 +3,7 @@
  * the LEDs come only from the `remappr,status-led` nodes in app.overlay, and the
  * test reads the emulated GPIO outputs after reporting facts.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/drivers/gpio.h>

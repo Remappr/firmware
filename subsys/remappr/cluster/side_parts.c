@@ -4,7 +4,7 @@
  * remappr,side-parts node lists, per side, parts marked zephyr,deferred-init.
  * The first side this half runs starts its list; the other list stays off.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/device.h>

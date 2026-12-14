@@ -9,7 +9,7 @@
  * + downlink TX queue it drives are owned by the dongle.c loop and reached via
  * the internal header. Active only when CONFIG_REMAPPR_CONTROL_USB is set.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/logging/log.h>

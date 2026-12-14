@@ -23,7 +23,7 @@
  * Call everything from one thread (the one that owns the control plane); the
  * settle retry runs on the system work queue under the subsystem's lock.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_PART_REGISTRY_H_

@@ -6,7 +6,7 @@
  * helpers are the hub_* declarations in hub_internal.h. No file-scope state —
  * everything lives in the caller-owned struct remappr_hub.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/dongle_hub.h>

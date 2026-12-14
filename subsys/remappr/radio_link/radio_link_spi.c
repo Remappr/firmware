@@ -23,7 +23,7 @@
  * flip): every transfer is a fixed REMAPPR_SPI_LINK_FRAME_MAX block, NOP-padded.
  * It wastes bus bytes but needs no length pre-exchange; revisit at the bench.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/app_loop.h> /* wake the run loop for a control frame */

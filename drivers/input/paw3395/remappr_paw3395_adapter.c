@@ -11,7 +11,7 @@
  * bursts. A result passes when both did; the subsystem stores it per unit and
  * LIFT_CUTOFF's "calibrated" option is valid from then.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #define DT_DRV_COMPAT pixart_paw3395

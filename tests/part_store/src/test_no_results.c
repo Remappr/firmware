@@ -6,7 +6,7 @@
  * without a settings scan, moves and marks nothing, and stores nothing.
  * Each part still has its own state, allocated by its REMAPPR_PART_DEFINE.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

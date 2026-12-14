@@ -11,7 +11,7 @@
  * Serialization rule (§12 applies bus-wide): little-endian, field-by-field;
  * structs are never cast to the wire.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_DISPLAY_H_

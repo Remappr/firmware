@@ -14,7 +14,7 @@
  * One instance per output; the settings are held in RAM by the adapter (the
  * part subsystem persists them through the config's TBL_PART like any other).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_PART_OUTPUT_H_

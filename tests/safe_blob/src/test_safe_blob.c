@@ -5,7 +5,7 @@
  * can always fall back to it. This is the authoritative guard that the recovery
  * keymap actually types: a stale CRC or a framing slip fails here, not on HW.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/safe_blob.h>

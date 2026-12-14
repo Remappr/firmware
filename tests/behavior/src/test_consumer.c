@@ -3,7 +3,7 @@
  * page usage on press and 0 on release through the engine's consumer callback,
  * mirroring REMAPPR_BH_MOUSE's two-edge handling. No callback => no-op.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

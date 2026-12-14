@@ -4,7 +4,7 @@
  * into a remappr_rgb_keymap the LED driver renders locally. Pure C, fully
  * bounds-checked — the §21 final gate, unit-tested and fuzzed on native_sim.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/config_blob.h>

@@ -8,7 +8,7 @@
  * Build defaults (prj.conf): idle 100 ms, sleep 300 ms, never off. Time is
  * simulated, so second-long config timeouts cost nothing.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 // pattern-check: skip ztest cases, one assertion group per behavior

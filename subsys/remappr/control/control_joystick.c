@@ -5,7 +5,7 @@
  * are in subsys/remappr/control/include/remappr/control.h; the namespace is provisional (manifest
  * ns_version 0).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: Dispatch Map (Tier 0) — applied — JOYSTICK opcodes index a const table of {handler, mutating} records
 

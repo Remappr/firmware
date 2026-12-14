@@ -4,7 +4,7 @@
  * button reach. The ESB peer (subsys/remappr/cluster/peer_esb) or the BLE peer
  * (subsys/remappr/cluster/peer_ble) implements it; an image builds one.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_PEER_H_

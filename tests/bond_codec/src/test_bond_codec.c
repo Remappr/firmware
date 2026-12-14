@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception */
 /*
  * Unit tests for the LOCAL radio-link bond blob codec (bond_codec.h): the
  * v1<->v2 on-NVS serialization that persists a node's own RUCP §6 short-id.

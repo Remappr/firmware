@@ -3,7 +3,7 @@
  * lib/control_auth/include/remappr/control_auth.h). Pure device-side handshake FSM + AES-128-CCM
  * command envelope over lib/crypto_core. No Zephyr, persistence, or transport.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/control_auth.h>

@@ -3,7 +3,7 @@
  * little-endian, fully bounds-checked. See lib/battery/include/remappr/battery.h. The
  * devicetree measurement backend is battery_read.c.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/battery.h>

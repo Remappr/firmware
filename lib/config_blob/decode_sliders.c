@@ -5,7 +5,7 @@
  * table's. Wire layout in lib/config_blob/include/remappr/config_blob.h. The entry point for
  * the keymap is kmd_decode_sliders() in keymap_decode_internal.h.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: Dispatch Map (Tier 0) — applied — per-kind entry checks keyed by the kind byte; an unknown kind is refused.
 

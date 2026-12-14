@@ -8,7 +8,7 @@
  * from (remappr_part_class_rank) instead of by the relative axis it reports —
  * so two encoders on the same axis code are still two encoders.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #define DT_DRV_COMPAT gpio_qdec

@@ -22,7 +22,7 @@
  * debug-port lockdown (RDP/APPROTECT, §16), not by anything the store does.
  * Structure mirrors app/remappr/src/dongle/bonds.c (the radio-pipe bond store).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/control_auth.h>

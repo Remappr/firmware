@@ -7,7 +7,7 @@
  * One process plays both ends on one shared clock; the hub's clock runs
  * HUB_SKEW ahead.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 #include <zephyr/ztest.h>
 #include <string.h>

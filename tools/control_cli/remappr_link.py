@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Remappr control transport and §19 auth session, shared by every host tool.
 
 One copy of what control_cli.py, control_auth_cli.py and relay_auth_cli.py

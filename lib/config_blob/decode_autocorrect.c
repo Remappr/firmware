@@ -12,7 +12,7 @@
  * refuses a dictionary that fails, which is also the only place that knows
  * whether autocorrect is compiled in at all.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/config_blob.h>

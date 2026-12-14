@@ -3,7 +3,7 @@
  * set fields decode, clear fields are not range-checked, out-of-range values
  * and unknown checks are refused, and a short or newer table is refused.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 // pattern-check: skip ztest cases, one assertion group per behavior

@@ -7,7 +7,7 @@
  * Fixture: 4 layers x 3 positions. pos0 = MO(raise=1), pos1 = MO(lower=2),
  * pos2 differs per layer (A/B/C/D). Conditional: if {1,2} then 3.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

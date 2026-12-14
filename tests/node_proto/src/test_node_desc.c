@@ -2,7 +2,7 @@
  * node_proto NODE_DESCRIPTOR — the relay's re-statement of a descendant's HELLO,
  * tagged with the short-id the main granted it (§12/§N4c multi-hop identity).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

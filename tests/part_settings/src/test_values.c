@@ -3,7 +3,7 @@
  * §4): finding a setting, checking and snapping a value by type, gated
  * options, and a config's TBL_SENSOR entries against the sensors present.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases for lib/parts/settings, no abstraction
 

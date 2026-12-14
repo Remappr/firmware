@@ -5,7 +5,7 @@
  * tools/control_cli/remappr_proto.py (FUNCTION_NAMES) and the app's
  * protocol.ts (Fn): append only, never renumber.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_FUNCTION_H_

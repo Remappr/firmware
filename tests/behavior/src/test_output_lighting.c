@@ -4,7 +4,7 @@
  * on press through their engine callbacks. The app maps them onto USB/BLE and
  * the lighting driver. No callback => no-op.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

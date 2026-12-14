@@ -1,5 +1,5 @@
 # Remappr part adapter for Zephyr's gpio-qdec.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_QDEC_ADAPTER
 	bool

@@ -9,7 +9,7 @@
  * rotation and inversion applied there, so they work on every driver.
  * Brightness goes to the driver's brightness, else its contrast.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #define DT_DRV_COMPAT remappr_display

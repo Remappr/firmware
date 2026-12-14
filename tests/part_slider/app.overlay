@@ -2,7 +2,7 @@
  * One slider on an emulated 12-bit ADC (3.3 V reference): raw = mV * 4095 /
  * 3300. Read every 10 ms; the board sets its deadband to 2.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/adc/adc.h>

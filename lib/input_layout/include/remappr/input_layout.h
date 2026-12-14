@@ -2,7 +2,7 @@
  * Remappr input layout — where every input of a device sits, for the INPUT
  * namespace's GET_INPUT_LAYOUT (docs/plans/input-layout-joystick-plan.md §2).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  *
  * One entry per input (a key, a mouse button, a wheel, a stick …): its class,
  * a draw hint, a stable id, the binding position and its rectangle. The pager

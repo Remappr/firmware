@@ -2,7 +2,7 @@
  * Remappr physical-layout DSL macros (keymap-dsl §6) for the `placement` and
  * `wiring` phandle-arrays of a `remappr,keymap` node.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  *
  * `placement` is a phandle-array of "place tokens". KEY() drops a key at the
  * running grid cursor; override tokens after it set absolute position, size and

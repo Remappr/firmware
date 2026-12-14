@@ -1,7 +1,7 @@
 /*
  * Remappr module manager — pure selection + drive logic (§5/§7).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/module.h>

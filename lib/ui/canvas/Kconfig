@@ -1,5 +1,5 @@
 # Remappr canvas: 1-bit drawing + packing to any panel (display part design §2).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_CANVAS
 	bool "Remappr canvas (1-bit drawing for displays)"

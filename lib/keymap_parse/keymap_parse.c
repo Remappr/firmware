@@ -5,7 +5,7 @@
  * app (app/remappr/src/node/keyboard) and handed in; this file walks them into geometry
  * and engine cells. See lib/keymap_parse/include/remappr/keymap_parse.h for the contract.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <stdbool.h>

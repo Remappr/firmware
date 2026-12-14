@@ -8,7 +8,7 @@
  * and the direct-M1 loop are unaffected. The HIL bench encoder axis is bridged
  * to synthetic CW/CCW key taps either way. The run loop drains kb_msgq.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

@@ -6,7 +6,7 @@
  * Deterministic xorshift input so failures reproduce. The codec is fully
  * bounds-checked, so this exercises that contract on native_sim.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

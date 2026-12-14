@@ -3,7 +3,7 @@
  * Drives each primitive with synthetic samples and asserts byte-faithful
  * output against the behaviors lifted from app/keyboard_node + app/mouse.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

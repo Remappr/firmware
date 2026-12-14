@@ -34,7 +34,7 @@
  * Deliberately NOT here: the TDMA timing and the channel seed. The dongle and
  * every node must agree on them, so they stay build-time.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_RADIO_SETTINGS_H_

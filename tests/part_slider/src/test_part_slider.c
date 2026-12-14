@@ -8,7 +8,7 @@
  * hands every move to the image's binding hook by rank, and refuses a
  * TBL_SLIDER naming a slider the image does not have.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases over the slider driver and its part adapter, no abstraction
 

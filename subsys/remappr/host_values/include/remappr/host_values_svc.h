@@ -2,7 +2,7 @@
  * Remappr host values service (display part design §4): the HOST namespace
  * over the store in <remappr/host_values.h>.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip one-function header mirroring remappr_part_control_wire
 

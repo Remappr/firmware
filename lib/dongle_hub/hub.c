@@ -2,7 +2,7 @@
  * Dongle hub core (§15/§16/§17): the receiver brain. Pure logic over
  * radio_proto + radio_crypto; the glue owns the radio, USB and persistence.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/dongle_hub.h>

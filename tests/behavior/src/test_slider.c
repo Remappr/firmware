@@ -5,7 +5,7 @@
  * value (reversed when min > max); a slider no entry names is UNBOUND (the
  * caller's fallback applies), one with entries for other layers only is DONE.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases over remappr_engine_slider, no abstraction
 

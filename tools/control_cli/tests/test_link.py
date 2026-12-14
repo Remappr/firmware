@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """remappr_link: framing, stale frames, FRAG reassembly, retries, §19 auth."""
 
 from __future__ import annotations

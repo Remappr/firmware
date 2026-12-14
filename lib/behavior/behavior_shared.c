@@ -4,7 +4,7 @@
  * built out (lib/behavior/Kconfig), and a family's TU is then not linked. Pure
  * C; all engine state lives in the caller-owned struct remappr_engine.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip three existing engine helpers moved out of family TUs
 

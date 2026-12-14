@@ -15,7 +15,7 @@
  * caring which one is up. native_sim has no BLE controller, so this whole
  * subsystem is build-only there; it links and runs on a radio-capable board.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BLE_H_

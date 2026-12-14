@@ -1,7 +1,7 @@
 /*
  * &light: run a lighting action.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/behavior_api.h>

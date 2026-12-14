@@ -3,7 +3,7 @@
  * body of the downstream DISPLAY_DATA control frame. See
  * lib/ui/include/remappr/display.h. Pure C, fully bounds-checked.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/display.h>

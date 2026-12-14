@@ -23,7 +23,7 @@
  * specs, little-endian, written/read field-by-field. Structs are NEVER cast
  * or memcpy'd to the wire. Decoded structs are host representations only.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_RADIO_PROTO_H_

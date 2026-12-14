@@ -4,7 +4,7 @@
  * buckets. Pure logic (lib/node_proto/cluster_latency.c, native_sim-tested);
  * the keyboard coordinator records into it and NS_CLUSTER GET_LATENCY serves it.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CLUSTER_LATENCY_H_

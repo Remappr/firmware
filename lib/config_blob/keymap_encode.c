@@ -17,7 +17,7 @@
  * Byte layout MUST stay in lockstep with keymap_decode.c + config_blob.c; the
  * native round-trip test (tests/config_blob) re-decodes every emitted blob.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/config_blob.h>

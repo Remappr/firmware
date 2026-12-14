@@ -11,7 +11,7 @@
  * newer firmware degrades to UNSUPPORTED at emit time rather than failing to
  * decode. The table is OPTIONAL and ADDITIVE — old firmware skips table id 17.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/config_blob.h>

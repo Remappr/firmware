@@ -1,7 +1,7 @@
 /*
  * Remappr status LEDs — the pure level of one LED (see remappr/status_led.h).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <stddef.h>

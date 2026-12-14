@@ -3,7 +3,7 @@
  * fatal error (CONFIG_REMAPPR_WATCHDOG). Without it every call is a no-op, so
  * loops call it unconditionally.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_WATCHDOG_H_

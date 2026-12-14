@@ -24,7 +24,7 @@
  * exchanges; an offset-only average trails a ramp by (1/alpha - 1) steps and
  * read every forwarded stamp ~1.2 ms old.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_NODE_TIMESYNC_H_

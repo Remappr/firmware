@@ -8,7 +8,7 @@
  * an STM32U5A5 (different pinctrl). These are arbitrary free P1.x lines — VERIFY
  * against the real harness before trusting on hardware.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/led/led.h>

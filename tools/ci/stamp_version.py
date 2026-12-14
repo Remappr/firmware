@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Make a release build report the version its tag names.
 
 Usage: stamp_version.py <version> <VERSION file>

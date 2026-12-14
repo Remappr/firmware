@@ -2,7 +2,7 @@
  * Battery service fixture: the cell on an emulated ADC channel behind a 2:1
  * divider (the remappr,battery node's io-channels), and a charger status pin.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/adc/adc.h>

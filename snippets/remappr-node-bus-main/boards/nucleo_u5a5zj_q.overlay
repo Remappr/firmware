@@ -11,7 +11,7 @@
  * GPDMA1 ch0+ch1 (spi2), so this link uses ch2+ch3 (usart2 request lines
  * tx27/rx26) to avoid a channel collision.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/dma/stm32_dma.h>

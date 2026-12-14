@@ -4,7 +4,7 @@
  * move is, and asleep the axes stop sampling. A stick held off centre keeps the
  * device from sleeping (it would stop sampling under the deflection).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases over the axes power behaviour, no abstraction
 

@@ -4,7 +4,7 @@
  * held while the repeat key is down and undone on its release. A no-op until
  * something has been emitted.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

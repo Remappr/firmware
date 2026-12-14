@@ -1,7 +1,7 @@
 /*
  * Dimmable output parts (<remappr/part_output.h>): the shared adapter body.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/part_output.h>

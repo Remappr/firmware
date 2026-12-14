@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception -->
 # Dongle (preset `dongle`)
 
 The 2.4 GHz USB receiver. It runs the TDMA beacon and the ESB receiver on top of

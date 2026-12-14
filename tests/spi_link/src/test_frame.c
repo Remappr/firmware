@@ -2,7 +2,7 @@
  * SPI link v2 frame codec (§14): encode/decode round-trips, bounds checks,
  * CRC rejection, back-to-back stream parsing.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

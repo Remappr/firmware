@@ -5,7 +5,7 @@
  * unique fixed 8-byte value for HELLO, GET_PERSONALITY_MAP and the app's device
  * key.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_NODE_UID_H_

@@ -3,7 +3,7 @@
  * BLE peer link core (docs/plans/universal-device-model.md §8.5, D6 BLE part 2a).
  * See lib/peer_ble/include/remappr/peer_ble.h.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/peer_ble.h>

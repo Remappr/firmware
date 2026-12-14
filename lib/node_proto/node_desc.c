@@ -10,7 +10,7 @@
  * so the identity (UID) and the §N4c geometry tail need no second encoding and
  * stay in lockstep with the HELLO wire.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/node_proto.h>

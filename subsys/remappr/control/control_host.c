@@ -3,7 +3,7 @@
  * Remappr control core — the HOST namespace (display part design §4): the
  * keys the stored screens show, and the values the host pushes for them.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

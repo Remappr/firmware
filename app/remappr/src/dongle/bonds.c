@@ -7,7 +7,7 @@
  * is product-silicon glue (§17), not the nRF52840 devkit's. Every stack copy
  * of a blob is zeroized after use (it carries the LTK).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "bonds.h"

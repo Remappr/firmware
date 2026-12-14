@@ -7,7 +7,7 @@
  * this, not the whole engine surface. behavior.h includes this header, so
  * existing <remappr/behavior.h> users are unaffected.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BEHAVIOR_CALLBACKS_H_

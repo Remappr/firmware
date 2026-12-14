@@ -14,7 +14,7 @@
  * host diffs successive reads. New outcomes go at the end, before
  * REMAPPR_RELAY_STAT_COUNT, so the wire order never changes.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_RELAY_STATS_H_

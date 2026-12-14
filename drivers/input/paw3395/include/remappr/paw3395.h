@@ -3,7 +3,7 @@
  * docs/plans/paw3395-driver-plan.md): every setting and procedure of the
  * PAW3395DM-T6QU datasheet v0.8, behind one device.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  *
  * Settings (set_*) may be called at any time from a thread: before the sensor
  * is up they are kept and applied once it is; while it runs they take effect

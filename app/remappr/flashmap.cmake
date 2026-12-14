@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 #
 # REMAPPR_FLASHMAP entries to overlay files (sysbuild.cmake, and CMakeLists.txt
 # on a build without sysbuild). An entry is either

@@ -3,7 +3,7 @@
  * The slot search is NOT wrap-safe across the u32 epoch rollover — see the
  * clock contract on remappr_tdma_next_slot() in radio_proto.h.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/radio_proto.h>

@@ -1,7 +1,7 @@
 /*
  * Remappr dongle composite USB HID device: keyboard (boot 6KRO + NKRO),
  * mouse, consumer control and system control interfaces.
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_APP_DONGLE_USB_H_

@@ -5,7 +5,7 @@
  * falling back to a safe default otherwise. Exercises boot +
  * role_mgr + module_mgr + config_blob end-to-end on native_sim.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "blob_builder.h"

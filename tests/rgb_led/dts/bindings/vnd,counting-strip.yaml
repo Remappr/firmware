@@ -1,6 +1,6 @@
 # A led-strip test driver that counts the frames pushed to it (rgb_led render
 # test).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: Test LED strip that counts updates
 

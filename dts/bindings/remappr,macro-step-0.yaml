@@ -1,7 +1,7 @@
 # Macro step token with no cells (keymap-dsl §5.5 macro): &mpause, which holds
 # the macro until the invoking key is released. A separate compatible from
 # remappr,macro-step because a binding fixes how many cells its specifier names.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: |
   One step of a macro sequence with an explicit op and no argument:

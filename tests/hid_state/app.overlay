@@ -3,7 +3,7 @@
  * node-bus port. The test plays a peer node — injecting HID_LED_STATE /
  * LAYER_STATE frames as RX and reading the firmware's flooded TX.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 / {

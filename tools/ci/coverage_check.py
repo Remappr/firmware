@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Track J1 coverage check (docs/plans/firmware-update-plan.md): no Zephyr SDK.
 
 Usage: coverage_check.py [<firmware tree>]

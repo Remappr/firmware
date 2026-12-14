@@ -20,7 +20,7 @@
  * Chip select is held across the address, the tSRAD gap and the data of one
  * access (SPI_HOLD_ON_CS + SPI_LOCK_ON) and dropped by spi_release_dt().
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #define DT_DRV_COMPAT pixart_paw3395

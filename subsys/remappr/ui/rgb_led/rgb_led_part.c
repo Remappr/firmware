@@ -6,7 +6,7 @@
  * at 0 the render loop is parked. One RGB service per image, so one part; it
  * names no device of its own (the backend binds the strip or controller).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/part_output.h>

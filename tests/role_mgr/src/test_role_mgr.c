@@ -4,7 +4,7 @@
  * falling back to a safe default when the board cannot honor the personality.
  * The pure bridges to the frozen radio/node-role enums are exercised too.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/role_mgr.h>

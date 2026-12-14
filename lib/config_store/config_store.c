@@ -4,7 +4,7 @@
  * reuses lib/config_blob, so a slot is "valid" iff it holds a blob the firmware
  * would actually accept.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/config_store.h>

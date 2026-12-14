@@ -18,7 +18,7 @@
  *
  * Rewire freely: the Arduino-R3 header phandle keeps pin choices portable.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/gpio/arduino-header-r3.h>

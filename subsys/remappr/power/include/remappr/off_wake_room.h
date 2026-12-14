@@ -9,7 +9,7 @@
  * The room is not initialised (.noinit): the plan writes each slot before it
  * reads it. Without CONFIG_REMAPPR_POWER_OFF a reservation is nothing.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip reservation macros over Zephyr iterable sections, as the repo's registries
 

@@ -8,7 +8,7 @@
  * EXTI13) to dodge the STM32 shared-EXTI-line issue and to coexist with the
  * coproc's data-ready EXTI (PD15) — the node claims no interrupt.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/input/input-event-codes.h>

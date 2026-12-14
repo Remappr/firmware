@@ -2,7 +2,7 @@
  * Unit tests for the pure keyboard HID report codec (lib/hid_report).
  * Runs on native_sim — no USB controller needed.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/hid_report.h>

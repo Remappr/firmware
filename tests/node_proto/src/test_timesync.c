@@ -3,7 +3,7 @@
  * SYNC_REQ/SYNC_RESP serde with golden vectors, the EMA filter, best-delay
  * tracking, and hop-by-hop root-offset chaining.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

@@ -3,7 +3,7 @@
  * engine and produces the expected HID output. Proves the decode → engine seam
  * that M3 runtime remap depends on.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "blob_builder.h"

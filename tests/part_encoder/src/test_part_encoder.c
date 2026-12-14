@@ -4,7 +4,7 @@
  * devicetree order, so two encoders reporting the same axis code are still
  * encoder 0 and encoder 1 to a personality.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases over the encoder part adapter, no abstraction
 

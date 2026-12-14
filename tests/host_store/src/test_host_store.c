@@ -2,7 +2,7 @@
  * Host values store (display part design §4): numbers, the ticking time, text
  * in pieces, expiry, slots and bad input.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 // pattern-check: skip ztest cases, one assertion group per behavior

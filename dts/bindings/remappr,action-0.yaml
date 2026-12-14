@@ -1,6 +1,6 @@
 # Zero-parameter keymap-dsl action token (e.g. &pass, &block, &repeat,
 # &capsword). keymap-dsl §5.2.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: A keymap-dsl action with no parameters.
 

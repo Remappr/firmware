@@ -3,7 +3,7 @@
  * lib/diagnostics/include/remappr/diagnostics.h). Pure C, fully bounds-checked, so the wire
  * codec is unit-tested on native_sim. No Zephyr dependency.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/diagnostics.h>

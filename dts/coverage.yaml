@@ -1,5 +1,5 @@
 # Which compatibles a product JSON can reach (firmware update plan, track J1).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 #
 # Every binding in dts/bindings/ and every compatible an overlay, snippet,
 # shield or catalog entry here uses has one entry. tools/ci/coverage_check.py

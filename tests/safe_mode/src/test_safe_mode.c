@@ -5,7 +5,7 @@
  * that can simulate a cold/garbage region and a failing store, mirroring the
  * config_store tests' RAM-backend idiom.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/safe_mode.h>

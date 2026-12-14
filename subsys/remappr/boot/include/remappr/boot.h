@@ -15,7 +15,7 @@
  * the infra phases. Apps opt in by calling remappr_boot_run(); the four apps
  * that do not stay on their existing main.c unchanged.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BOOT_H_

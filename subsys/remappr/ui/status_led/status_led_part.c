@@ -5,7 +5,7 @@
  * (the default) and on; asleep, the LEDs set to off are held dark
  * (remappr_status_led_hold_dark) and the service tick stops once all are.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

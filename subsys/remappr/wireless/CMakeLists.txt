@@ -11,7 +11,7 @@
 # FAMILY_<X> / CONFIG_REMAPPR_RADIO_PHY_<X>. See docs/dev/adding-a-wireless-
 # family.md.
 #
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 zephyr_library()
 

@@ -10,7 +10,7 @@
  * it prints for the failing blob and write it to the .bin file
  * (`xxd -r -p in.hex out.bin`), then update the client's copies.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: no GoF pattern (-) — rejected — ztest fixture data plus byte compares; no abstraction needed.
 

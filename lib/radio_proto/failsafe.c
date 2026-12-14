@@ -2,7 +2,7 @@
  * Dongle HID failsafe (§15): a device silent for ~100 ms gets an all-keys-up
  * report — a dead radio link must never leave a stuck key on screen.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/radio_proto.h>

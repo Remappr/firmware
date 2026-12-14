@@ -23,7 +23,7 @@
  * (keepalive, beacon loss, repeats, auto-pair) live in TBL_RADIO instead
  * (remappr/radio_settings.h): they are per-device settings, not presets.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_LINK_PROFILE_H_

@@ -3,7 +3,7 @@
  * serde with golden vectors, and the in-order reassembly receiver (multi-chunk
  * transfer, duplicate + gap handling, version restart, capacity guard).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

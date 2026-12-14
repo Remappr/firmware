@@ -4,7 +4,7 @@
  * remappr_board_caps() must report exactly those (plus any inferred), and not
  * the capabilities the node omits.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/devicetree.h>

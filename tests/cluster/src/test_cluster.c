@@ -4,7 +4,7 @@
  * it wires (universal device model §7.1) and their rules, on a node-bus main
  * whose port never joins (so this node runs alone).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

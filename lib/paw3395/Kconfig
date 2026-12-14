@@ -1,6 +1,6 @@
 # PixArt PAW3395 sensor core: register sequences, sequencer, burst decode
 # (docs/plans/paw3395-driver-plan.md).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_PAW3395
 	bool "PixArt PAW3395 sensor core (sequences, decode, resolution)"

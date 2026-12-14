@@ -3,7 +3,7 @@
  * §8.2 resolution code and ripple threshold, the setup / run-time step lists
  * the driver runs, the §7.6 rest timings and the §7.5.1.1 aided calibration.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest assertions over pure decode/encode helpers and step builders
 

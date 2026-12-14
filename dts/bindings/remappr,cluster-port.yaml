@@ -5,7 +5,7 @@
 # backend behind remappr_clink_ops (§8.1). remappr,node-bus-port is the older
 # binding for the same thing; it is always a UART and keeps building unchanged.
 #
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: |
   A single Remappr cluster port: one bidirectional link to another member.

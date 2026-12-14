@@ -7,7 +7,7 @@
  * only in registered classes + the Kconfig product string/PID); later
  * milestones (vendor control IF, CDC-ACM consoles) extend it here.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/usbd.h>

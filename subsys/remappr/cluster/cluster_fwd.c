@@ -14,7 +14,7 @@
  * "already forwarded" until it is pressed again. Everything here runs on the
  * run-loop thread.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

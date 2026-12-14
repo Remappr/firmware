@@ -11,7 +11,7 @@
  *     static void my_apply(const uint8_t *blob, size_t len) { ... }
  *     REMAPPR_CONFIG_CONSUMER_DEFINE(my_table, my_check, my_apply);
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CONFIG_CONSUMER_H_

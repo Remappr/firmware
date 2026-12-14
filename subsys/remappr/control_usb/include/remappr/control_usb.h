@@ -14,7 +14,7 @@
  * request bytes; the owning loop polls remappr_control_usb_poll(), runs
  * remappr_control_dispatch(), and sends the reply with remappr_control_usb_send().
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CONTROL_USB_H_

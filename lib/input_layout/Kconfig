@@ -1,5 +1,5 @@
 # Remappr input layout (docs/plans/input-layout-joystick-plan.md §2).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_INPUT_LAYOUT
 	bool "Remappr input layout pager + table source"

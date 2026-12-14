@@ -11,7 +11,7 @@
  * read off the esb-peer port, so the merge, the held-key release on departure
  * and the latency histogram are the ones every member uses.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

@@ -6,7 +6,7 @@
  * balanced profile equals today's tuned build (default-equivalence). No Zephyr;
  * a consumer maps the resolved knobs onto its subsystem.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/link_profile.h>

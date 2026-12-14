@@ -3,7 +3,7 @@
  * native_sim: the stage steps, DPI_SET, a held sniper and how a button's
  * choice stands over the base DPI.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 // pattern-check: skip ztest cases, one assertion group per behavior

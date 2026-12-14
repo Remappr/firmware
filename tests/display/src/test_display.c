@@ -2,7 +2,7 @@
  * DISPLAY_DATA wire codec (§7, M10c): round-trip, golden byte layout (FROZEN),
  * and the bounds checks (bad slot, text overrun, truncated header, small cap).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

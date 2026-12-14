@@ -13,7 +13,7 @@
  * host (tools/control_cli). The per-(transport, target_node, request_id)
  * reassembly bound + 2000 ms timeout of §9.2 are the host's to enforce.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CONTROL_FRAG_H_

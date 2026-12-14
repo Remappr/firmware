@@ -3,7 +3,7 @@
  * payload extremes (0 and 128 bytes), broadcast dst, and the framing/CRC/length
  * rejection paths (§12).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

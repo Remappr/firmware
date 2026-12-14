@@ -3,7 +3,7 @@
  * desired rate snaps DOWN to the highest supported step within min(USB, radio)
  * ceilings; a 0 cap means that transport leg is absent. Pure, native_sim-tested.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest assertions over pure clamp/mask helpers, no abstraction
 

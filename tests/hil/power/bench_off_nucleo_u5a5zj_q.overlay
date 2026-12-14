@@ -13,7 +13,7 @@
  * so PSH takes the line. BACK PC2 and the other columns are on no line: the
  * rig only powers off because this board allows partial wake.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 &pwr {

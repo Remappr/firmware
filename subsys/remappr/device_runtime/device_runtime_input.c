@@ -4,7 +4,7 @@
  * queue (see remappr/device_runtime.h): a put that never blocks the reporting
  * driver, and the debt of releases a full queue could not take.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

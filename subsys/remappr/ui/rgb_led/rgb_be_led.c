@@ -9,7 +9,7 @@
  * Channel values are passed through as 8-bit (0..255); a controller whose
  * led_set_color() expects a different scale is handled by its own driver.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/device.h>

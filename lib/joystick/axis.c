@@ -5,7 +5,7 @@
  * their shared distance from centre. Pure C, integer math; see
  * lib/joystick/include/remappr/joystick.h.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: Dispatch Map (Tier 0) — applied — the response curve id indexes a const table of shaping functions
 

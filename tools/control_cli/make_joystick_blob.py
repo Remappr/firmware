@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Build a joystick config blob (RMBC): TBL_PERSONALITY (joystick) + TBL_JOYSTICK.
 
 Button actions (TBL_ACTION_BINDING) are added with --button-action. Only the

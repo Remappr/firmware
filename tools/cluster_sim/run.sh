@@ -9,7 +9,7 @@
 # two_node_config and the four three-node ones. Each node gets the image its
 # README section describes (role conf files and node-id). Images go to $OUT
 # (default build/cluster_sim).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

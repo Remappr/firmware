@@ -6,7 +6,7 @@
  * A board's dongle overlay includes it beside its own hardware (LEDs, the
  * firmware-update route).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 / {

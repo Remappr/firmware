@@ -2,7 +2,7 @@
  * Per-key static RGB map (§7 per-key RGB, M12.5): lookup, per-layer indexing,
  * out-of-range safety, and master-brightness scaling.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

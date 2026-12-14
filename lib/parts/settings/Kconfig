@@ -1,6 +1,6 @@
 # Remappr part settings: descriptors, value rules, TBL_SENSOR checks and the
 # SENSOR-namespace reply encoding (docs/plans/sensor-settings-plan.md).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_PART_SETTINGS
 	bool "Remappr part settings (descriptors, validation, wire)"

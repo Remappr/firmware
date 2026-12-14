@@ -11,7 +11,7 @@
  *
  * Runs on native_sim — the codec is kernel-free flat-buffer math.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/crc.h>

@@ -7,7 +7,7 @@
  * Runs the real peer_esb.c / peer_hub.c / phy_role.c over the mock PHY; the
  * device link is a fake that records how it was parked and armed.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 #include <zephyr/ztest.h>
 #include <errno.h>

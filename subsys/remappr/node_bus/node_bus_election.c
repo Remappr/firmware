@@ -7,7 +7,7 @@
  * FSM from received election packets, and ticks the candidacy hysteresis from the
  * service thread. Compiled only when CONFIG_REMAPPR_NODE_BUS_ELECTION is set.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/logging/log.h>

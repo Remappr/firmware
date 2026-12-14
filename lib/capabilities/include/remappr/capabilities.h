@@ -8,7 +8,7 @@
  * tier. The devicetree-backed population of a board's caps lives in the glue
  * (subsys/remappr/capabilities); this header is the pure model only.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CAPABILITIES_H_

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception -->
 # Contributing to remappr-firmware
 
 This repo is a Zephyr (NCS) module. It is organised in **three tiers**; respecting
@@ -87,3 +87,13 @@ Release notes and the version come from these subjects (release-please): `feat` 
 minor, `fix` → patch while 0.x. Once the release flow is on, PRs go into **`dev`**,
 not `main`, and a PR `dev` → `main` is a release; until then, into `main`. See
 [RELEASING.md](RELEASING.md).
+
+## License
+
+Remappr Firmware is licensed under `GPL-3.0-or-later WITH GPL-3.0-linking-exception`
+(see [LICENSE](LICENSE) and [LICENSE-EXCEPTION](LICENSE-EXCEPTION)).
+
+While the firmware is in beta, external pull requests are not yet accepted.
+Once external contributions open, a Contributor License Agreement (CLA) will be
+required before merge so the project can maintain the linking exception and
+offer commercial licensing in the future.

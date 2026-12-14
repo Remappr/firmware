@@ -6,7 +6,7 @@
  * each input report's CCCD handler, as the HIDS service would) and every input
  * report the glue tries to notify.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

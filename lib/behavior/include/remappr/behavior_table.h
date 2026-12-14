@@ -9,7 +9,7 @@
  * All v1 behavior_table fields exist here even where the feature ships later —
  * wire/blob compatibility is cheaper than a table migration (§28).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BEHAVIOR_TABLE_H_

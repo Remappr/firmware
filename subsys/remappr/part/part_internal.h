@@ -2,7 +2,7 @@
  * Remappr part subsystem — calls shared by its sources (part.c,
  * part_control.c, part_store.c). Private to subsys/remappr/part.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip private header: shared state struct + three internal calls
 

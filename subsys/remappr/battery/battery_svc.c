@@ -3,7 +3,7 @@
  * Remappr battery service (see remappr/battery_svc.h): the one battery sampler
  * on the system work queue, its listeners, and the battery part.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

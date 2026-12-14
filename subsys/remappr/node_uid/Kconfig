@@ -1,5 +1,5 @@
 # Stable 64-bit node UID (docs/plans/universal-device-model.md §9.4).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_NODE_UID
 	bool "Stable 64-bit node UID from the chip's hwinfo device id"

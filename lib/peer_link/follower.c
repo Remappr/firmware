@@ -5,7 +5,7 @@
  * (docs/plans/universal-device-model.md §8.4). Frame choice and the sweep live in
  * follower_tx.c.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/peer_link.h>

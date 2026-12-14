@@ -11,7 +11,7 @@
  * the runtime debug-log toggle (both driven by the §5.2-I system verbs) live here
  * too. The per-key RGB *map* path is kb_rgb.c; this owns the effect sink.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

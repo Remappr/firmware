@@ -7,7 +7,7 @@
  * remappr_device_runtime_control_serve() and collects what the runtime sends
  * back. Built twice (testcase.yaml): without control auth, and with it.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

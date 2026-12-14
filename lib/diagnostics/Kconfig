@@ -1,5 +1,5 @@
 # Remappr diagnostics surface (architecture plan §20, Phase H).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_DIAGNOSTICS
 	bool "Remappr diagnostics encoder/decoder"

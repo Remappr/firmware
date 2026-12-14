@@ -51,7 +51,7 @@
  * remappr_autocorrect_validate() must pass before any lookup, and the matcher
  * re-checks every bound anyway.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_AUTOCORRECT_H_

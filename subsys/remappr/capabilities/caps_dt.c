@@ -5,7 +5,7 @@
  * devicetree (so boards need only declare what cannot be inferred). The result
  * is consumed by config validation, the role manager and the module manager.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/devicetree.h>

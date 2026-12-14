@@ -16,7 +16,7 @@
  * (USB ISR, BT RX, radio service) must not call submit directly; they influence
  * the pick only through each sink's ready() at the next submit.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_HOST_LINK_H_

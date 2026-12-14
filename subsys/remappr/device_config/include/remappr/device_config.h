@@ -20,7 +20,7 @@
  * partitions of those names). Not thread-safe: call everything from the thread
  * that owns the state apply() changes.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_DEVICE_CONFIG_H_

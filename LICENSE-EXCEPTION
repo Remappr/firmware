@@ -1,0 +1,13 @@
+Additional permission under GNU GPL version 3 section 7
+
+Copyright (c) 2026 Lupu Marius Gabriel
+
+If you modify this Program, or any covered work, by linking or combining it
+with Zephyr RTOS, the Nordic nRF Connect SDK (including sdk-nrf, sdk-nrfxlib,
+and sdk-zephyr), STM32 HAL (hal_stm32), or other silicon-vendor SDK, HAL, or
+radio libraries distributed as part of a Zephyr or vendor west workspace (or a
+modified version of those libraries), containing parts covered by the terms of
+the Apache License 2.0, BSD 3-Clause License, MIT License, or
+LicenseRef-Nordic-5-Clause (or the respective vendor SDK license), the
+licensors of this Program grant you additional permission to convey the
+resulting work.

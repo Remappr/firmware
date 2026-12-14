@@ -5,7 +5,7 @@
  * and every node renders its own keys locally from the resident map. Unlike a
  * synced effect there is nothing to flood: the map is already on the node.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/rgb.h>

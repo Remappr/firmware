@@ -6,7 +6,7 @@
  * native_sim. Whether each entry fits a sensor present is checked by the
  * sensor subsystem against the adapters' descriptors.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: no GoF pattern (-) — rejected — table decoder mirroring decode_joystick.c; guard clauses, one caller (the sensor subsystem)
 

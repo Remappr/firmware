@@ -11,7 +11,7 @@
  * per-slot text and draws nothing — so the path stays unit-testable
  * (remappr_oled_slot_text reads the latched state back).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_OLED_H_

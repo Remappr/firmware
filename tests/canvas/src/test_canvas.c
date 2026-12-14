@@ -2,7 +2,7 @@
  * Canvas: drawing, the font, rotation + inversion and the packing to each
  * panel layout (display part design §2).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

@@ -7,7 +7,7 @@
  * Two scenarios (testcase.yaml): MAIN=y drives the main-side join FSM; MAIN=n
  * drives the child responder + upstream input forwarding.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

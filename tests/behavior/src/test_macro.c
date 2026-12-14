@@ -6,7 +6,7 @@
  * config-flush mid-WAIT releasing what the macro still holds, and CALL steps
  * (nested play, release at the outermost end, run-time skips).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

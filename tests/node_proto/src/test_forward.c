@@ -3,7 +3,7 @@
  * dst-routed with a hop-limit TTL, broadcast floods, and loops are cut when the
  * TTL reaches zero.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

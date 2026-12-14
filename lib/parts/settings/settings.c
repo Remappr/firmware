@@ -5,7 +5,7 @@
  * adapter's descriptor, check and snap a value against its type, and check a
  * config's TBL_SENSOR entries against the sensors present.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

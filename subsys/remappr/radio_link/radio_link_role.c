@@ -8,7 +8,7 @@
  * (USB / RADIO). The role a node boots with fires no observer: the image
  * pushes that one itself once the bus is up.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/node_bus.h>

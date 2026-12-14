@@ -8,7 +8,7 @@
 # direction with one property, no keymap transpose. Uses a
 # `diode-direction` authoring model (row-gpios + col-gpios + diode-direction).
 #
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: |
   Remappr GPIO keyboard matrix input device with runtime diode-direction.

@@ -4,7 +4,7 @@
  * holds the op for the position's lifetime so the release edge fires on key-up;
  * the app maps edges onto the mouse driver. No callback => no-op.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

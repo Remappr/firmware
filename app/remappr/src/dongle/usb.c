@@ -10,7 +10,7 @@
  * arrays for consumer and system control usages. The vendor control interface
  * (§18 bridge) is a separate registration.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "usb.h"

@@ -5,7 +5,7 @@
  * domain-separation labels and the pairing transcript hash — and forwards the
  * generic work to the shared core.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "radio_crypto_internal.h"

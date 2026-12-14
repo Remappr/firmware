@@ -4,7 +4,7 @@
  * docs/protocols/part-wire-v1.md). Every reply starts with a version byte; a reader
  * stops where a newer firmware may append. Little-endian.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

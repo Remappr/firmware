@@ -14,7 +14,7 @@
  * The settings are changed from the control thread while the work item reads:
  * one spinlock per slider guards the state; the ADC read itself runs outside it.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #define DT_DRV_COMPAT remappr_slider

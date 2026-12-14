@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Remappr control protocol: wire constants, names and reply parsers.
 
 Shared by control_cli.py, the §19 auth tools and the blob builders. It needs

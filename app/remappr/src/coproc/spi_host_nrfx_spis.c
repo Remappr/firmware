@@ -30,7 +30,7 @@
  * unarmed transaction clocks the over-read char and still raises XFER_DONE) but
  * measure it. Also measure the current delta for the Kconfig power note.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "spi_host_backend.h"

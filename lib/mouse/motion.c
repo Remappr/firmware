@@ -4,7 +4,7 @@
  * of its last division, so motion slower than one output count still adds up
  * and nothing drifts.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/mouse.h>

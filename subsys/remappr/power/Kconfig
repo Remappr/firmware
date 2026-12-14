@@ -1,5 +1,5 @@
 # Remappr power service (sleep / wake design).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_POWER
 	bool "Remappr power service (idle / sleep / off)"

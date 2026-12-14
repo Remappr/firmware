@@ -4,7 +4,7 @@
  * the board physically has. Pure C over the config_blob iterator, so it is
  * unit-tested and fuzzable on native_sim alongside the codec.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/capabilities.h>

@@ -2,7 +2,7 @@
  * PixArt PAW3395 optical sensor: what to send it and what it answers — the
  * pure core behind drivers/input/paw3395/remappr_paw3395.c (docs/plans/paw3395-driver-plan.md).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  *
  * Facts are from the PAW3395DM-T6QU Product Datasheet v0.8 (PixArt, 13 Jan
  * 2021, 11075EN); section numbers below are that document's. Nothing here

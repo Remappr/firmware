@@ -18,7 +18,7 @@
  * trusting on hardware. GPDMA1 request lines are the STM32U5 fixed mapping
  * (usart2 rx 26 / tx 27, usart3 rx 28 / tx 29; cf. usart1 rx 24 / tx 25).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/dma/stm32_dma.h>

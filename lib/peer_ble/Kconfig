@@ -1,5 +1,5 @@
 # BLE peer link core (docs/plans/universal-device-model.md §8.5, D6 BLE part 2a).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_PEER_BLE
 	bool "BLE peer link core"

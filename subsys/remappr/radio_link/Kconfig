@@ -1,5 +1,5 @@
 # Remappr device-side radio_link service (plan §13/§15, M7.4).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_RADIO_LINK_SVC
 	bool

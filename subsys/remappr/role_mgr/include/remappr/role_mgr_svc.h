@@ -7,7 +7,7 @@
  * mask. The decision logic itself stays in the pure lib; this layer only wires
  * the resolution to the module manager so the boot path can call one function.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_ROLE_MGR_SVC_H_

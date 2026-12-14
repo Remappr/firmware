@@ -15,7 +15,7 @@
  *   request  : u8 cmd | u8 seq | u16 arg_len | arg[arg_len]
  *   response : u8 cmd | u8 seq | u8 status | u8 _pad | u16 data_len | data[]
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CONTROL_H_

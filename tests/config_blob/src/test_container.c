@@ -3,7 +3,7 @@
  * and table iteration (§19). Every malformed input must fail cleanly, never
  * read out of bounds.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "blob_builder.h"

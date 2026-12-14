@@ -3,7 +3,7 @@
  * worst cases from the plan, next-slot math and grid validation.
  * Pure logic, native_sim.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

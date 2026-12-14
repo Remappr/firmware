@@ -6,7 +6,7 @@
  * presented host key exactly like the pure unit tests' in-RAM bond. NVS is
  * backed by the native_sim flash simulator; a per-test clear isolates cases.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/control_auth.h>

@@ -3,7 +3,7 @@
  * of bounds or return inconsistent views, and every accepted packet must
  * round-trip. Deterministic xorshift so failures reproduce.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

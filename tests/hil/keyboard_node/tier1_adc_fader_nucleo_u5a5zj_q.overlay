@@ -15,7 +15,7 @@
  *     -DEXTRA_DTC_OVERLAY_FILE="$HIL/tier05_ws2812_nucleo_u5a5zj_q.overlay;$HIL/tier1_adc_fader_nucleo_u5a5zj_q.overlay" \
  *     -DEXTRA_CONF_FILE="$HIL/tier05.conf;$HIL/tier1.conf"
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/adc/adc.h>

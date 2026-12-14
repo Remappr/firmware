@@ -9,7 +9,7 @@
  * Shared by lib/node_proto (USART cluster bus) and lib/spi_link (split-tier SPI
  * link) — neither pulls in the other just to compute a CRC.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CRC_H_

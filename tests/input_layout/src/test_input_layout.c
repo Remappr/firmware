@@ -4,7 +4,7 @@
  * GET_INPUT_LAYOUT pager and the table source that merges keymap positions
  * with declared inputs. Pure, native_sim-tested.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest assertions over a pure pager + table source, no abstraction
 

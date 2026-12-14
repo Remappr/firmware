@@ -1,7 +1,7 @@
 /*
  * &syscontrol: the usage on press, and 0 when its owner releases.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "package_test.h"

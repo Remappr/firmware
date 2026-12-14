@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception -->
 # Universal Device Model — one app, any device, clusters shown as one device
 
 Status: **APPROVED v0.2** (2026-11-14, PR #169). Phases D1–D7 build from this

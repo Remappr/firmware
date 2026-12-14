@@ -2,7 +2,7 @@
 # &rot/&rotx/&roty markers the KEY()/GAP/KW… macros expand to. Data-only nodes
 # (no driver): one specifier cell `val` carries the per-key override value, and
 # `kind` tells the firmware which attribute it is.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: |
   A placement-token node referenced by a remappr,keymap `placement` (or, later,

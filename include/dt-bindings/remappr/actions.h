@@ -3,7 +3,7 @@
  * enums in lib/behavior/include/remappr/behavior_table.h (remappr_output_action,
  * remappr_mouse_op/button/dir, remappr_lighting_action/target, remappr_macro_op).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  *
  * Like RBH_* (dt-bindings/remappr/behavior.h), these exist only because
  * devicetree cannot reference a C enumerator — the VALUES are the one shared

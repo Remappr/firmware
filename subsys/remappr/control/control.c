@@ -3,7 +3,7 @@
  * subsys/remappr/control/include/remappr/control.h). Pure C, fully bounds-checked, so it is
  * unit-tested on native_sim end-to-end with a RAM-backed config store.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #if defined(CONFIG_REMAPPR_BOOTLOADER)

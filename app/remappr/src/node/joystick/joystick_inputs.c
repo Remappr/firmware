@@ -6,7 +6,7 @@
  *     (every gpio-keys node, in devicetree order). The d-pad codes move the
  *     hat by default; every other button reports position + 1.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: Dispatch Map (Tier 0) — applied — d-pad codes map to hat directions through a const table; devicetree builds the key table
 

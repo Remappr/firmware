@@ -3,7 +3,7 @@
  * sysbuild.cmake): the route it adds, reported by FW_GET_INFO after the
  * board's own routes.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 #include <remappr/fw-update/mcuboot-usb-dfu.dtsi>
 

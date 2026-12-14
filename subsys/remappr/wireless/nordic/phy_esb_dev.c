@@ -18,7 +18,7 @@
  * bonded address assigned at pairing. The core's dongle-side pipe numbers
  * (1..7) all map onto local pipe 1.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/radio_phy.h>

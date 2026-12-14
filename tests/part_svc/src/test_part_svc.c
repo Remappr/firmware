@@ -10,7 +10,7 @@
  *
  * The cases run in name order (test_1_ .. test_9_) over one settled sensor.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases plus a fake sensor adapter, no abstraction
 

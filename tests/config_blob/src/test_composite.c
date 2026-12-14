@@ -3,7 +3,7 @@
  * fields (sub_index / sub_count) decode into the keymap's subs[] pool, and the
  * final gate rejects sub references that fall outside that pool (§21).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "blob_builder.h"

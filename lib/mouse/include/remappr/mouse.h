@@ -13,7 +13,7 @@
  * whose layout IS the 7-byte wire/HID report (lib/radio_proto), so the same
  * coalesced report fans to every transport with no re-encoding.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_MOUSE_H_

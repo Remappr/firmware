@@ -11,7 +11,7 @@
  * Engine state lives entirely in the caller-owned struct remappr_engine
  * (see <remappr/behavior.h>) — there are no file-scope statics to share.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BEHAVIOR_INTERNAL_H_

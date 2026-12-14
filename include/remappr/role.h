@@ -29,7 +29,7 @@
  * an *ordinal* device class, remappr_node_role is a *bitmask*. Never assign one
  * to the other directly — go through remappr_role_to_node_role_mask().
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_ROLE_H_

@@ -6,7 +6,7 @@
  * and outer deadzones, and a radial stick's rim its outer one. Pure,
  * native_sim-tested.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases over the pure joystick lib, no abstraction
 

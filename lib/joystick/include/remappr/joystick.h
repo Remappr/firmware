@@ -24,7 +24,7 @@
  * Pure C, no Zephyr, no allocation, integer math only, so it is unit-tested on
  * native_sim (tests/joystick).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_JOYSTICK_H_

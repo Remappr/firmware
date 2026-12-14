@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 // Declares a remappr,capabilities node so the DT-backed caps glue can be
 // exercised on native_sim.
 

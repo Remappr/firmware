@@ -2,7 +2,7 @@
  * Remappr joystick — integer square root for the radial math (axis.c,
  * calib.c). Private to lib/joystick.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: no GoF pattern (-) — rejected — one static inline helper shared by two lib files, nothing to abstract.
 

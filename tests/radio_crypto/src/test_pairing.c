@@ -6,7 +6,7 @@
  * node_role tail (which node is the master), and the dongle's back-compat
  * acceptance of the v2 44-byte and pre-v2 38-byte REQ.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

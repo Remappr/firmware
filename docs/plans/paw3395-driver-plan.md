@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception -->
 # PAW3395 motion sensor driver — plan v0.1
 
 Status: **built 2026-10-16: the whole datasheet (§7 below), tracking on the

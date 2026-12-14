@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Build a device from the recipe board-gen writes (build.json, track J1).
 
   build_from_json.py <bundle dir or build.json> [--out DIR] [--fw DIR] [--run]

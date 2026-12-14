@@ -4,7 +4,7 @@
  * its readings mean, and the step lists that take a freshly powered-up sensor
  * to a board's settings or change one of them at run time.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

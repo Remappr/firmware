@@ -2,7 +2,7 @@
  * What the chosen set builds: the chosen behaviors and an alias's target, the
  * families they need, and nothing else.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

@@ -7,7 +7,7 @@
  * read" at 1 ms, back to back); a few procedures keep values in the
  * datasheet's named variables (Var_Mode, VarA..VarC), held by the caller.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/paw3395_proto.h>

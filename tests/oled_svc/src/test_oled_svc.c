@@ -8,7 +8,7 @@
  *   - a DISPLAY_DATA arriving as RX updates the addressed slot;
  *   - the CLEAR flag wipes the other slots before the new text lands.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

@@ -6,7 +6,7 @@
  * the ops subsys/remappr/part wires. Reply bodies come from lib/parts/settings;
  * the namespace is frozen at ns_version 1.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: Dispatch Map (Tier 0) — applied — SENSOR opcodes index a const table of {handler, mutating} records, as control_joystick.c does
 

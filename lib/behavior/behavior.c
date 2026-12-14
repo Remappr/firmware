@@ -16,7 +16,7 @@
  * tap-holds resolve sequentially as captured events replay. Pool exhaustion
  * force-resolves the pending decision fail-open-as-tap and counts it.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/behavior.h>

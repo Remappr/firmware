@@ -23,7 +23,7 @@
  * The CRC algorithms are bit-compatible with Zephyr's crc8_ccitt()/crc16_ccitt()
  * so the on-target bus may use either implementation interchangeably.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_NODE_PROTO_H_

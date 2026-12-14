@@ -3,7 +3,7 @@
  * Remappr host values: the store (lib/host_values/include/remappr/host_values.h). Pure C, the
  * time passed in, unit-tested on native_sim.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

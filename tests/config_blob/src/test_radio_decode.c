@@ -4,7 +4,7 @@
  * values are refused, and the 8-byte wire form the SPI link shares is pinned
  * byte for byte (the client compiler's golden test checks the same bytes).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 // pattern-check: skip ztest cases, one assertion group per behavior

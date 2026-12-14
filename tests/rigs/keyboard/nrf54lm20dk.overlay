@@ -3,7 +3,7 @@
  * watchdog. A shield build (remappr_proto_matrix_nrf54lm20dk, board-gen) gets
  * both from its shield; the HID set comes from app_keyboard.overlay.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 /* Status LEDs (dts/bindings/remappr,status-led.yaml): which board LED shows

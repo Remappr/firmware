@@ -1,7 +1,7 @@
 /*
  * &leader: the next keys form a sequence that fires its output.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "package_test.h"

@@ -2,7 +2,7 @@
  * native_sim DT for the matrix part suite: two remappr,kbd-matrix nodes on
  * gpio-emul pins, the second with its own scan timing.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 #include <zephyr/dt-bindings/gpio/gpio.h>
 

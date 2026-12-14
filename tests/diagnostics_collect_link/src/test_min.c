@@ -6,7 +6,7 @@
  * compiled without RESOURCE_BUDGET (clamp16 must still be defined). The body is
  * trivial — the value is that collect.c builds and links in these combos.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/diagnostics_svc.h>

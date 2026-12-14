@@ -4,7 +4,7 @@
  * and reading the firmware's flooded TX. No `remappr,led-strip` is chosen, so
  * the service runs state-only (render math is exercised by lib/ui/feedback/rgb's own tests).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 / {

@@ -40,7 +40,7 @@
  * unarmed across a radio-core call — long enough for the master to clock a frame
  * into a deaf SPIS and lose it (relayed-read frag-drop).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "spi_host.h"

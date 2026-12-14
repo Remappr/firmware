@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 // A mouse-shaped remappr,input-layout node so the devicetree glue can be
 // exercised on native_sim (docs/plans/input-layout-joystick-plan.md §2).
 

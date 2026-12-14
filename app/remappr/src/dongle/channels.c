@@ -7,7 +7,7 @@
  * cycles: a node that misses that beacon still shares the other channels, hears
  * the next beacon and follows.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

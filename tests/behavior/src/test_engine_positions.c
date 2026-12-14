@@ -12,7 +12,7 @@
  * past its storage, fires an encoder tap from the borrowed slot, and never lets
  * that slot alias a real key.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases over the engine's position storage, no abstraction
 

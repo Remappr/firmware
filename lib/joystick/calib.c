@@ -9,7 +9,7 @@
  * (remappr_joy_calib_suggest), a radial stick's rim its outer one
  * (remappr_joy_calib_suggest_stick). Pure C; see lib/joystick/include/remappr/joystick.h.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: no GoF pattern (-) — rejected — a capture record with guard-clause steps, a hold tracker and a rim table; too small for State.
 

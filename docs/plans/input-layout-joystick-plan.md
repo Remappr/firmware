@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception -->
 # Input layout, hardware capabilities, mouse actions and the joystick — plan v0.1
 
 Status: **approved 2026-10-14. §1, §2, §3 and §4 built and on hardware (the

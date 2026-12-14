@@ -4,7 +4,7 @@
  * guard, rollback, and corrupt-slot fallback. Runs on native_sim with a RAM
  * backend — no real flash.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/config_store.h>

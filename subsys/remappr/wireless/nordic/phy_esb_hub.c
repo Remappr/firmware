@@ -25,7 +25,7 @@
  * pipe: the device heard it. TX_SUCCESS names no pipe and coalesces, so
  * with one armed payload it can only mean that one.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/radio_phy.h>

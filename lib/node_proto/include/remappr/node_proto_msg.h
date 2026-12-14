@@ -11,7 +11,7 @@
  * The runtime FSMs/queues that ACT on these packets (join, forward, tx queue)
  * live in node_proto_state.h. Include <remappr/node_proto.h> for both.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_NODE_PROTO_MSG_H_

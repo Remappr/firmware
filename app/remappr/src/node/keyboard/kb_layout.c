@@ -8,7 +8,7 @@
  * (code_to_position). The DT-derived geometry macros live in kb_internal.h so
  * every TU sizes its arrays alike.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

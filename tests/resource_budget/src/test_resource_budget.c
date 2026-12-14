@@ -2,7 +2,7 @@
  * Resource budget tests (§15): headroom reporting (used/capacity per pool) and
  * over-budget rejection, over a synthetic decoded keymap + pool capacities.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/resource_budget.h>

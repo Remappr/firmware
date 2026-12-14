@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 # Bench test matrix row runner (docs/boards-and-config-plan.md section 6).
 #   run_row.sh R1..R9 --build-only [--device-dir DIR]
 # C1 build (build_from_json.py --run via <ws>/lowprio) + C2 devicetree (check_edt.py).

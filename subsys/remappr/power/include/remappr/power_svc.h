@@ -3,7 +3,7 @@
  * fed by every input event, applied to every part (remappr_part_power) and to
  * the subsystems that registered a listener (the radio).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_POWER_SVC_H_

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 # keyboard.c is the composition root; the kb_*.c units own one responsibility each
 # and share cross-TU declarations through kb_internal.h (each guards its body

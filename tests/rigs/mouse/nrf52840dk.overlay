@@ -4,7 +4,7 @@
  * `west flash` enumerates as a mouse. The frozen Remappr flash map lives only
  * on the product MCUs (nRF54LM20 / STM32U5A5).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <dt-bindings/remappr/input_layout.h>

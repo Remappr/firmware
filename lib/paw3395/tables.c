@@ -5,7 +5,7 @@
  * RawData grab, §7.2 shutdown, the §7.3 operating modes and the §7.5 lift
  * cut-off calibration (procedure, enable, disable).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  *
  * Source: PixArt PAW3395DM-T6QU Product Datasheet v0.8 (13 Jan 2021,
  * 11075EN). Each line opens with its bank select (register 0x7F) where the

@@ -3,7 +3,7 @@
  * shape (a gated ENUM, a BOOL, a signed INT, a stepped INT, a personality
  * one), a procedure with a result, two metrics.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip test fixture data, no logic
 

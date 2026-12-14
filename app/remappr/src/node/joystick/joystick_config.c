@@ -13,7 +13,7 @@
  * lowest config layer (remappr_part_legacy_set), and SET_AXIS_MAP's flags and
  * SET_DEADZONE set the part's settings live. Kept for one release.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: no GoF pattern (-) — rejected — device-config glue mirroring app/mouse/src/mouse_config.c; check/apply plus a Zephyr-style ops struct
 

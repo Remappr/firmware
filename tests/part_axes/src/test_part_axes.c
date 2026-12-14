@@ -6,7 +6,7 @@
  * PER_CHANNEL procedure (BEGIN, NEXT to centre, NEXT to finish, UNDO), whose
  * finished capture suggests deadzones.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases over the analog-axis part adapter, no abstraction
 

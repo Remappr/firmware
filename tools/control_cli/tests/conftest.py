@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Fixtures for the host-tool tests: a fake control interface that answers
 like the firmware (subsys/remappr/control/control.c), no hardware needed.
 

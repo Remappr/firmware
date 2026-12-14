@@ -16,7 +16,7 @@
  * feature is not built (CONFIG_HWINFO, CONFIG_THREAD_STACK_INFO, the relevant
  * REMAPPR_* libs) are likewise reported invalid rather than failing the call.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_DIAGNOSTICS_SVC_H_

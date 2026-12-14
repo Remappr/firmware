@@ -2,7 +2,7 @@
  * Module manager pure-logic tests (§5/§7): enablement decisions and the
  * init/start/stop drive over a synthetic module array.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/module.h>

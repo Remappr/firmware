@@ -15,7 +15,7 @@
  * Adding a family = a new subsys/remappr/wireless/<family>/ slot; see
  * docs/dev/adding-a-wireless-family.md.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_WIRELESS_H_

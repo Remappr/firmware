@@ -1,6 +1,6 @@
 # One keymap layer (keymap-dsl §5.4) — a child of a remappr,keymap node holding
 # one action per engine position for layer `index`.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: |
   A keymap layer: `actions` is a phandle-array of action tokens (one per engine

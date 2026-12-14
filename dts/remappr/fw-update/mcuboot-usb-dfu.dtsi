@@ -8,7 +8,7 @@
  * The app lists this route on its own: a board does not add it to its
  * remappr,fw-update routes.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_FW_UPDATE_MCUBOOT_USB_DFU_DTSI

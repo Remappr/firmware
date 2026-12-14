@@ -38,7 +38,7 @@
  * REMAPPR_UI_INPUT_NO_INPUT_CODES before including this header and supply its
  * own code macros, dropping the include entirely.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 #ifndef REMAPPR_UI_INPUT_H_
 #define REMAPPR_UI_INPUT_H_

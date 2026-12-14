@@ -9,7 +9,7 @@
  * protocol. A keystroke is routed to exactly one of them; the boot interface is
  * selected by its boot subclass (protocol-code = "keyboard" in devicetree).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/usbd.h>

@@ -3,7 +3,7 @@
  * link_internal.h). Pure logic over radio_proto + radio_crypto; all state is
  * in the caller-owned struct remappr_link. Cross-TU helpers use the rl_ prefix.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/radio_link.h>

@@ -12,7 +12,7 @@
  * own frozen constants. The platform must provide PSA Crypto (nrf_security on
  * Nordic, mbedTLS elsewhere incl. native_sim, where this is unit-tested).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CRYPTO_CORE_H_

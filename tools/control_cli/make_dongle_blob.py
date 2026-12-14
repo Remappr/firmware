@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Build a dongle config blob (RMBC): TBL_PERSONALITY (dongle) + TBL_DONGLE.
 
 Only the settings you pass are set; the rest keep the dongle's image defaults.

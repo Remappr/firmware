@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Blob builders: range checks, TBL_JOYSTICK v2 + TBL_PART, and (when gcc
 is present) a cross-check against the firmware's own C decoder (L2.16,
 L2.17)."""

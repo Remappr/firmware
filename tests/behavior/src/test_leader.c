@@ -4,7 +4,7 @@
  * fires the sequence output as a complete tap and closes leader; an invalid
  * prefix or a lapsed per-key window cancels it. Captured keys never type.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

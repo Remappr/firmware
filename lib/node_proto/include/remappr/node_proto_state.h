@@ -6,7 +6,7 @@
  * the returned actions; the cluster simulator drives the same FSM with virtual
  * time. Include <remappr/node_proto.h> for the codec + this together.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_NODE_PROTO_STATE_H_

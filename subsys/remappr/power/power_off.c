@@ -18,7 +18,7 @@
  * reserved here from the devicetree, room for each wake part by its adapter
  * (remappr/off_wake_room.h), and the linker gathers both.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

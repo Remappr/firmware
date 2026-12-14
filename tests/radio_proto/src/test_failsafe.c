@@ -4,7 +4,7 @@
  * mask lapses on its own longer horizon, independent of the HID mask.
  * Pure logic with injected time, native_sim.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

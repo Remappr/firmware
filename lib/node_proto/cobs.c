@@ -9,7 +9,7 @@
  * and one trailing 0x00 marks the frame boundary. A run longer than 254 bytes
  * inserts a 0xFF code that does NOT consume a source zero.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/node_proto.h>

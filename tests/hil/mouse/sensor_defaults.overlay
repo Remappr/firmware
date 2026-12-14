@@ -4,7 +4,7 @@
  * board built from a JSON config gets them. After boot, "control_cli sensors"
  * reports stay-awake 1 and angle-tune 3 as both value and default.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <dt-bindings/remappr/sensor.h>

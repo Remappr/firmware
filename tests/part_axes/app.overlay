@@ -1,7 +1,7 @@
 /*
  * Two analog axes (one stick) on the emulated ADC: one AXES part with two
  * channels.
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 #include <zephyr/dt-bindings/adc/adc.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>

@@ -5,7 +5,7 @@
  * pin: A3 -> GND = charging. A0/A1 (P0.03/P0.04) stay free for the joystick
  * wiring. Use with bench_battery.conf.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/adc/adc.h>

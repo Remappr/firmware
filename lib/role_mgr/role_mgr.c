@@ -8,7 +8,7 @@
  * compile-time enum constants only, so there is no link dependency on those
  * libraries.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/role_mgr.h>

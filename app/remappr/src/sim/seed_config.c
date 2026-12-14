@@ -2,7 +2,7 @@
  * Seed config blob builder — see seed_config.h. Emits the little-endian RMBC
  * wire layout from lib/config_blob (20-byte header + length-prefixed tables).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "seed_config.h"

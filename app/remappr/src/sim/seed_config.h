@@ -8,7 +8,7 @@
  * structurally valid RMBC container (header + one LAYER table) so the dual-slot
  * store accepts it and the on-wire replication is exercised end-to-end.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CLUSTER_SEED_CONFIG_H_

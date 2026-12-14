@@ -8,7 +8,7 @@
  * stored config must: a built-out family's table is skipped and its records do
  * nothing. A core-only blob passes either way.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases, one blob per behavior family
 

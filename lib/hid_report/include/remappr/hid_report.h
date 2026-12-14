@@ -6,7 +6,7 @@
  * subsystem so the wire layout is unit-testable on native_sim without a USB
  * controller (tests/hid_report).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_HID_REPORT_H_

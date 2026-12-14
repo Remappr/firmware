@@ -2,7 +2,7 @@
  * node_proto COBS — round-trip identity, the 0x00 / 254-run edge cases, and
  * bounds behaviour on malformed or undersized buffers (§12).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

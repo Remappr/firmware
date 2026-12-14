@@ -1,7 +1,7 @@
 /*
  * Remappr HID report-rate step table + clamp (spec §7.4 report-rate ceiling).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  *
  * The one app-facing radio/USB constraint: a desired report rate must be
  * clamped to min(USB cap, radio cap) and snapped to a rate the transports can

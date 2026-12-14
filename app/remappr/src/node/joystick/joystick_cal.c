@@ -11,7 +11,7 @@
  *   - the record this image stored itself (remappr/joy/cal), moved to the
  *     part once and then deleted.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: Dispatch Map (Tier 0) — applied — CALIBRATE step ids index a const table of the part procedure's steps
 

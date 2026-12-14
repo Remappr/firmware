@@ -5,7 +5,7 @@
  * sugar &nkro/&extpower/&cleareeprom/&debug/&swapkeys lower to BH_SYSTEM and are
  * covered by the keymap_parse suite + the existing system callback path.)
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

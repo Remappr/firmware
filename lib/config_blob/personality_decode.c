@@ -9,7 +9,7 @@
  * can honor it, so a config built for a newer firmware degrades to the safe
  * default on older firmware instead of failing to decode.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/cluster_id.h>

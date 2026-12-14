@@ -16,7 +16,7 @@
  * advert uses it); host links are identity 1 and up (ble.c), so the
  * connection callbacks here ignore them.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

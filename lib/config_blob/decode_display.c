@@ -3,7 +3,7 @@
  * display shows, checked in place and read entry by entry (layout in
  * include/remappr/screen.h). Pure C, bounds-checked, unit-tested on native_sim.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: no GoF pattern (-) — rejected — table decoder mirroring decode_sensor.c; per-kind widget checks are a small Dispatch Map (Tier 0).
 

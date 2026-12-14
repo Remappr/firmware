@@ -6,7 +6,7 @@
  * CONTROL-verb idiom as RGB_SYNC (§7). A follower registers a change callback to
  * drive its indicator; the getters expose the latest latched state.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_HID_STATE_H_

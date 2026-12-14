@@ -18,7 +18,7 @@
  * Keyboard usages, modifiers (0xE0..0xE7), consumer, system-control, §F pointer
  * edges and (mode A) encoder detents are forwarded.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

@@ -3,7 +3,7 @@
  * reproduce the recorded bytes for fixed inputs, and the decoder must recover
  * the original fields from them. A diff here is an intentional wire break.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

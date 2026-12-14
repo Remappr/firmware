@@ -2,7 +2,7 @@
  * Shared PSA helpers for the §17 pairing/session implementation. Internal —
  * not part of the public API.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_RADIO_CRYPTO_INTERNAL_H_

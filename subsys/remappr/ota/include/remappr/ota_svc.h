@@ -15,7 +15,7 @@
  * remappr_ota_svc_ops so the decode/flood/schedule logic stays portable and
  * native_sim-testable; a node wires real ops, the test wires mocks.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_OTA_SVC_H_

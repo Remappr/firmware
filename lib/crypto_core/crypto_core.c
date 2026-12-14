@@ -4,7 +4,7 @@
  * compare and zeroization — label/wire-agnostic, so each protocol layer keeps
  * its own frozen constants.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/crypto_core.h>

@@ -15,7 +15,7 @@
  * §6 election transport score uses — so the host-link pick order and the election
  * cannot drift apart. The BUILD_ASSERT locks USB > dongle > BLE.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

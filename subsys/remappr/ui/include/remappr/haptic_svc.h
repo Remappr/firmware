@@ -13,7 +13,7 @@
  * trigger is still latched and the envelope still evaluated, only the PWM push is
  * skipped — so the path stays unit-testable.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_HAPTIC_SVC_H_
