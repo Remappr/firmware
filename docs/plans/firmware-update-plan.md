@@ -231,7 +231,7 @@ firmware's board files use, so the two merge (the catalog files have include
 guards, so a board file's second include cannot turn the entry off again). A board's own wiring for software
 entry (the U5's retained-RAM marker, the stick's reset line) stays in the
 firmware's board files; without it the route is still listed, entered by hand.
-There is no QMK importer yet, so the name map waits for one. `fullImage` is
+There is no external keymap importer yet, so the name map waits for one. `fullImage` is
 gone: since 1b every MCUboot board's package carries the full image.
 
 Sketch (names not final): the catalog entry for ST's U5 ROM bootloader, and
@@ -1229,7 +1229,7 @@ Still to work out, not decisions:
 
 ## Inputs from the 2026-11 audit
 
-[audit-2026-11.md](audit-2026-11.md) found these on `main` (`909e586`). They
+The November 2026 audit found these on `main` (`909e586`). They
 are inputs to this plan, not fixed by the audit PRs:
 
 - No product image calls `boot_write_img_confirmed()`; only the cluster

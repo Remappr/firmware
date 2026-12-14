@@ -253,7 +253,7 @@ config REMAPPR_CLUSTER_POWER
 	depends on REMAPPR_POWER
 	default y if REMAPPR_CLUSTER
 	help
-	  docs/universal-device-model.md §5.8: HEARTBEAT carries each node's
+	  docs/plans/universal-device-model.md §5.8: HEARTBEAT carries each node's
 	  power level and a HELD flag (caps POWER_LEVEL). A parent counts its
 	  children's input as activity and their held keys as holds, and goes
 	  no deeper than SLEEP while a child is joined (system off cannot be

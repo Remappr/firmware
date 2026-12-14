@@ -1,4 +1,4 @@
-# Remappr shared device runtime (docs/universal-device-model.md §4.1).
+# Remappr shared device runtime (docs/plans/universal-device-model.md §4.1).
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_DEVICE_RUNTIME

@@ -602,7 +602,7 @@ Main node
 
 ### Important Design Rule
 
-> **SUPERSEDED for forwarding mode by `docs/universal-node-system-plan.md`
+> **SUPERSEDED for forwarding mode by `docs/plans/universal-node-system-plan.md`
 > §5.2 (2026-07-14).** This "physical events only" rule is now the *default
 > target* (mode A), but forwarding is **config-selectable**: the shipping,
 > HW-proven path forwards resolved HID (mode B) and remains the default

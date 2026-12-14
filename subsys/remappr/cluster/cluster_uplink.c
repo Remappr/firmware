@@ -1,6 +1,6 @@
 // pattern-check: skip — one remappr_hid_sink instance (the arbiter's Strategy) over the cluster forwarder.
 /*
- * The cluster uplink (docs/universal-device-model.md §5.4): on a follower in
+ * The cluster uplink (docs/plans/universal-device-model.md §5.4): on a follower in
  * coordinated mode, the host-link arbiter's highest sink. Its reports go to the
  * coordinator over the node bus (remappr_cluster_fwd_*); while the uplink is not
  * ready (no parent, or cluster_mode ALONE) the arbiter falls through to this

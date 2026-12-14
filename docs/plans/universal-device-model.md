@@ -22,7 +22,7 @@ This document extends [universal-node-system-plan.md](universal-node-system-plan
   §6, §8);
 - **implements the node plan's reserved §7 "node-bus relay leg"**: an app attached
   to one member reaches every other member's control plane (§7.3);
-- builds on RUCP ([universal-request-response-protocol.md](universal-request-response-protocol.md)),
+- builds on RUCP ([../protocols/universal-request-response-protocol.md](../protocols/universal-request-response-protocol.md)),
   in particular the §6.2 step 3 node-bus hop, which this document makes real and
   extends through the dongle without changing the dongle (§7.4).
 
@@ -46,7 +46,7 @@ This document extends [universal-node-system-plan.md](universal-node-system-plan
 
 **What it does not cover.** Audio, MIDI, stream-deck, sim gear and pen/touch are
 in the Later roadmap (§12) only. Fix work from the November audit
-(`docs/audit-2026-11.md`, PR #167, and the later audit, PR #178) has landed:
+(PR #167 and PR #178) has landed:
 firmware #167–#188 on `main`, client #124–#135 and app #215–#220 on the host
 branches. Two audit items stay bench-gated and are not part of this plan:
 #49 (split-tier SPI pacing) and #76 (workqueue and main stack sizes).
@@ -91,7 +91,7 @@ These hold across every phase. A design choice that breaks one is wrong.
 
    Presets pick the symbols.
 2. **Hardware is build-time; the blob is behavior.** Ruling D15
-   (`docs/firmware-update-plan.md`, "Hardware stays in the build"): pins, matrix,
+   (`docs/plans/firmware-update-plan.md`, "Hardware stays in the build"): pins, matrix,
    buses, driver chips, LED and key counts and layout come from the product JSON
    through board-gen into the devicetree. The RMBC blob carries keymap,
    behaviors, timings and settings only. This document adds no hardware fact to
@@ -2263,14 +2263,14 @@ member-local: a cluster forwards control and input, never audio or image data.
 
 ## 12b. Cross-plan alignment
 
-- **`docs/firmware-update-plan.md`** (v0.7, D1–D15 ruled; on `main` since PR #167). One image per preset per board, which matches D14/D15
+- **`docs/plans/firmware-update-plan.md`** (v0.7, D1–D15 ruled; on `main` since PR #167). One image per preset per board, which matches D14/D15
   (every keyboard has its own build; hardware stays in the build). USB updates
   both chips (`remappr-forward`): the coprocessor sub-image is a preset's
   sysbuild child, so the forward path is unchanged. Updates through the dongle
   (D3) use the same relay this document nests (§7.4); a relayed cluster member
   is just one more `target_node`.
-- **`docs/keychron-k5v2-port-plan.md`** (untracked draft). WB32F3G71 + TLSR8253:
-  a non-Nordic radio. `app/remappr` and the coprocessor tier must stay
+- **Third-party non-Nordic radio ports.** For chipsets pairing a host MCU with
+  a non-Nordic radio, `app/remappr` and the coprocessor tier must stay
   chip-agnostic: the radio PHY seam (`subsys/remappr/wireless/include/remappr/radio_phy.h`) and the SPI
   link v2 verbs are the only contract between host and radio chip, and
   `src/coproc/` is one implementation of it, not the definition.

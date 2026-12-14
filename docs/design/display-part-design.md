@@ -2,7 +2,7 @@
 
 User ask (2026-11-12): display part with brightness + invert + rotation, show user-chosen content on the screen,
 "computer sync" while the Electron app is open, multi-display now.
-Parent plan: [part-interface-design.md](part-interface-design.md) (P6 output parts). Wire spec to extend: fw `docs/part-wire-v1.md`.
+Parent plan: [part-interface-design.md](part-interface-design.md) (P6 output parts). Wire spec to extend: fw `docs/protocols/part-wire-v1.md`.
 
 ## 0. Today (fw b86ae9a)
 

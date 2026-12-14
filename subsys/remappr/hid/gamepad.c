@@ -1,6 +1,6 @@
 /*
  * Remappr HID gamepad interface — standalone joystick node wired output
- * (docs/input-layout-joystick-plan.md §4).
+ * (docs/plans/input-layout-joystick-plan.md §4).
  *
  * One gamepad (or joystick) HID interface over the shared Remappr usbd core:
  * 32 buttons, an 8-way hat, six 16-bit axes, 17 bytes, no report id. The

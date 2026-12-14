@@ -1,6 +1,6 @@
 /*
  * Remappr mouse — the board's motion sensor, where it takes resolution and
- * read pace in hardware (docs/sensor-settings-plan.md §6): through the generic
+ * read pace in hardware (docs/plans/sensor-settings-plan.md §6): through the generic
  * sensor registry, whatever the part. Without such a sensor every call does
  * nothing and the report loop scales in software as before.
  *

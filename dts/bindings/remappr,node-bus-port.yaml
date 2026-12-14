@@ -36,7 +36,7 @@ properties:
   side-gpios:
     type: phandle-array
     description: |
-      Optional side strap, fixed by the PCB (docs/universal-device-model.md
+      Optional side strap, fixed by the PCB (docs/plans/universal-device-model.md
       §5.2): asserted = right, deasserted = left. It outranks a stored side.
       The first port that has one decides.
 

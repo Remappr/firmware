@@ -1,6 +1,6 @@
 // pattern-check: skip — pure wire constants + two decision functions, no abstraction.
 /*
- * Cluster identity, pure core (docs/universal-device-model.md §5.1, §5.2, §9.4).
+ * Cluster identity, pure core (docs/plans/universal-device-model.md §5.1, §5.2, §9.4).
  * No Zephyr dependency: the subsys/remappr/cluster glue owns settings, the strap
  * pin and minting; this file owns the rules, so they are unit-tested on their own.
  *

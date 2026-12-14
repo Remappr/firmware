@@ -41,5 +41,5 @@ Other keyboard firmware projects are used only as feature references.
 GPL-licensed projects are referenced from public documentation ONLY; their
 source is never read or copied into Remappr code. Permissively licensed
 projects may be read as a reference; their code is never copied. See §39 of
-docs/remappr_firmware_architecture_plan.md for the binding clean-room rule
+docs/plans/remappr_firmware_architecture_plan.md for the binding clean-room rule
 and the full provenance policy.

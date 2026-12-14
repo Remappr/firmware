@@ -1,6 +1,6 @@
 /*
  * Remappr node-bus MOTION / SCROLL / AXIS input records (any-device clusters,
- * docs/universal-device-model.md §9.2): what the fixed 6-byte INPUT_EVENT
+ * docs/plans/universal-device-model.md §9.2): what the fixed 6-byte INPUT_EVENT
  * record's input_id and seq carry for each kind. Pure C, no Zephyr dependency.
  *
  * SPDX-License-Identifier: Apache-2.0

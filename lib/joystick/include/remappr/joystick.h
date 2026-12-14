@@ -1,6 +1,6 @@
 /*
  * Remappr joystick — the gamepad / flight-stick report and what feeds it
- * (docs/input-layout-joystick-plan.md §4).
+ * (docs/plans/input-layout-joystick-plan.md §4).
  *
  * One fixed 17-byte HID report, no report id:
  *

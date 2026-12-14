@@ -13,7 +13,7 @@ never in a config: use `control_cli.py joy-cal`. Push the result with
 
 TBL_JOYSTICK is written at version 2 by default: it says which report axis
 each input drives, and the shaping (invert, radial, curve, deadzones) goes to
-the AXES part in TBL_PART, one channel per input (docs/part-wire-v1.md §4).
+the AXES part in TBL_PART, one channel per input (docs/protocols/part-wire-v1.md §4).
 The AXES part's index is a fact of the board: read it with
 `control_cli.py sensors` and pass it as --axes-part. --table-version 1 writes
 the old table with the shaping inside, which firmware reads for one release.

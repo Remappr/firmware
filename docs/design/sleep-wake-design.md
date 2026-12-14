@@ -15,7 +15,7 @@ device; generic + descriptor-driven (no per-part lists); wire changes need user 
   SEARCHING -> SESSION -> LINKED. Auto-forget after 32 unanswered resumes (to remove).
 - Battery: lib (fuel gauge / ADC divider / none), no charging detection, no central sampler; radio reports SoC
   every 60 s (REPORT_BATTERY 0x0A, 1 byte); dongle roster byte; BLE BAS; GET_DIAGNOSTICS carries SoC.
-  Client NodeView drops battery; Remappr client has no battery facade; app shows battery only for Keychron.
+  Client NodeView drops battery; Remappr client has no battery facade; app currently shows battery only for legacy targets.
 
 ## Architecture
 
@@ -73,7 +73,7 @@ device; generic + descriptor-driven (no per-part lists); wire changes need user 
 - W2 Part registry additions: setting ids SLEEP_MODE (enum off/dim/on), BATTERY_LOW_PCT, BATTERY_SHOW,
   BATTERY_REPORT_S, IDLE/SLEEP/OFF timeouts (live edit); part classes for battery / LED / display if missing;
   a descriptor flag bit "wake source" + wake latency in the PART describe reply. PART v1 is frozen: use a spare
-  flag bit / appended byte the v1 parser already skips, or ns_version 2 — to check against docs/part-wire-v1.md.
+  flag bit / appended byte the v1 parser already skips, or ns_version 2 — to check against docs/protocols/part-wire-v1.md.
 - W3 REPORT_BATTERY payload: + u8 flags (bit0 charging), old dongles read byte 0 only; roster node flags
   NODE_F_CHARGING 0x10 (old clients ignore unknown bits).
 - No beacon / pairing / session change.

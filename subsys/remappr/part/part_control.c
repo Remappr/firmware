@@ -1,6 +1,6 @@
 // Pattern check: Strategy (Tier 1) — extended — fills the remappr_control_sensor_ops table control_sensor.c dispatches through, as joystick_config.c fills the joystick ops.
 /*
- * Remappr part subsystem — the PART-namespace ops (docs/part-wire-v1.md): read
+ * Remappr part subsystem — the PART-namespace ops (docs/protocols/part-wire-v1.md): read
  * a setting with its default, set one live until the next COMMIT, run a
  * procedure and store its result (its status says when one is stored), read
  * what a result suggests and the metrics, each on one channel of the part.

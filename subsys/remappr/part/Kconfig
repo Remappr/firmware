@@ -1,5 +1,5 @@
 # Remappr part subsystem: the registry of part adapters (every hardware addon), settling, the
-# config's TBL_SENSOR, the SENSOR control verbs (docs/sensor-settings-plan.md).
+# config's TBL_SENSOR, the SENSOR control verbs (docs/plans/sensor-settings-plan.md).
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_PART_ADAPTERS

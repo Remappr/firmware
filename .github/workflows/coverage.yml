@@ -1,6 +1,6 @@
 name: coverage
 
-# Track J1 (docs/firmware-update-plan.md): every binding, and every compatible
+# Track J1 (docs/plans/firmware-update-plan.md): every binding, and every compatible
 # an overlay, snippet, shield or catalog entry uses, is listed in
 # dts/coverage.yaml with its kind and emitter. No Zephyr SDK, seconds.
 on:

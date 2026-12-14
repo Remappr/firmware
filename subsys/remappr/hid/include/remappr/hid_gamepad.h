@@ -1,5 +1,5 @@
 /*
- * Remappr USB HID gamepad / joystick interface (docs/input-layout-joystick-plan.md
+ * Remappr USB HID gamepad / joystick interface (docs/plans/input-layout-joystick-plan.md
  * §4). A standalone joystick node's wired output: one 17-byte report (32
  * buttons, an 8-way hat, six 16-bit axes, no report id) on the shared Remappr
  * usbd core (usbd.h). lib/joystick builds and encodes the report; this layer

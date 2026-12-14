@@ -1,7 +1,7 @@
 # Design: Haptic + Slider parts (P6 rest) — PROPOSAL 2026-11-12, needs OK
 
 Parent: [part-interface-design.md](part-interface-design.md) (P6 output parts). After this every class in the registry
-(POINTER..BATTERY) has a part. Wire spec to extend: fw `docs/part-wire-v1.md`.
+(POINTER..BATTERY) has a part. Wire spec to extend: fw `docs/protocols/part-wire-v1.md`.
 
 ## 0. Today (fw 42e1e23)
 

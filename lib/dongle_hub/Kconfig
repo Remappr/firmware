@@ -78,7 +78,7 @@ config REMAPPR_DONGLE_HID_GAMEPAD
 	help
 	  A sixth HID input interface (Gamepad usage, the joystick's 17-byte
 	  report) that a joystick paired over the radio reports through
-	  (docs/input-layout-joystick-plan.md §7). Built in when the board has
+	  (docs/plans/input-layout-joystick-plan.md §7). Built in when the board has
 	  the hid_gamepad node, so a joystick works with no rebuild, but only on
 	  the bus while a joystick node is online: the dongle boots without it,
 	  re-enumerates with it when one comes online and without it

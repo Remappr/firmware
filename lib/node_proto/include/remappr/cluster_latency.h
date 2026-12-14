@@ -1,5 +1,5 @@
 /*
- * Cluster latency histograms (docs/universal-device-model.md §11.1, §5.10):
+ * Cluster latency histograms (docs/plans/universal-device-model.md §11.1, §5.10):
  * capture → arrival at the coordinator, per member, in log2 microsecond
  * buckets. Pure logic (lib/node_proto/cluster_latency.c, native_sim-tested);
  * the keyboard coordinator records into it and NS_CLUSTER GET_LATENCY serves it.

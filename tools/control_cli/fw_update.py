@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Host update core (docs/firmware-update-plan.md, phases 2 and 3).
+"""Host update core (docs/plans/firmware-update-plan.md, phases 2 and 3).
 
   prepare  read FW_GET_INFO, pick the route (level A remappr-slot before a
            bootloader route), check the package against the unit, cache the

@@ -32,7 +32,7 @@ struct remappr_blob_header;
  * they are append-only — never renumber. Bit 24 is the gamepad/joystick HID
  * interface; bits 25..31 stay reserved for the audio domain (codec, I2S/TDM,
  * mic preamp, phantom power). Reported to the host in GET_PERSONALITY_MAP
- * (docs/input-layout-joystick-plan.md §1).
+ * (docs/plans/input-layout-joystick-plan.md §1).
  */
 enum remappr_capability {
 	REMAPPR_CAP_USB           = 1u << 0,  /* a USB device controller        */

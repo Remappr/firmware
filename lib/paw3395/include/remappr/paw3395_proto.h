@@ -1,6 +1,6 @@
 /*
  * PixArt PAW3395 optical sensor: what to send it and what it answers — the
- * pure core behind drivers/input/paw3395/remappr_paw3395.c (docs/paw3395-driver-plan.md).
+ * pure core behind drivers/input/paw3395/remappr_paw3395.c (docs/plans/paw3395-driver-plan.md).
  *
  * SPDX-License-Identifier: Apache-2.0
  *

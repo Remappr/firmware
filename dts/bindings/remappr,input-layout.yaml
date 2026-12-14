@@ -3,7 +3,7 @@
 
 description: |
   Where every input of a device sits, for the app to draw it
-  (GET_INPUT_LAYOUT, INPUT namespace; docs/input-layout-joystick-plan.md §2).
+  (GET_INPUT_LAYOUT, INPUT namespace; docs/plans/input-layout-joystick-plan.md §2).
   One node per image, one child per input. Constants are in
   <dt-bindings/remappr/input_layout.h>.
 

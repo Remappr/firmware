@@ -1,7 +1,7 @@
 # RUCP — Next-Session Handoff
 
 > **Historical session handoff.** The protocol it built is specified in
-> [universal-request-response-protocol.md](../universal-request-response-protocol.md);
+> [universal-request-response-protocol.md](../protocols/universal-request-response-protocol.md);
 > treat the "next steps" below as done or superseded.
 
 Session-starter for the **Remappr Universal Control Protocol (RUCP)** work. Read
@@ -28,7 +28,7 @@ through-dongle sessions don't share `CTRL_OWNER_RADIO`), and a **node link-flap*
 `{code,x,y,rot}` chunked; pending = app render + HW bench (see its section below).
 
 ## Pointers
-- **Spec (source of truth):** `docs/universal-request-response-protocol.md`
+- **Spec (source of truth):** `docs/protocols/universal-request-response-protocol.md`
   — §5.9 DONGLE ns, §6 relay, §6.3 sealed outer/inner UCH, §9.2 FRAG, §10 errors, §11.3 rollout.
 - **Memory:** `rucp-universal-protocol` (task-level status), `hil-nrf-tooling`
   (flash/RTT/CLI recipes + the HW results), `hil-radio-pairing-debug`,

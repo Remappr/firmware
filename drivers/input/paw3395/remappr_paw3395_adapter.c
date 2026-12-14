@@ -1,6 +1,6 @@
 // Pattern check: Adapter (Tier 1) — applied — maps the generic sensor registry ids onto the PAW3395 driver's own calls (<remappr/paw3395.h>); the per-id accessors are a Dispatch Map (Tier 0).
 /*
- * PixArt PAW3395 — sensor adapter (docs/sensor-settings-plan.md §2, §6). What
+ * PixArt PAW3395 — sensor adapter (docs/plans/sensor-settings-plan.md §2, §6). What
  * this sensor can do, as the generic registry states it: the settings (by
  * registry id, with their datasheet ranges), the lift cut-off calibration as a
  * two-phase procedure, and live readings. Each id maps onto the driver calls

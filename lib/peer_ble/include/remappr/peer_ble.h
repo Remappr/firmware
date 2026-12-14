@@ -1,5 +1,5 @@
 /*
- * BLE peer link core (docs/universal-device-model.md §8.5, D6 BLE part 2).
+ * BLE peer link core (docs/plans/universal-device-model.md §8.5, D6 BLE part 2).
  * Pure C, no Zephyr Bluetooth dependency: the decision core the BLE peer glue
  * (subsys/remappr/cluster/peer_ble) drives, unit-tested on native_sim.
  *

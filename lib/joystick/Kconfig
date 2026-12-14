@@ -1,4 +1,4 @@
-# Remappr joystick report model (docs/input-layout-joystick-plan.md §4).
+# Remappr joystick report model (docs/plans/input-layout-joystick-plan.md §4).
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_JOYSTICK

@@ -5,7 +5,7 @@ battery) plugs in the same way. Adding a new part = driver + adapter + binding y
 firmware, client, app or builder.
 
 Basis: the sensor subsystem already IS this model (map 2026-10-22, firmware 4a0b021). Generalize it; do not
-invent a second one. Matches docs/universal_modular_firmware_architecture_plan.md §7/§12 (modules, shared
+invent a second one. Matches docs/plans/universal_modular_firmware_architecture_plan.md §7/§12 (modules, shared
 UI+sensor subsystems, personality bindings).
 
 ## 1. Today

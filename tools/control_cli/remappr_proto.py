@@ -282,7 +282,7 @@ JOY_CURVE_NAMES = ("linear", "aggressive", "relaxed", "precise")
 JOY_HAT_NAMES = ("up", "up-right", "right", "down-right", "down", "down-left",
                  "left", "up-left", "centred")
 
-# PART-namespace verbs (0x0A, was SENSOR; docs/part-wire-v1.md) — 0xE2-only,
+# PART-namespace verbs (0x0A, was SENSOR; docs/protocols/part-wire-v1.md) — 0xE2-only,
 # frozen at ns_version 1. Every verb names the part by index and, where it
 # matters, the channel. A device at ns_version 0 (GET_SENSORS reply version 1)
 # takes SET / RUN without the channel byte.
@@ -398,7 +398,7 @@ def hw_caps_of(personality_map: bytes) -> int | None:
     return struct.unpack_from("<I", personality_map, off)[0]
 
 
-# Functions (include/remappr/function.h, docs/universal-device-model.md §2.3):
+# Functions (include/remappr/function.h, docs/plans/universal-device-model.md §2.3):
 # the host interfaces an image built. GET_PERSONALITY_MAP's u32 tail after
 # hw_caps (§3.4); absent on firmware from before it.
 FUNCTION_NAMES = {0: "keyboard", 1: "consumer", 2: "system-control",
@@ -777,7 +777,7 @@ VFLAG_MUT = 0x02
 RMBC_MAGIC = 0x43424D52  # "RMBC"
 RMBC_HEADER_LEN = 20
 
-# PART GET_IO (docs/part-wire-v1.md): u8 ver | u8 total | u8 n | n x 8-B entry.
+# PART GET_IO (docs/protocols/part-wire-v1.md): u8 ver | u8 total | u8 n | n x 8-B entry.
 PART_IO_HDR_LEN = 3
 PART_IO_ENTRY_LEN = 8
 PART_IO_OUTPUT = 0x80

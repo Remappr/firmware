@@ -1,6 +1,6 @@
 /*
  * Run-time interface of the PAW3395 input driver (drivers/input/paw3395/remappr_paw3395.c,
- * docs/paw3395-driver-plan.md): every setting and procedure of the
+ * docs/plans/paw3395-driver-plan.md): every setting and procedure of the
  * PAW3395DM-T6QU datasheet v0.8, behind one device.
  *
  * SPDX-License-Identifier: Apache-2.0

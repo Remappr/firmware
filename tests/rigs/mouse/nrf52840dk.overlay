@@ -116,7 +116,7 @@
 };
 
 /*
- * PAW3395 module on the Arduino header (docs/paw3395-driver-plan.md):
+ * PAW3395 module on the Arduino header (docs/plans/paw3395-driver-plan.md):
  * SCLK D13/P1.15, MISO D12/P1.14, MOSI D11/P1.13 and NCS D10/P1.12 are the
  * board's arduino_spi (SPIM3) pins and chip select; MOTION D8/P1.10,
  * NRESET D9/P1.11; VDD and VDDIO on the DK's 3.0 V VDD. None of these is

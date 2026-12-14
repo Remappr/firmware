@@ -376,7 +376,7 @@ uint16_t remappr_node_bus_my_short_id(void);
 
 #if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
 /** The short id the esb-peer port granted its member, 0 while none is joined
- *  (docs/universal-device-model.md §8.4). Any thread. */
+ *  (docs/plans/universal-device-model.md §8.4). Any thread. */
 uint16_t remappr_node_bus_esb_member(void);
 
 /**
@@ -482,7 +482,7 @@ int remappr_node_bus_load_config(const uint8_t *blob, size_t len);
 
 /**
  * Where the node bus reads the config it serves to its children and hands the
- * one it pulled from its parent (docs/universal-device-model.md §5.5). A real
+ * one it pulled from its parent (docs/plans/universal-device-model.md §5.5). A real
  * image registers its config store (device_config); without one, an image with
  * CONFIG_REMAPPR_NODE_BUS_CONFIG_RAM_STORE uses the node bus's own RAM store.
  */

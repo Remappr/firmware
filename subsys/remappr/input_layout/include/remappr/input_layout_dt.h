@@ -1,5 +1,5 @@
 /*
- * Remappr input layout from the devicetree (docs/input-layout-joystick-plan.md
+ * Remappr input layout from the devicetree (docs/plans/input-layout-joystick-plan.md
  * §2): the board's `remappr,input-layout` node as a const table, built at
  * compile time (no RAM).
  *

@@ -8,7 +8,7 @@ dongle forgets a node in `cf04faa`. The design below is kept as the record.
 Authored after a bench session where a coproc bonded to one dongle could not
 pair to a replacement dongle without a full `--chiperase`.
 
-> **This is P1** in `docs/improvement-roadmap.md`. The requirement (owner,
+> **This is P1** in `docs/plans/improvement-roadmap.md`. The requirement (owner,
 > 2026-06-26) is simple: a node stays bonded to **one** dongle, but if that dongle
 > is **lost/replaced**, the user can re-pair to a new one with no hassle and no
 > debugger. Single bond, re-pairable — exactly the design below. (Multi-host bond

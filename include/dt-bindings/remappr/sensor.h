@@ -1,5 +1,5 @@
 /*
- * Remappr part registry (docs/sensor-settings-plan.md §5): the well-known ids a
+ * Remappr part registry (docs/plans/sensor-settings-plan.md §5): the well-known ids a
  * part adapter uses for its class, its settings, their option codes,
  * procedures and metrics. Shared by devicetree (`remappr,setting-defaults =
  * <ID VALUE ...>`), the firmware, the wire and the app, so a value means the

@@ -1,5 +1,5 @@
 /*
- * Remappr config blob — PART table decoder (docs/part-wire-v1.md §2): the
+ * Remappr config blob — PART table decoder (docs/protocols/part-wire-v1.md §2): the
  * settings a config gives the device's parts, as (part, registry id, channel,
  * value) entries. Decodes the optional TBL_PART (layout documented in
  * lib/config_blob/include/remappr/config_blob.h). Pure C, bounds-checked, unit-tested on

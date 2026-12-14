@@ -2,7 +2,7 @@
 
 Inputs: user rulings 2026-10-22 — fold joystick shaping, matrix timing, mouse CPI range into part settings;
 PART keeps ns id 0x0A (ns_version 0 → 1); exported board JSON carries saved part descriptors.
-Base: today's SENSOR ns v0 (docs/sensor-settings-plan.md §3/§4, control.h:821) and TBL_SENSOR (29).
+Base: today's SENSOR ns v0 (docs/plans/sensor-settings-plan.md §3/§4, control.h:821) and TBL_SENSOR (29).
 All little-endian. Reads plaintext-open, must fit the 48-byte unsealed chunk (also over the dongle relay);
 mutating verbs sealed, args ≤ 16 bytes.
 

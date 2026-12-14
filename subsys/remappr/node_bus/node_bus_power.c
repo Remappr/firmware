@@ -1,5 +1,5 @@
 /*
- * §5.8 cluster power on the node bus (docs/universal-device-model.md).
+ * §5.8 cluster power on the node bus (docs/plans/universal-device-model.md).
  *
  * Each HEARTBEAT carries one power byte (caps POWER_LEVEL): the sender's
  * applied level and HELD. Upward, HELD is this node's own holds, which already

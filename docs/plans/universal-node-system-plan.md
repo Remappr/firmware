@@ -10,8 +10,8 @@ kept on record because several become the right call as the system matures.
 Incremental refactor; each phase lands independently, wire-compatible unless
 explicitly flagged, bench-gatable.
 
-Companion to `docs/remappr_firmware_architecture_plan.md` (v2 plan) and
-`docs/improvement-roadmap.md`. This doc supersedes both where they conflict on
+Companion to `docs/plans/remappr_firmware_architecture_plan.md` (v2 plan) and
+`docs/plans/improvement-roadmap.md`. This doc supersedes both where they conflict on
 link/transport/role architecture. **Phase N0 must add back-pointers in those
 docs' superseded sections** (notably v2-plan §7 forwarding rule and roadmap
 P7) so they can't drift against this one.
@@ -506,7 +506,7 @@ the rollback boundary.
 > `c6ed2b7`, `55234fe`; N5b election PRs #101/#106; N6 link profile and baud
 > switch PRs #104/#108/#109; N7 pointer through the arbiter `fddafb6`, PR #103.
 > The "Remaining" notes in the table are historical. Hardware results are in
-> [hil/2026-10-audit-verification.md](hil/2026-10-audit-verification.md).
+> [../hil/2026-10-audit-verification.md](../hil/2026-10-audit-verification.md).
 
 | Phase | Content | Wire | Mixed-version | Mirrors | HIL gate |
 |---|---|---|---|---|---|

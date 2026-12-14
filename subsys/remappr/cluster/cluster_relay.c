@@ -1,6 +1,6 @@
 // pattern-check: skip — one pending slot + a queue drained on the dispatch thread, like the dongle's pending table.
 /*
- * Cluster relay (docs/universal-device-model.md §7.3).
+ * Cluster relay (docs/plans/universal-device-model.md §7.3).
  *
  * Attached side: the app sends CLUSTER.RELAY with a whole 0xE2 frame for a
  * member. This node broadcasts it as REMAPPR_PKT_RUCP_RELAY (the member is named

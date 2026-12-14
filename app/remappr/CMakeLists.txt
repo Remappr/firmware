@@ -1,4 +1,4 @@
-# Remappr firmware: one app, every image (docs/universal-device-model.md §3).
+# Remappr firmware: one app, every image (docs/plans/universal-device-model.md §3).
 # A preset picks the image: `-DFILE_SUFFIX=<preset>` selects prj_<preset>.conf,
 # boards/<board>_<preset>.overlay/.conf and sysbuild_<preset>.conf (Zephyr's
 # own suffix lookup). The preset's conf sets REMAPPR_IMAGE_*, which picks the

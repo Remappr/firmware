@@ -1,5 +1,5 @@
 /*
- * ESB peer link core (docs/universal-device-model.md §8.4, D6 part 8b): the
+ * ESB peer link core (docs/plans/universal-device-model.md §8.4, D6 part 8b): the
  * ACK-payload link between the two halves of an ESB peer cluster.
  *
  * The follower only transmits (PHY ptx_init) and the hub only receives; all the

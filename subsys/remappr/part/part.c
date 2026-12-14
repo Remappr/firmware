@@ -1,8 +1,8 @@
 // Pattern check: no GoF pattern (-) — rejected — a registry walk plus settle/apply steps over the adapters' tables; the Adapter is the api struct in part_registry.h.
 /*
  * Remappr part subsystem — the registry, settling, the config's TBL_PART and
- * the personality's settings (docs/sensor-settings-plan.md §4, §4b, §6;
- * docs/part-wire-v1.md).
+ * the personality's settings (docs/plans/sensor-settings-plan.md §4, §4b, §6;
+ * docs/protocols/part-wire-v1.md).
  *
  * What a setting holds on each channel, lowest first: the hardware's value at
  * settle, the board's remappr,setting-defaults and remappr,channel-defaults

@@ -1,4 +1,4 @@
-# Remappr input layout from the devicetree (docs/input-layout-joystick-plan.md §2).
+# Remappr input layout from the devicetree (docs/plans/input-layout-joystick-plan.md §2).
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_INPUT_LAYOUT_DT

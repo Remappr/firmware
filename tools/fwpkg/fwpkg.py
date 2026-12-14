@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Firmware update packages (docs/firmware-update-plan.md, "Release package").
+"""Firmware update packages (docs/plans/firmware-update-plan.md, "Release package").
 
   fwpkg.py pack <build root> <dest dir> [--manifest-key PEM]
   fwpkg.py verify <package>... [--keys DIR]

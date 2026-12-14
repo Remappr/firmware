@@ -23,7 +23,7 @@
  *     u8  flags     (REMAPPR_ROSTER_FLAG_*; was reserved 0, old readers ignore it)
  *     count × { u16 node_id, u8 role, u8 personality }
  *     u64 cluster_id, u8 id_source   iff flags & REMAPPR_ROSTER_FLAG_CLUSTER
- *                                    (docs/universal-device-model.md §5.1)
+ *                                    (docs/plans/universal-device-model.md §5.1)
  *     u32 config_version, u32 config_crc
  *                                    iff flags & REMAPPR_ROSTER_FLAG_CONFIG: the
  *                                    coordinator's active config, so a member

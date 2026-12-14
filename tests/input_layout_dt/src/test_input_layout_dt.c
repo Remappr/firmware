@@ -1,5 +1,5 @@
 /*
- * Input layout from the devicetree (docs/input-layout-joystick-plan.md §2): the
+ * Input layout from the devicetree (docs/plans/input-layout-joystick-plan.md §2): the
  * native_sim overlay's remappr,input-layout node comes back as a table, with
  * defaults (pivot, position, shape) filled and disabled children dropped.
  *
