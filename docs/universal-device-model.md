@@ -248,7 +248,7 @@ app/remappr/
   src/node/               every input device: keyboard, mouse, joystick, split half
   src/dongle/             moved verbatim from app/dongle/src (v1)
   src/coproc/             moved verbatim from app/radio_coprocessor/src (v1)
-  boards/                 <board>_<preset>.overlay / .conf, merged from the old apps
+  boards/                 <board>_<preset>.overlay / .conf: controller facts only (see below)
   pm_static_<board>_<preset>.yml   partition maps (dongle, coproc)
   sysbuild_<preset>.conf, sysbuild/   per-preset sysbuild (MCUboot, coproc sub-image)
   CMakePresets.json       merged; one preset per (image, board)
@@ -261,6 +261,15 @@ sysbuild, and the NCS partition manager) take `prj_<preset>.conf`,
 CMake picks files. Since a suffixed lookup falls back to the unsuffixed file,
 every board file carries a suffix. Sysbuild names the image after the app
 directory, so image-scoped arguments become `-Dremappr_<VAR>` (§3.5).
+
+**Board data lives outside the app.** The firmware names no board. SoCs, parts,
+controllers and devices are data in the `Remappr/boards` repo (west module
+`remappr_boards`: `socs/`, `parts/`, `controllers/`, `devices/`); board-gen turns
+a device JSON into a self-contained bundle (`boards/shields/<slug>/` plus
+`<slug>.build.json` and a copy of the memory map), which
+`tools/recipe/build_from_json.py` builds with `-DBOARD_ROOT=<bundle>`. How the
+bench is wired (node-bus USART between two Nucleos, coproc SPIS, sim overlays)
+is a test rig, kept in the firmware under `tests/rigs/`, never in `boards/`.
 
 `src/dongle/` and `src/coproc/` move verbatim in v1: they have their own main
 loops and share little with the node code, and moving them is pure churn risk.
@@ -407,6 +416,20 @@ ports, the radio chip on SPI, LED zones, displays and pin maps):
 - **Same-image split.** When both halves run one image, board-gen emits one
   shield with both sides' parts side-gated, and the strap or stored side picks
   one at boot.
+- **`communication` instead of peers.** A device JSON declares how it talks:
+  `nodeBus` (`role` main/follower, `transport` `usart` with automatic fallback to
+  `uart` on a controller without a USART), `wireless` (`protocols`, `role:
+  receiver` for a dongle, `coproc` for a radio MCU on the same board) and
+  `split`/`sides`. It never lists other devices: a standalone dongle, a modular
+  node and the main half of a split each get their own `device.json`, and the
+  runtime (cluster roster, pairing) connects them. A device with a `coproc` or
+  with sides emits one shield per image
+  (`boards/shields/<slug>[_<node>]/`) and one `build.json` with an `images[]`
+  entry each.
+- **Controller facts come from the catalog.** Safe-boot alias, status LEDs, the
+  fw-update route (retained-RAM entry, `confirm-checks`), watchdog, USB speed
+  and the USB endpoint budget come from the controller and SoC data, not from
+  the device JSON; board-gen fails when the budget does not fit.
 
 ---
 
