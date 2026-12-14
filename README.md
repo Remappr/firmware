@@ -39,8 +39,8 @@
 | **Keyboard** (standalone or split/cluster) | [`keyboard`](app/remappr/src/node/keyboard/README.md) | Matrix / direct keys / encoders; USB; optional BLE, 2.4 GHz radio, node bus, RGB, OLED, slider, haptic | Full `RMBC` blob | Proven on hardware |
 | **Mouse** | [`mouse`](app/remappr/src/node/mouse/README.md) | Pointer sensor (e.g. PAW3395); USB; optional 2.4 GHz radio | DPI, accel curve, scroll, buttons, radio | Proven on hardware |
 | **Joystick / Gamepad** | [`joystick`](app/remappr/src/node/joystick/README.md) | Analog axes (ADC), buttons, optional hat; USB; optional 2.4 GHz radio | Axis map, curves, deadzones, buttons | Builds (bench pending) |
-| **2.4 GHz USB Dongle** | [`dongle`](app/remappr/src/dongle/README.md) | 2.4 GHz radio + USB device controller | Pairing window, failsafe, NKRO | Proven on hardware |
-| **Radio Coprocessor** | [`coproc`](app/remappr/src/coproc/README.md) | 2.4 GHz radio + SPI slave | Radio settings from main MCU | Proven on hardware |
+| **2.4 GHz USB Dongle** | [`dongle`](app/remappr/src/dongle/README.md) | Nordic nRF MCU (only 2.4 GHz backend for now) + USB device controller | Pairing window, failsafe, NKRO | Proven on hardware |
+| **Radio Coprocessor** | [`coproc`](app/remappr/src/coproc/README.md) | Nordic nRF MCU (only 2.4 GHz backend for now) + SPI slave | Radio settings from main MCU | Proven on hardware |
 
 ---
 
