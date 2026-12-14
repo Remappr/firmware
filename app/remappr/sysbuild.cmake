@@ -2,25 +2,19 @@
 # configured) — see sysbuild_add_subdirectory() in sysbuild_extensions.cmake.
 #
 # The memory map (firmware update plan, phase 4): one devicetree overlay, a
-# config input given as -DREMAPPR_FLASHMAP=<file>[;<file>] (a product JSON, a
-# test scenario, board-gen). It holds the partitions (MCUboot, the two image
-# slots, config, storage) and any RAM carve both images must agree on. sysbuild
-# applies the same file to the app and to MCUboot, so the two cannot disagree.
-# Without it a build uses the board's own devicetree map. A relative path is
-# taken from this app directory.
+# config input given as -DREMAPPR_FLASHMAP=<entry>[;<entry>] (a product JSON,
+# a test scenario, board-gen). An entry is a file or a boards catalog name,
+# <controller>[:<map>] (flashmap.cmake). It holds the partitions (MCUboot, the
+# two image slots, config, storage) and any RAM carve both images must agree
+# on. sysbuild applies the same file to the app and to MCUboot, so the two
+# cannot disagree. Without it a build uses the board's own devicetree map.
 #
 # NOTE: kept in this sysbuild.cmake rather than a sysbuild/CMakeLists.txt — the
 # latter REPLACES the sysbuild template entirely (share/sysbuild/CMakeLists.txt),
 # dropping find_package(Sysbuild) and the whole image pipeline.
 if(REMAPPR_FLASHMAP)
-  set(_remappr_maps)
-  foreach(_m ${REMAPPR_FLASHMAP})
-    cmake_path(ABSOLUTE_PATH _m BASE_DIRECTORY ${CMAKE_CURRENT_LIST_DIR} NORMALIZE)
-    if(NOT EXISTS ${_m})
-      message(FATAL_ERROR "REMAPPR_FLASHMAP: ${_m} not found")
-    endif()
-    list(APPEND _remappr_maps ${_m})
-  endforeach()
+  include(${CMAKE_CURRENT_LIST_DIR}/flashmap.cmake)
+  remappr_flashmap_files(_remappr_maps ${REMAPPR_FLASHMAP})
   sysbuild_cache_set(VAR ${DEFAULT_IMAGE}_EXTRA_DTC_OVERLAY_FILE APPEND REMOVE_DUPLICATES
                      ${_remappr_maps})
   if(SB_CONFIG_BOOTLOADER_MCUBOOT)

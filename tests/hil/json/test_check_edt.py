@@ -53,3 +53,8 @@ def test_device_json_derivation():
     d = {"board": {"matrix": {"rows": 4, "cols": 4}, "update": {}}}
     e = check_edt.expect_from_device(d)
     assert e["matrix"] == {"rows": 4, "cols": 4} and e["fw_update"] and e["safe_boot"]
+
+
+def test_expect_from_device_counts_pin_lists():
+    d = {"board": {"matrix": {"rows": ["&gpioa 1 0", "&gpioa 2 0"], "cols": ["&gpiob 1 0"]}}}
+    assert check_edt.expect_from_device(d)["matrix"] == {"rows": 2, "cols": 1}

@@ -1,8 +1,7 @@
 /*
  * The keyboard's USB HID interfaces, shared by every keyboard_node board.
- * keyboard_node's app.overlay includes it for a board with no overlay of its
- * own (a custom board with a generated shield), and each board overlay in
- * app/remappr/boards/*_keyboard.overlay includes it, so the interfaces are written once.
+ * app/remappr/app_keyboard.overlay includes it for every keyboard image (the
+ * board's own facts come from its shield), so the interfaces are written once.
  * A board drops one with `&hid_mouse { status = "disabled"; };`.
  *
  * The order is the USB interface order: the boot keyboard is IF0.

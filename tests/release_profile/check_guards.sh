@@ -28,15 +28,19 @@ fi
 
 # promicro: control + auth wired, no MCUboot (fast to configure).
 kbd=(-b promicro_nrf52840/nrf52840/uf2 "$repo/app/remappr")
-kbd_args=(-DFILE_SUFFIX=keyboard -Dremappr_SHIELD=nrf52840_test)
+kbd_args=(-DFILE_SUFFIX=keyboard -Dremappr_SHIELD=nrf52840_test -DREMAPPR_FLASHMAP=promicro_nrf52840
+	-DSB_CONFIG_REMAPPR_MCUBOOT=n)
 # Mouse and joystick: the shared device runtime wires auth for them too.
 mouse=(-b nrf52840dk/nrf52840 "$repo/app/remappr")
-mouse_args=(-DFILE_SUFFIX=mouse -Dremappr_EXTRA_DTC_OVERLAY_FILE="$repo/tests/rigs/mouse/nrf52840dk.overlay")
+mouse_args=(-DFILE_SUFFIX=mouse -DREMAPPR_FLASHMAP=nrf52840dk
+	-Dremappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y -Dremappr_EXTRA_DTC_OVERLAY_FILE="$repo/tests/rigs/mouse/nrf52840dk.overlay")
 joy=(-b nrf52840dk/nrf52840 "$repo/app/remappr")
-joy_args=(-DFILE_SUFFIX=joystick -Dremappr_EXTRA_DTC_OVERLAY_FILE="$repo/tests/rigs/joystick/nrf52840dk.overlay")
+joy_args=(-DFILE_SUFFIX=joystick -DREMAPPR_FLASHMAP=nrf52840dk
+	-Dremappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y -Dremappr_EXTRA_DTC_OVERLAY_FILE="$repo/tests/rigs/joystick/nrf52840dk.overlay")
 # U5A5: MCUboot with an RSA-2048 signature, for the key checks.
 u5=(-b nucleo_u5a5zj_q "$repo/app/remappr")
-u5_args=(-DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_proto_matrix)
+u5_args=(-DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_proto_matrix_u5a5
+	-DREMAPPR_FLASHMAP=nucleo_u5a5zj_q)
 
 wdt_off="$root/wdt0_disabled.overlay"
 printf '&wdt0 {\n\tstatus = "disabled";\n};\n' > "$wdt_off"
@@ -97,7 +101,7 @@ run joystick_baseline ok \
 run joystick_auth_off "CONFIG_REMAPPR_CONTROL_AUTH_WIRED" \
 	"${joy[@]}" -S remappr-release -- "${joy_args[@]}" \
 	-Dremappr_CONFIG_REMAPPR_CONTROL_AUTH_SVC=n
-run dev_key "MCUboot's development key" \
+run dev_key "is the development key" \
 	"${u5[@]}" -S remappr-release -- "${u5_args[@]}"
 run key_in_repo "inside the firmware repository" \
 	"${u5[@]}" -S remappr-release -- "${u5_args[@]}" \

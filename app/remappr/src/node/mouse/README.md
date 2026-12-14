@@ -32,7 +32,7 @@ devicetree overlay (on the nRF52840 DK the bench rig
 - a `remappr,mouse` node: the sensor's own resolution (`native-cpi`) and the
   DPI range a config may pick; motion is scaled in software;
 - the `config_a` / `config_b` partitions, in the build's memory map
-  (`-DREMAPPR_FLASHMAP`; `boards/flashmap/nrf52840dk.overlay` on the DK).
+  (`-DREMAPPR_FLASHMAP`; `nrf52840dk` on the DK).
 
 On the nRF52840 DK the four buttons are left, right, middle and back.
 `radio_local_mouse.conf` (in `app/remappr`) adds an on-chip 2.4 GHz radio. Where it has been built:

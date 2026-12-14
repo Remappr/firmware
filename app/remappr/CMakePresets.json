@@ -27,7 +27,9 @@
       "inherits": "remappr-base",
       "cacheVariables": {
         "BOARD": "nrf52840dongle/nrf52840",
-        "FILE_SUFFIX": "dongle"
+        "FILE_SUFFIX": "dongle",
+        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/dongle/nrf52840dongle.overlay",
+        "CONFIG_REMAPPR_NO_CONFIG_STORE": "y"
       }
     },
     {
@@ -37,7 +39,8 @@
       "cacheVariables": {
         "FILE_SUFFIX": "dongle",
         "EXTRA_CONF_FILE": "../../tests/rigs/dongle/nrf52840dk.conf",
-        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/dongle/nrf52840dk.overlay"
+        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/dongle/nrf52840dk.overlay",
+        "CONFIG_REMAPPR_NO_CONFIG_STORE": "y"
       }
     },
     {
@@ -55,7 +58,8 @@
       "cacheVariables": {
         "FILE_SUFFIX": "mouse",
         "EXTRA_CONF_FILE": "radio_local_mouse.conf",
-        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/mouse/nrf52840dk.overlay"
+        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/mouse/nrf52840dk.overlay",
+        "CONFIG_REMAPPR_NO_CONFIG_STORE": "y"
       }
     },
     {
@@ -72,7 +76,8 @@
       "inherits": "nrf52840dk",
       "cacheVariables": {
         "FILE_SUFFIX": "joystick",
-        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/joystick/nrf52840dk.overlay"
+        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/joystick/nrf52840dk.overlay",
+        "CONFIG_REMAPPR_NO_CONFIG_STORE": "y"
       }
     },
     {
@@ -82,7 +87,8 @@
       "cacheVariables": {
         "FILE_SUFFIX": "joystick",
         "EXTRA_CONF_FILE": "radio_local_joystick.conf",
-        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/joystick/nrf52840dk.overlay"
+        "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/joystick/nrf52840dk.overlay",
+        "CONFIG_REMAPPR_NO_CONFIG_STORE": "y"
       }
     },
     {
@@ -99,7 +105,8 @@
       "inherits": "nucleo_u5a5zj_q",
       "cacheVariables": {
         "SHIELD": "remappr_bench14",
-        "FILE_SUFFIX": "keyboard"
+        "FILE_SUFFIX": "keyboard",
+        "CONFIG_REMAPPR_NO_CONFIG_STORE": "y"
       }
     },
     {
@@ -107,9 +114,10 @@
       "displayName": "keyboard \u00b7 nucleo_u5a5zj_q + proto matrix + SPI radio",
       "inherits": "nucleo_u5a5zj_q",
       "cacheVariables": {
-        "SHIELD": "remappr_proto_matrix",
+        "SHIELD": "remappr_proto_matrix_u5a5",
         "SNIPPET": "remappr-radio-spi",
-        "FILE_SUFFIX": "keyboard"
+        "FILE_SUFFIX": "keyboard",
+        "CONFIG_REMAPPR_NO_CONFIG_STORE": "y"
       }
     },
     {
@@ -117,9 +125,9 @@
       "displayName": "keyboard \u00b7 nrf52840dk + proto matrix + 2.4 GHz",
       "inherits": "nrf52840dk",
       "cacheVariables": {
-        "SHIELD": "remappr_proto_matrix",
+        "SHIELD": "remappr_proto_matrix_nrf52840dk",
         "EXTRA_CONF_FILE": "radio_local_keyboard.conf",
-        "REMAPPR_FLASHMAP": "boards/flashmap/nrf52840dk_keyboard_store.overlay",
+        "REMAPPR_FLASHMAP": "nrf52840dk:store",
         "FILE_SUFFIX": "keyboard"
       }
     },

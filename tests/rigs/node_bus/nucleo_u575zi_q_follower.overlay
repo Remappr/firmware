@@ -1,7 +1,7 @@
 /*
  * Bench rig: the bare Nucleo-U575ZI-Q as a node-bus follower of the U5A5
- * (P7 node-bus bring-up). The board's controller facts stay in
- * app/remappr/boards/nucleo_u575zi_q_keyboard.overlay; this file is only how
+ * (P7 node-bus bring-up). The board's controller facts are the bare-board
+ * rig ../keyboard/nucleo_u575zi_q.overlay; this file is only how
  * the bench is wired, so a product on this board never inherits it.
  *
  * The bare Nucleo has no key matrix, so the onboard blue USER button (B1 /

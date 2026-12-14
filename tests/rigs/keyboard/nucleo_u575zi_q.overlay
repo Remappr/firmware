@@ -1,24 +1,20 @@
 /*
- * keyboard_node on the Nucleo-U575ZI-Q: the board's own facts (HID set, USB
- * endpoint budget, safe-boot button, status LED, firmware-update route,
- * watchdog). The bench wiring that makes it a node-bus follower (USER button
- * keymap, usart2 upstream port) is a test rig,
- * tests/rigs/node_bus/nucleo_u575zi_q_follower.overlay.
- *
- * Its memory map is a separate config input, boards/flashmap/nucleo_u575zi_q.overlay,
- * passed as REMAPPR_FLASHMAP.
+ * keyboard_node on the bare Nucleo-U575ZI-Q (no shield): the controller's
+ * facts (USB endpoint budget, safe-boot button, status LED, firmware-update
+ * route, watchdog) until the boards catalog has a U575 device. The HID set
+ * comes from app_keyboard.overlay, the memory map from
+ * REMAPPR_FLASHMAP=nucleo_u575zi_q. The node-bus follower wiring is the
+ * node_bus rig (../node_bus/nucleo_u575zi_q_follower.overlay).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <remappr/keyboard-hid.dtsi>
-#include <remappr/control-hid.dtsi>
-
-/* No pointer interface on this board only: the OTG FS controller has six
- * bidir endpoints, and the other five IN interfaces already claim them. An
- * `okay` node is added to the USB configuration whether or not
- * CONFIG_REMAPPR_HID_MOUSE registers a descriptor for it, so it has to be
- * disabled in lockstep with that symbol; see the note in nucleo_u575zi_q_keyboard.conf. */
+/* No pointer interface on this board only: the OTG FS controller declares
+ * num-bidir-endpoints = 6, so EP0 plus five IN endpoints, exactly the boot
+ * keyboard, NKRO keyboard, consumer, system control and vendor control
+ * interfaces. A sixth (the pointer) makes usbd_init fail with "Failed to
+ * assign endpoint addresses". Disabling the node also turns
+ * CONFIG_REMAPPR_HID_MOUSE off (src/node/Kconfig). */
 &hid_mouse {
 	status = "disabled";
 };

@@ -1377,9 +1377,10 @@ mini-hub's thread and queues.
 - *Mini-hub stack*: 2048 B overflowed on the first pairing (the hub's side of
   the handshake peaked at 2300 B). It is
   `CONFIG_REMAPPR_CLUSTER_ESB_PEER_HUB_STACK`, default 4096.
-- *Control on a DK half*: the keyboard peer scenario adds
-  `tests/rigs/peer/control.overlay` (the control HID), so the app
-  reaches a DK half directly for `PEER_PAIR` and `GET_LATENCY`.
+- *Control on a DK half*: the keyboard peer scenario adds the control
+  HID, so the app reaches a DK half directly for `PEER_PAIR` and
+  `GET_LATENCY` (since boards plan step 8 every DK keyboard has it, from
+  `app_keyboard.overlay`).
 - *USB core for control alone*: a keyboard whose devicetree has `hid_ctrl`
   now brings up `REMAPPR_USBD` itself; before, the control interface's
   default skipped its own dependency and a keyboard without `hid_kbd` failed
@@ -1742,10 +1743,10 @@ names it `ble-peer`; the binding's `transport` enum gains `ble-peer`.
 *Built (part 5).* The preset scenario `app.remappr.keyboard.nrf52840dk.ble_peer`
 (the D6 BLE peer HIL image): `app/remappr/ble_peer.conf` with the `remappr-ble`
 snippet, `election_keyboard.conf`, and the `ble-peer` port in
-`tests/rigs/peer/ble.overlay` beside the control overlay. Like
+`tests/rigs/peer/ble.overlay`. Like
 `radio_local_keyboard.conf`, `ble_peer.conf` turns on the flash config store and
 the control core; the DK's config slots for either fragment come from the
-memory map input (`REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk_keyboard_store.overlay`). The image has its size budget, and the BLE peer symbol rules
+memory map input (`REMAPPR_FLASHMAP=nrf52840dk:store`). The image has its size budget, and the BLE peer symbol rules
 now match a CI image.
 
 *HIL (part 6, 2026-12-09).* Two nRF52840 DKs on the J-Link consoles, the

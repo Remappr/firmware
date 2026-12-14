@@ -47,7 +47,7 @@ pins are pulled up, so whatever is not wired reads released.
 
 ```sh
 west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=joystick \
-	-DREMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay \
+	-DREMAPPR_FLASHMAP=nrf52840dk \
 	-Dremappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/joystick/nrf52840dk.overlay
 ```
 
