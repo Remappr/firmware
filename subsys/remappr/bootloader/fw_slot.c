@@ -281,7 +281,7 @@ static uint8_t check_image(void)
 	const struct flash_area *fa;
 	uint8_t h[IMAGE_HEADER_LEN];
 	uint8_t hash[32];
-	uint8_t board[sizeof(CONFIG_BOARD_TARGET)];
+	uint8_t hw_id[REMAPPR_FW_HW_ID_MAX];
 	uint8_t rbuf[64];
 	uint8_t cls;
 	uint8_t why = 0;
@@ -317,9 +317,9 @@ static uint8_t check_image(void)
 		why = REMAPPR_FW_APPLY_CLASS;
 		goto out;
 	}
-	if (find_tlv(fa, body, TLV_PROT_INFO_MAGIC, REMAPPR_FW_TLV_BOARD, board, sizeof(board)) !=
-		    (int)sizeof(CONFIG_BOARD_TARGET) - 1 ||
-	    memcmp(board, CONFIG_BOARD_TARGET, sizeof(CONFIG_BOARD_TARGET) - 1U) != 0) {
+	if (find_tlv(fa, body, TLV_PROT_INFO_MAGIC, REMAPPR_FW_TLV_HW_ID, hw_id, sizeof(hw_id)) !=
+		    (int)sizeof(CONFIG_REMAPPR_HW_ID) - 1 ||
+	    memcmp(hw_id, CONFIG_REMAPPR_HW_ID, sizeof(CONFIG_REMAPPR_HW_ID) - 1U) != 0) {
 		why = REMAPPR_FW_APPLY_BOARD;
 	}
 out:

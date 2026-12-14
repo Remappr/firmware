@@ -42,7 +42,7 @@ void __wrap_sys_reboot(int type)
 
 #define HDR   32U
 #define BODY  3000U
-#define BOARD CONFIG_BOARD_TARGET
+#define HW_ID CONFIG_REMAPPR_HW_ID
 
 static uint8_t image[2048 + HDR + BODY];
 static size_t image_len;
@@ -55,10 +55,10 @@ static void put_tlv(size_t *o, uint16_t type, const void *v, uint16_t len)
 	*o += 4U + len;
 }
 
-/* Build an image of @p cls for @p board; @p body_seed varies its bytes. */
-static void make_image(uint8_t cls, const char *board, uint8_t body_seed)
+/* Build an image of @p cls for @p hw_id; @p body_seed varies its bytes. */
+static void make_image(uint8_t cls, const char *hw_id, uint8_t body_seed)
 {
-	const uint16_t blen = (uint16_t)strlen(board);
+	const uint16_t blen = (uint16_t)strlen(hw_id);
 	const uint16_t prot = 4U + (4U + 1U) + (4U + blen);
 	size_t o = HDR + BODY;
 	uint8_t hash[32];
@@ -79,7 +79,7 @@ static void make_image(uint8_t cls, const char *board, uint8_t body_seed)
 	sys_put_le16(prot, &image[o + 2]);
 	o += 4U;
 	put_tlv(&o, REMAPPR_FW_TLV_CLASS, &cls, 1U);
-	put_tlv(&o, REMAPPR_FW_TLV_BOARD, board, blen);
+	put_tlv(&o, REMAPPR_FW_TLV_HW_ID, hw_id, blen);
 
 	zassert_equal(psa_hash_compute(PSA_ALG_SHA_256, image, o, hash, sizeof(hash), &hlen),
 		      PSA_SUCCESS);
@@ -156,7 +156,7 @@ ZTEST(fw_slot, test_1_begin_args)
 
 ZTEST(fw_slot, test_2_write_rules)
 {
-	make_image(remappr_fw_image_class(), BOARD, 1);
+	make_image(remappr_fw_image_class(), HW_ID, 1);
 	zassert_ok(begin(image_len, 0x11));
 	zassert_equal(reply_u32(), 0);
 
@@ -186,12 +186,12 @@ ZTEST(fw_slot, test_2_write_rules)
 
 ZTEST(fw_slot, test_3_refuses_bad_images)
 {
-	make_image(remappr_fw_image_class(), BOARD, 2);
+	make_image(remappr_fw_image_class(), HW_ID, 2);
 	image[HDR + 5] ^= 0xFF; /* after hashing: the body no longer matches */
 	send_all(2);
 	zassert_equal(apply(), REMAPPR_FW_APPLY_HASH);
 
-	make_image(remappr_fw_image_class() + 1U, BOARD, 3);
+	make_image(remappr_fw_image_class() + 1U, HW_ID, 3);
 	send_all(3);
 	zassert_equal(apply(), REMAPPR_FW_APPLY_CLASS);
 
@@ -199,7 +199,18 @@ ZTEST(fw_slot, test_3_refuses_bad_images)
 	send_all(4);
 	zassert_equal(apply(), REMAPPR_FW_APPLY_BOARD);
 
-	make_image(remappr_fw_image_class(), BOARD, 5);
+	make_image(remappr_fw_image_class(), HW_ID "@2", 6); /* ours is only a prefix */
+	send_all(6);
+	zassert_equal(apply(), REMAPPR_FW_APPLY_BOARD);
+
+	if (strcmp(HW_ID, CONFIG_BOARD_TARGET) != 0) {
+		/* Another product on the same board: the board target is not enough. */
+		make_image(remappr_fw_image_class(), CONFIG_BOARD_TARGET, 7);
+		send_all(7);
+		zassert_equal(apply(), REMAPPR_FW_APPLY_BOARD);
+	}
+
+	make_image(remappr_fw_image_class(), HW_ID, 5);
 	image[0] = 0;
 	send_all(5);
 	zassert_equal(apply(), REMAPPR_FW_APPLY_HEADER);
@@ -268,11 +279,17 @@ ZTEST(fw_slot, test_5_fw_info)
 	zassert_equal(upd[2], REMAPPR_UPDATE_CHECK_APP);
 	zassert_equal(upd[3], REMAPPR_UPDATE_ROUTE_DEFAULT);
 	zassert_equal(upd[4], 0x07, "every field a default");
+
+	const uint8_t *id = info_rec(buf, n, REMAPPR_FW_INFO_HW_ID, 0);
+
+	zassert_not_null(id, "the hw_id record");
+	zassert_equal(id[-1], strlen(HW_ID));
+	zassert_mem_equal(id, HW_ID, strlen(HW_ID), "CONFIG_REMAPPR_HW_ID");
 }
 
 ZTEST(fw_slot, test_9_apply_requests_a_test_swap)
 {
-	make_image(remappr_fw_image_class(), BOARD, 9);
+	make_image(remappr_fw_image_class(), HW_ID, 9);
 	send_all(9);
 	zassert_ok(cmd(REMAPPR_FW_OP_STATUS, NULL, 0));
 	zassert_equal(out[0], REMAPPR_FW_XFER_COMPLETE);

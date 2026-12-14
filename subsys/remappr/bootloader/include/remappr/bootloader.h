@@ -85,6 +85,9 @@ int remappr_bootloader_enter(uint32_t delay_ms);
  * unit a bootloader belongs to (phase 3): u8 route index, then ASCII. Only for
  * routes whose catalog entry names its usb-serial. */
 #define REMAPPR_FW_INFO_BOOT_SERIAL 0x0AU
+/* The image's hardware identity, ASCII (CONFIG_REMAPPR_HW_ID: what an update's
+ * TLV 0xa1 must match). Its hardware hash is HW_HASH's first 8 bytes. */
+#define REMAPPR_FW_INFO_HW_ID   0x0BU
 
 #define REMAPPR_FW_SLOT_F_CONFIRMED (1U << 0) /* the running image is confirmed */
 #define REMAPPR_FW_SLOT_F_TEST      (1U << 1) /* running a test image: reverts unless confirmed */
@@ -102,7 +105,7 @@ int remappr_bootloader_enter(uint32_t delay_ms);
 #define REMAPPR_FW_INFO_IMAGE_COPROC 1U
 
 /** The whole record list fits this. */
-#define REMAPPR_FW_INFO_MAX 192U
+#define REMAPPR_FW_INFO_MAX 256U
 
 /**
  * Build the FW_GET_INFO record list into @p buf. @return its length, or 0 when
@@ -173,12 +176,15 @@ enum remappr_fw_op {
 #define REMAPPR_FW_APPLY_HEADER     2U /* no MCUboot header or TLV area */
 #define REMAPPR_FW_APPLY_HASH       3U /* the image's SHA-256 TLV does not match */
 #define REMAPPR_FW_APPLY_CLASS      4U /* built for another image class */
-#define REMAPPR_FW_APPLY_BOARD      5U /* built for another board */
+#define REMAPPR_FW_APPLY_BOARD      5U /* built for another hw_id (TLV 0xa1) */
 #define REMAPPR_FW_APPLY_FLASH      6U /* flash could not be read or marked */
 
 /* The image's protected custom TLVs (sysbuild adds them through imgtool). */
 #define REMAPPR_FW_TLV_CLASS 0xA0U /* u8 image class (REMAPPR_FW_CLASS_*) */
-#define REMAPPR_FW_TLV_BOARD 0xA1U /* ASCII Zephyr board target */
+#define REMAPPR_FW_TLV_HW_ID 0xA1U /* ASCII CONFIG_REMAPPR_HW_ID, hard-checked */
+/* 8 B: the hardware view's SHA-256, truncated. Advisory: only the host reads it. */
+#define REMAPPR_FW_TLV_HW_HASH 0xA2U
+#define REMAPPR_FW_HW_ID_MAX   63U /* sysbuild.cmake checks the same bound */
 
 #define REMAPPR_FW_BEGIN_ARG_LEN 13U
 #define REMAPPR_FW_ID_LEN        8U
