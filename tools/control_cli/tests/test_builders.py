@@ -143,7 +143,12 @@ def c_decoder(tmp_path_factory):
     srcs = ["lib/config_blob/config_blob.c", "lib/config_blob/decode_joystick.c",
             "lib/config_blob/decode_sensor.c", "lib/joystick/axis.c"]
     # Public headers live in include/ and in each module's include/.
-    incs = [os.path.join(REPO, "include"), *glob.glob(os.path.join(REPO, "lib", "*", "include")),
+    # behavior_table.h includes behavior_ids.gen.h, generated at build time.
+    gen = d / "gen"
+    subprocess.run([sys.executable, os.path.join(REPO, "tools", "behaviors", "gen_behaviors.py"),
+                    "--behaviors", os.path.join(REPO, "behaviors"), "--out", str(gen)], check=True)
+    incs = [str(gen / "include"), os.path.join(REPO, "include"),
+            *glob.glob(os.path.join(REPO, "lib", "*", "include")),
             *glob.glob(os.path.join(REPO, "subsys", "remappr", "*", "include"))]
     subprocess.run([cc, "-std=gnu11", *[f"-I{i}" for i in incs], "-o",
                     str(d / "dec"), str(d / "main.c"), *[os.path.join(REPO, s) for s in srcs]],
