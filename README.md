@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception -->
 <div align="center">
 
+<img src="docs/assets/remappr-icon.png" alt="Remappr" width="112" />
+
 # Remappr Firmware
 
 **One modular, board-agnostic Zephyr firmware platform for keyboards, mice, joysticks, dongles, and split/clustered input devices.**
@@ -114,9 +116,8 @@ python3 remappr-firmware/tools/control_cli/control_cli.py info
 
 ## Ecosystem
 
-- **Firmware (this repo)** — Board-agnostic Zephyr firmware + pure-C core libraries.
-- **JSON schema & compilers** — [`remapprClientFirmware`](https://github.com/Wolffyx/remapprClientFirmware) (`remappr` JSON→RMBC compiler and `remappr-board` JSON→devicetree shield generator).
-- **Desktop / web app** — [`remappr`](https://github.com/Wolffyx/remappr) (edits JSON, compiles `RMBC` blobs, pushes live configs and updates).
+- **Remappr Firmware** *(this repo)* — Board-agnostic Zephyr firmware and pure-C core libraries.
+- **[Remappr](https://github.com/Wolffyx/remappr)** — Desktop and web app for editing JSON configs, compiling `RMBC` blobs, and pushing live configurations and updates.
 
 ---
 
