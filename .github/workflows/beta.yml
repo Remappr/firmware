@@ -1,9 +1,10 @@
 name: beta
 
 # A beta release (RELEASING.md): run by hand on `dev`. Tags dev's head
-# vX.Y.Z-beta.N (N counts up per version), builds every hardware image stamped
-# with that version (hardware.yml), and publishes a GitHub pre-release: the
-# beta channel. Stable releases come only from `dev` → `main` (release.yml).
+# vX.Y.Z-beta.N (N counts up per version) once hardware.yml, stamped with that
+# version, proves every preset builds and passes the size and symbol gates, and
+# publishes a source-only GitHub pre-release (west.yml + SHA256SUMS): the beta
+# channel. Stable releases come only from `dev` → `main` (release.yml).
 # Off until the repo variable RELEASE_FLOW is 'on' (Settings → Secrets and variables
 # → Actions → Variables; RELEASING.md): until then every job is skipped.
 on:
@@ -60,10 +61,9 @@ jobs:
     needs: [plan, build]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: firmware-images
-          path: images
+          ref: ${{ github.sha }}
       # Draft first: a draft makes no tag, so a failed check leaves nothing
       # behind but a draft to delete.
       - name: Create, check, publish
@@ -73,9 +73,12 @@ jobs:
         run: |
           set -euo pipefail
           R="$GITHUB_REPOSITORY"
-          gh release create "$TAG" images/* --repo "$R" --draft --prerelease \
-            --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
-            --notes "> Beta. Images are dev builds (dev MCUboot key, no control auth, see RELEASING.md): for the bench, not for devices you ship."
-          gh release download "$TAG" --repo "$R" --dir check --pattern '*.zip' --pattern SHA256SUMS
+          mkdir assets
+          cp west.yml assets/
+          (cd assets && sha256sum west.yml > SHA256SUMS)
+          gh release create "$TAG" --repo "$R" --draft --prerelease \
+            --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          gh release upload "$TAG" assets/* --clobber --repo "$R"
+          gh release download "$TAG" --repo "$R" --dir check --pattern west.yml --pattern SHA256SUMS
           (cd check && sha256sum -c SHA256SUMS)
           gh release edit "$TAG" --repo "$R" --draft=false

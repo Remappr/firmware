@@ -3,8 +3,9 @@ name: hardware
 # Every hardware scenario in app/*/sample.yaml, build only, through sysbuild
 # (MCUboot + flash map), then the size and symbol gates. One job for two
 # callers: ci.yml runs it by hand (before a release, after touching a board, a
-# shield, a snippet or Kconfig) and release.yml / beta.yml run it to make the
-# images a release carries (RELEASING.md).
+# shield, a snippet or Kconfig) and release.yml / beta.yml run it as the
+# release gate: releases are source only, so its images stay workflow artifacts
+# (bench builds, dev keys) and never become release assets (RELEASING.md).
 #
 # --disable-warnings-as-errors only stops twister forcing -Werror onto the
 # MCUboot image (SB_CONFIG_COMPILER_WARNINGS_AS_ERRORS), which `west build`

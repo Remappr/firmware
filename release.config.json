@@ -5,7 +5,7 @@
     "bump-minor-pre-major": true,
     "draft": true,
     "force-tag-creation": true,
-    "bootstrap-sha": "a97ddd4d0d0b822ad683ee1be31563809974a05c",
+    "bootstrap-sha": "ae05f07494d3dc9e4c58fccc32ce8cca3d29dbbb",
     "packages": {
         ".": {
             "extra-files": ["app/remappr/VERSION"]

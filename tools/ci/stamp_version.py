@@ -2,12 +2,15 @@
 """Make a release build report the version its tag names.
 
 Usage: stamp_version.py <version> <VERSION file>
+       stamp_version.py --check [<version>] <VERSION file>
 
 <version> is the tag without the v: X.Y.Z or X.Y.Z-beta.N / X.Y.Z-rc.N.
 Stable: VERSION must already say X.Y.Z (release-please wrote it) with an empty
 EXTRAVERSION, else exit 1, so a tag and an image that disagree never ship.
 Pre-release: VERSION is rewritten in place (CI checkout only) to X.Y.Z with
 EXTRAVERSION = beta.N, which Zephyr reports as X.Y.Z-beta.N.
+--check writes nothing: VERSION must be a stable X.Y.Z (equal to <version>
+when given), else exit 1. tools/ci/release.sh runs it before a release.
 """
 
 import re
@@ -47,15 +50,23 @@ def stamp(text, version):
 
 
 def main():
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    check = args[:1] == ["--check"]
+    if check:
+        args = args[1:]
+    if len(args) != 2 and not (check and len(args) == 1):
         sys.exit(__doc__)
-    version, path = sys.argv[1:]
+    path = args[-1]
     with open(path) as f:
         text = f.read()
+    version = args[0] if len(args) == 2 else ".".join(read_field(text, f) for f in FIELDS)
     try:
         out = stamp(text, version)
     except ValueError as e:
         sys.exit(f"stamp_version: {e}")
+    if check:
+        print(f"{path}: {version} ok")
+        return
     with open(path, "w") as f:
         f.write(out)
     print(f"{path}: {version}")
