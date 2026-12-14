@@ -1,0 +1,12 @@
+# Remappr part adapter for Zephyr's gpio-qdec.
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_QDEC_ADAPTER
+	bool
+	default y if INPUT_GPIO_QDEC && REMAPPR
+	select REMAPPR_PART_ADAPTERS
+	select REMAPPR_PART
+	help
+	  Every gpio-qdec rotary encoder as an ENCODER part
+	  (drivers/input/qdec/remappr_qdec_adapter.c), so a personality names an
+	  encoder by the device its input comes from.

@@ -2,7 +2,7 @@
 /*
  * Remappr sliders — what a slider's position does.
  *
- * Each `remappr,slider` node is an input device (drivers/input/remappr_slider.c)
+ * Each `remappr,slider` node is an input device (drivers/input/slider/remappr_slider.c)
  * and a SLIDER part; this service applies its 0..255 position. The meaning is
  * the config's TBL_SLIDER (slider part design §4b), resolved by the image's
  * binding hook (the keyboard hands it to its engine). A slider no TBL_SLIDER

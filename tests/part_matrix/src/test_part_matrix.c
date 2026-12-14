@@ -1,5 +1,5 @@
 /*
- * The keyboard matrix as a part (drivers/input/remappr_kbd_matrix_adapter.c):
+ * The keyboard matrix as a part (drivers/input/kbd_matrix/remappr_kbd_matrix_adapter.c):
  * two remappr,kbd-matrix nodes register two MATRIX parts, each settles with its
  * devicetree scan timing as its defaults, and the personality's set / reset
  * reach the right driver instance.

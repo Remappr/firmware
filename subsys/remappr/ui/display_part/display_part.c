@@ -1,4 +1,4 @@
-// Pattern check: Adapter (Tier 1) — extended — registers any Zephyr display driver under the part registry, as drivers/input/remappr_qdec_adapter.c does for gpio-qdec; own settings via a Dispatch Map (Tier 0).
+// Pattern check: Adapter (Tier 1) — extended — registers any Zephyr display driver under the part registry, as drivers/input/qdec/remappr_qdec_adapter.c does for gpio-qdec; own settings via a Dispatch Map (Tier 0).
 /*
  * Remappr display parts (display part design §2): one DISPLAY part per panel,
  * each with its own canvas, brightness, inversion and rotation.

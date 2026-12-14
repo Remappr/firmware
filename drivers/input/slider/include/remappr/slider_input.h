@@ -1,13 +1,13 @@
 // Pattern check: no GoF pattern (-) — rejected — plain driver API header of a Zephyr input device; the part adapter over it is the Adapter.
 /*
- * Remappr analog slider — input driver (drivers/input/remappr_slider.c).
+ * Remappr analog slider — input driver (drivers/input/slider/remappr_slider.c).
  *
  * One Zephyr input device per `remappr,slider` node: it reads the wiper's ADC
  * channel every read period, maps the raw count over the slider's travel
  * (calibrated ends, inverted or not) to 0..255 and reports each change past
  * the deadband as REMAPPR_SLIDER_ABS_CODE. What a position means is the
  * consumer's (the keyboard's slider bindings, or the node's devicetree
- * `function`); the part adapter (drivers/input/remappr_slider_adapter.c) puts
+ * `function`); the part adapter (drivers/input/slider/remappr_slider_adapter.c) puts
  * the calls below under the part registry.
  *
  * SPDX-License-Identifier: Apache-2.0

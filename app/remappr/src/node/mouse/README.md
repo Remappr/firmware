@@ -64,5 +64,5 @@ Proven on an nRF52840 DK (2026-10-13), over USB and over the 2.4 GHz radio:
 configs pushed directly and through the dongle, the motion settings and button
 map checked with motion injected from the input shell, live DPI kept across a
 reboot. Since then it runs a real PAW3395 sensor through our own driver
-(`drivers/input/remappr_paw3395.c`, measured on a printed base), with its
+(`drivers/input/paw3395/remappr_paw3395.c`, measured on a printed base), with its
 settings in the PART namespace and battery reporting.

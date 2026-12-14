@@ -10,4 +10,4 @@ config REMAPPR_PAW3395
 	  operating-mode register sequences as step tables, a sequencer that
 	  hands the driver one bus action at a time, the motion burst decode
 	  and the resolution code. No bus and no kernel (native_sim
-	  unit-tested); drivers/input/remappr_paw3395.c performs the actions.
+	  unit-tested); drivers/input/paw3395/remappr_paw3395.c performs the actions.

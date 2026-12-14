@@ -57,7 +57,7 @@
 
 /* Hardware that has its own devicetree node: the node being enabled is the
  * fact (docs/input-layout-joystick-plan.md §1). A stock gpio-qdec is not
- * listed: it is always an ENCODER part (drivers/input/remappr_qdec_adapter.c),
+ * listed: it is always an ENCODER part (drivers/input/qdec/remappr_qdec_adapter.c),
  * and remappr_caps_runtime(), which every consumer reads, takes
  * CAP_ENCODERS from the registered parts. Status LEDs and displays are parts
  * of classes that map to no capability there, so their nodes are the fact. */

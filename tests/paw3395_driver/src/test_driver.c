@@ -1,5 +1,5 @@
 /*
- * PAW3395 input driver on native_sim (drivers/input/remappr_paw3395.c): a fake
+ * PAW3395 input driver on native_sim (drivers/input/paw3395/remappr_paw3395.c): a fake
  * sensor, bound to the DT node as a spi-emul emulator, answers the driver
  * from a banked register file. It misreads its product ID once (the driver
  * must retry), sets the 0x6C poll on the third read, serves a staged motion
