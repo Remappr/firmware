@@ -31,9 +31,9 @@ kbd=(-b promicro_nrf52840/nrf52840/uf2 "$repo/app/remappr")
 kbd_args=(-DFILE_SUFFIX=keyboard -Dremappr_SHIELD=nrf52840_test)
 # Mouse and joystick: the shared device runtime wires auth for them too.
 mouse=(-b nrf52840dk/nrf52840 "$repo/app/remappr")
-mouse_args=(-DFILE_SUFFIX=mouse)
+mouse_args=(-DFILE_SUFFIX=mouse -Dremappr_EXTRA_DTC_OVERLAY_FILE="$repo/tests/rigs/mouse/nrf52840dk.overlay")
 joy=(-b nrf52840dk/nrf52840 "$repo/app/remappr")
-joy_args=(-DFILE_SUFFIX=joystick)
+joy_args=(-DFILE_SUFFIX=joystick -Dremappr_EXTRA_DTC_OVERLAY_FILE="$repo/tests/rigs/joystick/nrf52840dk.overlay")
 # U5A5: MCUboot with an RSA-2048 signature, for the key checks.
 u5=(-b nucleo_u5a5zj_q "$repo/app/remappr")
 u5_args=(-DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_proto_matrix)

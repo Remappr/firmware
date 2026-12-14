@@ -1,8 +1,9 @@
 /*
  * Bench fixture for the §N4c follower &syscontrol forward (PR #123).
  *
- * The board overlay binds this follower's single position to `&consumer
- * RC_VOL_UP` (the consumer-forward proof); this swaps it for `&syscontrol
+ * The follower rig (tests/rigs/node_bus/nucleo_u575zi_q_follower.overlay, pass
+ * it first) binds this follower's single position to `&consumer RC_VOL_UP`
+ * (the consumer-forward proof); this swaps it for `&syscontrol
  * RSC_WAKE` so the new REMAPPR_INPUT_SYSCTRL (0x4) node-bus wire kind is what
  * travels upstream to the coordinator.
  *
