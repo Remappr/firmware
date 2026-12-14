@@ -1,0 +1,41 @@
+# Remappr GPIO keyboard matrix driver and its part adapter.
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_KBD_MATRIX
+	bool "Remappr GPIO keyboard matrix (runtime diode-direction)"
+	default y
+	depends on DT_HAS_REMAPPR_KBD_MATRIX_ENABLED
+	depends on GPIO
+	depends on INPUT
+	select REMAPPR_PART_ADAPTERS
+	help
+	  Polled GPIO keyboard matrix driver that reads `diode-direction` at runtime
+	  (col2row | row2col) and reports logical (row, col) events into a child
+	  input-keymap, so the keymap is authored once regardless of scan direction.
+	  Auto-enabled when a node with compatible "remappr,kbd-matrix" is present.
+
+if REMAPPR_KBD_MATRIX
+
+config REMAPPR_KBD_MATRIX_WORKQ_STACK_SIZE
+	int "Matrix scan work queue stack size"
+	default 1280
+	help
+	  The scan runs on its own work queue. With synchronous input the
+	  application's input callbacks run on it too, so size it for them.
+
+config REMAPPR_KBD_MATRIX_WORKQ_PRIORITY
+	int "Matrix scan work queue thread priority"
+	default -1
+	help
+	  Cooperative, like the system workqueue the scan used to share, so the
+	  application threads never delay a scan; the radio and BLE stacks run
+	  above it.
+
+endif # REMAPPR_KBD_MATRIX
+
+config REMAPPR_KBD_MATRIX_ADAPTER
+	def_bool REMAPPR_KBD_MATRIX && REMAPPR_PART
+	help
+	  The matrix's part adapter (drivers/input/kbd_matrix/remappr_kbd_matrix_adapter.c):
+	  its scan period and debounce under the generic part registry, so the
+	  keyboard personality drives every matrix through the part API.

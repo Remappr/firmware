@@ -1,0 +1,29 @@
+# Remappr part adapter for Zephyr's analog-axis.
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_ANALOG_AXIS_ADAPTER
+	bool
+	default y if INPUT_ANALOG_AXIS && REMAPPR
+	select REMAPPR_PART_ADAPTERS
+	select REMAPPR_PART
+	select REMAPPR_PART_RESULTS
+	select REMAPPR_JOYSTICK
+	help
+	  Every analog-axis node as an AXES part
+	  (drivers/input/analog_axis/remappr_analog_axis_adapter.c): its children are the
+	  part's channels, each with its own calibration (a part procedure,
+	  kept per unit), invert, radial pairing, curve and deadzones (part
+	  settings). Any personality reads the shaped values through
+	  <remappr/part_axes.h>.
+
+config REMAPPR_ANALOG_AXIS_ACTIVITY_PCT
+	int "Stick movement that counts as activity (% of an input's range)"
+	default 3
+	range 1 50
+	depends on REMAPPR_ANALOG_AXIS_ADAPTER && REMAPPR_POWER
+	help
+	  An untouched stick reports ADC noise, which must not keep a battery
+	  device awake: the power service ignores the axes' own events, and
+	  the adapter reports activity only when an input moves more than
+	  this share of its calibrated range (or its noise filter, if wider)
+	  from where it last did.

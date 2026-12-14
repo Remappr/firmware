@@ -1,5 +1,5 @@
 /*
- * Analog axes as an AXES part (drivers/input/remappr_analog_axis_adapter.c,
+ * Analog axes as an AXES part (drivers/input/analog_axis/remappr_analog_axis_adapter.c,
  * docs/part-wire-v1.md): one analog-axis node on the emulated ADC is one part
  * with two channels. Its shaping is PER_CHANNEL settings, layered default →
  * an older table's entries → TBL_PART → live; its calibration is a

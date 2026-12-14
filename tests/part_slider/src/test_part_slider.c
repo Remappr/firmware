@@ -1,5 +1,5 @@
 /*
- * The analog slider as a SLIDER part (drivers/input/remappr_slider.c +
+ * The analog slider as a SLIDER part (drivers/input/slider/remappr_slider.c +
  * remappr_slider_adapter.c): one remappr,slider node on the emulated ADC is
  * one input device reporting 0..255 and one part with its read period, invert
  * and deadband, a two-phase calibration (the travel's ends, then the rest's

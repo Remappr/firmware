@@ -4,7 +4,7 @@
  * Zephyr side of <remappr/part.h>. Every hardware addon plugs in here the same
  * way: driver + adapter + binding, nothing else.
  *
- * A part adapter (drivers/<kind>/remappr_<part>_adapter.c) registers one entry
+ * A part adapter (drivers/<kind>/<part>/remappr_<part>_adapter.c) registers one entry
  * per instance with REMAPPR_PART_DEFINE: the descriptor (its tables), the
  * driver device, the hooks below that map registry ids onto the driver's own
  * calls, and the board's remappr,setting-defaults. Nothing else names a part.

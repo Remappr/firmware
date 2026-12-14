@@ -3,7 +3,7 @@
  * Remappr slider service (see remappr/slider.h) — applies each slider's
  * position.
  *
- * Each `remappr,slider` node is an input device (drivers/input/remappr_slider.c)
+ * Each `remappr,slider` node is an input device (drivers/input/slider/remappr_slider.c)
  * that reports its position 0..255. The input callback only latches the newest
  * position; remappr_slider_poll() applies it from the thread that owns the
  * state a slider changes (the keyboard run loop), so a slider never races that

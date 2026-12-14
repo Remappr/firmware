@@ -1,0 +1,104 @@
+# PixArt PAW3395 driver, its part adapter and bench shell.
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_PAW3395_INPUT
+	bool "PixArt PAW3395 optical motion sensor"
+	default y
+	depends on DT_HAS_PIXART_PAW3395_ENABLED
+	depends on REMAPPR
+	depends on INPUT
+	select SPI
+	select REMAPPR_PAW3395
+	select REMAPPR_PART_ADAPTERS
+	help
+	  SPI driver for the PixArt PAW3395 (docs/paw3395-driver-plan.md):
+	  loads the datasheet power-up setting in the background, then reports
+	  relative motion from MOTION-pin level interrupts, at most once per
+	  report period. Auto-enabled when a node with compatible
+	  "pixart,paw3395" is present.
+
+config REMAPPR_PAW3395_INPUT_PERIOD_US
+	int "PAW3395 motion read period at boot (us)"
+	default 1000
+	range 125 1000000
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Motion is read at most once per this period until the app sets its
+	  report period with remappr_paw3395_set_period_us(). 1000 us matches
+	  a 1 kHz report rate.
+
+config REMAPPR_PAW3395_WORKQ_STACK_SIZE
+	int "PAW3395 work queue stack size"
+	default 1536
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Motion reads (up to one a report period, 1 kHz by default), the
+	  power-up sequence and the periodic checks run on the driver's own
+	  work queue, so they never sit behind (or hold up) the system
+	  workqueue. With synchronous input the application's input callbacks
+	  run on it too, so size it for them.
+
+config REMAPPR_PAW3395_WORKQ_PRIORITY
+	int "PAW3395 work queue thread priority"
+	default -1
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Cooperative, like the system workqueue the reads used to share, so
+	  the application threads never delay a motion read; the radio and BLE
+	  stacks run above it.
+
+config REMAPPR_PAW3395_MOTION_REGISTERS
+	bool "PAW3395: read motion register by register"
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Read motion with the datasheet's register procedure (§8.2 Motion:
+	  Motion, then Delta_X_L/H and Delta_Y_L/H, then the frame readings)
+	  instead of the motion burst (§5.7). Slower; for bring-up and for
+	  buses that cannot hold the burst. The aided lift calibration still
+	  takes bursts (it needs SQUAL2).
+
+config REMAPPR_PAW3395_DIAG_MS
+	int "PAW3395: log a motion read this often (ms, 0 = off)"
+	default 0
+	range 0 60000
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Bench diagnostic: every this many milliseconds take a motion read
+	  and log it at info level: run/rest mode, motion and lift bits,
+	  Observation, SQUAL (and the feature count), RawData_Sum (and the
+	  average pixel), the maximum and minimum pixel and the shutter. Its
+	  motion is reported like any other.
+
+config REMAPPR_PAW3395_HEALTH_S
+	int "PAW3395: Chip_Observation health check period (s, 0 = off)"
+	default 0
+	range 0 3600
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Every this many seconds clear Chip_Observation, wait Tdly_obs (the
+	  Rest3 period plus 10 %) and read it (§8.2). Anything but 0xB7 or
+	  0xBF - the datasheet's sign of an ESD or EFT/B upset - reloads the
+	  sensor from its power-up sequence with the settings in force.
+
+config REMAPPR_PAW3395_ADAPTER
+	def_bool REMAPPR_PAW3395_INPUT && REMAPPR_PART
+	select REMAPPR_PART_RESULTS
+	help
+	  The PAW3395's part adapter (drivers/input/paw3395/remappr_paw3395_adapter.c):
+	  its settings, lift calibration and readings under the generic
+	  part registry (docs/sensor-settings-plan.md), so the app and the JSON
+	  config reach them by registry id.
+
+config REMAPPR_PAW3395_SHELL
+	bool "PAW3395: bench shell commands"
+	depends on REMAPPR_PAW3395_INPUT && SHELL
+	help
+	  "paw3395 ..." shell commands over every setting and procedure of
+	  <remappr/paw3395.h>: IDs and counters, a fresh sample, the health
+	  check, resolution, mode, lift, angle snap and tune, mounting, AWAKE,
+	  rest timings, shutdown and wake, a RawData frame, the lift cut-off
+	  calibration and raw register access.
+
+	  Off unless asked for (tests/hil/mouse/shell.conf turns it on): an
+	  image that has a shell for something else does not get raw register
+	  access to the sensor with it.
