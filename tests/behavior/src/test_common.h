@@ -5,7 +5,7 @@
  * previous report so byte-exact trace-replay assertions stay clean) into a
  * global ring, and offers small builders + accessors used across suites.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_TEST_BEHAVIOR_COMMON_H_

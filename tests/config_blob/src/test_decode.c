@@ -3,7 +3,7 @@
  * structs, and the final gate rejects out-of-range references, oversized
  * counts, missing required tables and unsupported table versions (§21).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "blob_builder.h"

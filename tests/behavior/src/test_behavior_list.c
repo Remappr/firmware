@@ -2,7 +2,7 @@
  * GET_BEHAVIORS body (remappr/behavior_info.h): the built behaviors in ID
  * order, what the keymap uses, the outputs each one misses, and paging.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

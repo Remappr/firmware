@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 #
 # Zephyr includes this file early (module_ext_root in zephyr/module.yml), before
 # the devicetree stage, because keymap overlays include the generated tokens.

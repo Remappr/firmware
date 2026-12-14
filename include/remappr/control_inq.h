@@ -10,7 +10,7 @@
  * buffer. Only the wire-out side (HID report vs GATT notify) and the connection
  * ownership differ, and those stay in each transport.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CONTROL_INQ_H_

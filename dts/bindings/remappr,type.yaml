@@ -1,7 +1,7 @@
 # Type-string composite action (keymap-dsl §5.2-D): type a literal on press.
 # Lowers to a macro (BH_MACRO) — the firmware expands `text` into per-glyph TAP
 # steps (with a Shift PRESS/RELEASE around shifted glyphs) at boot.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: |
   Types `text` as a sequence of keystrokes when the key is pressed. Referenced

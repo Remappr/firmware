@@ -14,7 +14,7 @@
  * (dts/bindings/remappr,macro.yaml, remappr,type.yaml, remappr,multitap.yaml,
  * remappr,modswap.yaml), so the devicetree output does not change.
  *
- * Included by behavior-tokens.dtsi. SPDX-License-Identifier: Apache-2.0
+ * Included by behavior-tokens.dtsi. SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BEHAVIOR_HELPERS_H_

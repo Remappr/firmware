@@ -2,7 +2,7 @@
  * Remappr keycodes (keymap-dsl §5.3) — the RK_* namespace for `&key` and the
  * keycode parameter of every action.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  *
  * Values ARE the USB HID Usage Table codes (Keyboard/Keypad page 0x07,
  * https://usb.org/sites/default/files/hut1_7.pdf) — identical to the HID usages

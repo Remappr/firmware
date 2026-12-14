@@ -4,5 +4,5 @@
  * file it would take app.overlay, declare the HID interfaces and turn the USB
  * keyboard on. This file exists so that it does not; it is empty on purpose.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */

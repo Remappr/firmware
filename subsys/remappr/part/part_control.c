@@ -7,7 +7,7 @@
  * Every op settles the part first if it can; one that is not up yet answers
  * -EAGAIN (ERR_STATE).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

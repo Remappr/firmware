@@ -21,7 +21,7 @@
  * it is exercised on uart_emul in CI and on the cluster simulator over
  * native-pty-uart.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_NODE_BUS_H_

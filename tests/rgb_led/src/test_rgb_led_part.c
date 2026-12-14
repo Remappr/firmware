@@ -4,7 +4,7 @@
  * power level. No hardware is bound here, so this checks the part's contract;
  * the output itself is HW-checked on the rig.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

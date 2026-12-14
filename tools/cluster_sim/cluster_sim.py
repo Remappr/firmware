@@ -27,7 +27,7 @@ Binaries are supplied out-of-band (paths are environment-specific)::
 
     cluster_sim.py topo.json --bin main=/path/main.exe --bin kbd=/path/node.exe
 
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """
 
 import argparse

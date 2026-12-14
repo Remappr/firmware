@@ -11,7 +11,7 @@
  * callback. Coprocessor->main frames are injected straight into handle_frame
  * through a CONFIG_ZTEST test seam, so no rx thread / DATA_READY GPIO is needed.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

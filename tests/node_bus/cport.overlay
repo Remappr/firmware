@@ -3,7 +3,7 @@
  * remappr,cluster-port binding (device model §8.2) instead of the older
  * remappr,node-bus-port: the suite must behave identically.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 &nb_port0 {

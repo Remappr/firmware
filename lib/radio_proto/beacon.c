@@ -2,7 +2,7 @@
  * Sync-beacon codec (§15/§16): hop map + per-device ACK bitmap + epoch clock.
  * Plaintext by design — see the header's trust note.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/radio_proto.h>

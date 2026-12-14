@@ -16,7 +16,7 @@
  *   D6  (P1.07)        d-pad right     -> hat
  *   Buttons 1-4 on the DK              -> A, B, X, Y (buttons 1-4)
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <dt-bindings/remappr/input_layout.h>

@@ -3,7 +3,7 @@
  * (architecture plan §7, M10). See lib/ui/include/remappr/rgb.h. Pure C, integer
  * only, deterministic across MCUs so a cluster renders one effect in phase.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/rgb.h>

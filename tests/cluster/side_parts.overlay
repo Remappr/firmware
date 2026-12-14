@@ -2,7 +2,7 @@
  * Side-gated parts (§5.2, D7 part 4): one deferred device per side, started
  * by the first side this half runs.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 / {

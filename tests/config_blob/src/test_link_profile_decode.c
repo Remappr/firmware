@@ -5,7 +5,7 @@
  * table rejects out-of-range / dependency-violating overrides, and that the
  * decoder maps a built blob to the effective knobs.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 // With the base overlay: a stock gpio-qdec encoder, a status LED and a display
 // part, the nodes a generated shield carries. The LED and the display are
 // inferred from their nodes; the encoder is not (its cap comes from its

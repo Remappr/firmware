@@ -8,7 +8,7 @@
 # Each scenario wires its nodes over host PTYs and exits non-zero when the
 # end-to-end check fails; this script stops at the first failure.
 #
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 set -euo pipefail
 
 out=${1:?usage: cluster_sim.sh <twister output dir>}

@@ -22,7 +22,7 @@
  * reaches its rails still reads 0..255; a 4-byte result from before the rest
  * phase loads with no floor. Asleep the slider stops reading.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #define DT_DRV_COMPAT remappr_slider

@@ -13,7 +13,7 @@
  * No `remappr,haptic` actuator is present, so the service is envelope-only;
  * remappr_haptic_current_amplitude() still reflects the sampled envelope.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

@@ -4,7 +4,7 @@
  * GET_DIAGNOSTICS control verb serializes. Every source is optional and every
  * kernel-feature read degrades to "invalid" rather than failing.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/diagnostics_svc.h>

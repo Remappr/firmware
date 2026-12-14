@@ -4,7 +4,7 @@
  * §5 cluster roster — pure serde + table ops (see node_roster.h for the wire
  * layout and the one-model/two-transports design note).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

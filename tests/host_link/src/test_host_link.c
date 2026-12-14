@@ -6,7 +6,7 @@
  * key on the outgoing sink, the settled bitmap fans out verbatim, media keys
  * follow the active link, and the priority order matches the §6 election ranking.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

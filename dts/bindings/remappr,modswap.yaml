@@ -1,6 +1,6 @@
 # Mod-swap (mod-morph) composite action (keymap-dsl §5.2-D / §5.5): pick a
 # variant by held modifiers. Engine BH_MOD_MORPH; the two variants fill subs[].
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: |
   When the key is pressed with `mods` held, emit `swapped`; otherwise `normal`.

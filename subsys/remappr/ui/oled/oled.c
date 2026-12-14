@@ -8,7 +8,7 @@
  * a quarter of the panel each, on every display. A node without a display (or
  * native_sim) latches the text and draws nothing.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

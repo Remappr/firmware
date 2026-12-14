@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """GET_LATENCY reply decode and the firmware's percentile rule (§11.1)."""
 
 import struct

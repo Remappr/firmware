@@ -5,7 +5,7 @@
  * stopping the rest. Exercises lib/role_mgr + subsys/role_mgr + module_mgr
  * end-to-end on native_sim with synthetic modules.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/role_mgr_svc.h>

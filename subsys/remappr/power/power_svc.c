@@ -9,7 +9,7 @@
  * OFF is system off (power_off.c), entered only when something can wake the
  * device from it; otherwise the deepest level is SLEEP.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/input/input.h>

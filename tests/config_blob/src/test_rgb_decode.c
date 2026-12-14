@@ -3,7 +3,7 @@
  * remappr_rgb_keymap, the per_layer flag is honored, an absent/disabled table
  * leaves per-key RGB off, and the final gate rejects oversized maps (§21).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "blob_builder.h"

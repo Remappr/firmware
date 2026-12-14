@@ -4,7 +4,7 @@
  * config store and a real behavior engine, read-back, rollback, version guard,
  * and error paths. Proves runtime remap without reflash.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/function.h>

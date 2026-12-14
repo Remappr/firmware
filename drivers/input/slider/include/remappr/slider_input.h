@@ -10,7 +10,7 @@
  * `function`); the part adapter (drivers/input/slider/remappr_slider_adapter.c) puts
  * the calls below under the part registry.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_SLIDER_INPUT_H_

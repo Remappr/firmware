@@ -4,7 +4,7 @@
  * constants, the records it carries, and the ops the cluster service fills.
  * Frozen at ns_version 1; append only.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CLUSTER_NS_H_

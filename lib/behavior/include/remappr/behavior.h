@@ -21,7 +21,7 @@
  * the report callback with the current state. The caller serializes it via
  * lib/hid_report (remappr_kbd_build_boot / _nkro) and submits it to USB/radio.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BEHAVIOR_H_

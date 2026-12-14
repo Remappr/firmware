@@ -3,7 +3,7 @@
  * validator can be exercised without the (not-yet-built) TypeScript compiler.
  * Mirrors the wire layout documented in lib/config_blob/keymap_decode.c.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_TEST_BLOB_BUILDER_H_

@@ -20,7 +20,7 @@
  * (no real flash). subsys/remappr/config_store provides the Zephyr flash_map
  * backend on device.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CONFIG_STORE_H_

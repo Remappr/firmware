@@ -9,7 +9,7 @@
  * / expire_pending(). The loop is single-threaded and owns the hub, so no locking
  * is involved (radio_crypto.h rule).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_DONGLE_INTERNAL_H_

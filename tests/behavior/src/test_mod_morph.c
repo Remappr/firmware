@@ -4,7 +4,7 @@
  * the unmorphed/morphed branches, optional trigger-mod suppression, and release
  * cleanup. Powers grave-escape / space-cadet style keys.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

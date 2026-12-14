@@ -3,7 +3,7 @@
  * shared framing pipeline (see lib/node_proto/include/remappr/node_proto.h, §12). Pure C, every
  * field read/written by hand (never a struct cast), fully bounds-checked.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/node_proto.h>

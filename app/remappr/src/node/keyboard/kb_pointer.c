@@ -18,7 +18,7 @@
  * pointer action resolves identically on either, so it needs no position
  * semantics); the coordinator applies it here as if it were local.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

@@ -10,7 +10,7 @@
  * With macro_default_wait_ms = 0 the player runs the whole sequence inside the
  * press, so these cases need no ticks.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

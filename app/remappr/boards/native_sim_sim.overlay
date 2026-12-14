@@ -6,7 +6,7 @@
  * child), a leaf uses port_up (faces the parent), a relay uses both. Unconnected
  * ports simply idle-retry their HELLO.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 / {

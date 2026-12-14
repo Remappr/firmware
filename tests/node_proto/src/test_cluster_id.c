@@ -3,7 +3,7 @@
  * §5.1 cluster id: adopt precedence, the build lock, boot resolution, and the
  * §9.4 UID hash (lib/node_proto/cluster_id.c, subsys/remappr/node_uid/include/remappr/node_uid.h).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

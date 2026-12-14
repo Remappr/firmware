@@ -4,7 +4,7 @@
  * node lists them (dts/bindings/remappr,fw-route.yaml), how the running image
  * reboots into one, and the FW_GET_INFO record list that reports them.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BOOTLOADER_H_

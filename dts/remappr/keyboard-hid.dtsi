@@ -6,7 +6,7 @@
  *
  * The order is the USB interface order: the boot keyboard is IF0.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 / {

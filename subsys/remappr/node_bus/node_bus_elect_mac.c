@@ -24,7 +24,7 @@
  * different type. The body already carries the election epoch, so a stale-epoch
  * replay is rejected by the FSM's own epoch compare after the tag clears.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

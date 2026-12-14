@@ -19,7 +19,7 @@
  * On boards without the HID path (e.g. native_sim, which has no USB
  * controller), this compiles down to the boot log only.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: Dispatch Map (Tier 0) — applied — resolved gamepad action kinds index a const route table (button, hat, axis hold), as app/mouse does
 

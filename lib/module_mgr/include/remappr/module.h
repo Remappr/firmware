@@ -14,7 +14,7 @@
  * Unconditional, ordered HAL bring-up keeps using SYS_INIT; this contract is for
  * services the role/personality selects at runtime.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_MODULE_H_

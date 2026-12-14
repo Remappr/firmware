@@ -4,7 +4,7 @@
  * auto: the elected half runs the mini-hub, the other its device link. Apply
  * with esb_peer.conf.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 / {

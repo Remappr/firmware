@@ -4,7 +4,7 @@
  * table keeps the defaults; the final gate rejects a bad hat, a seventh or
  * repeated input, an entry out of range and a truncated frame (§21).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases for the TBL_JOYSTICK decoder, no abstraction
 

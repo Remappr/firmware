@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 # The node runtime's one main(), then the function the preset picks.
 target_sources(app PRIVATE main.c)

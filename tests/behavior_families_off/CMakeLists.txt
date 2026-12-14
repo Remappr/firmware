@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 #
 # A keyboard built without any optional behavior family (lib/behavior/Kconfig):
 # the push check refuses every family's behaviors and tables while the keymap

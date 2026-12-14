@@ -5,7 +5,7 @@
  * releases, the beacon's ACK bitmap and pairing flag, abuse-driven link
  * drop, and unbond. native_sim, PSA via mbedTLS.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

@@ -1,7 +1,7 @@
 # Joystick image options (preset `joystick`, docs/plans/input-layout-joystick-plan.md
 # §4), sourced by app/remappr/Kconfig.
 #
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 # Its own USB identity (the shared usbd core defaults to the keyboard's).
 if REMAPPR_USBD

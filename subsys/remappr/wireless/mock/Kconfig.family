@@ -1,6 +1,6 @@
 # Mock / "none" wireless family — the native_sim loopback PHY template.
 # Sourced from subsys/remappr/wireless/Kconfig.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 # Relocated here from subsys/remappr/radio_link/Kconfig. Not tied to a vendor:
 # it is the loopback template a new backend copies (docs/dev/adding-a-radio-

@@ -10,7 +10,7 @@
  * `static inline` keeps each definition private to its translation unit (no link
  * collision) and exempt from -Wunused-function when a TU uses only some of them.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BYTE_ORDER_H_

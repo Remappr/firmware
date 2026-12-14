@@ -4,7 +4,7 @@
  * No Zephyr dependency: the subsys/remappr/cluster glue owns settings, the strap
  * pin and minting; this file owns the rules, so they are unit-tested on their own.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CLUSTER_ID_H_

@@ -3,7 +3,7 @@
  * (a release evicts the newest queued press to make room), and force-resolve
  * of a pending decision on overflow so nothing strands. Drops are counted.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

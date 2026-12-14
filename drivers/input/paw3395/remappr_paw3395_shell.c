@@ -4,7 +4,7 @@
  * (<remappr/paw3395.h>): every setting and procedure of the datasheet, from a
  * serial console. Talks to the first pixart,paw3395 node.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

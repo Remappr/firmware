@@ -3,7 +3,7 @@
  * keyboard_node screens: the active layer as a value a display page can show
  * (display part design §3.1, REMAPPR_SCREEN_SRC_ACTIVE_LAYER).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

@@ -4,7 +4,7 @@
  * tap, via the §43.3 sub-behavior invocation primitive. Covers single/double/
  * over-count taps, window timeout, and interrupt-by-other-key resolution.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

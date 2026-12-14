@@ -10,7 +10,7 @@
  * lets service() emit the due work. Core actions fan out to the backend
  * (TX/retune), the settings-backed bond store, and the ready flag.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/app_loop.h> /* wake the run loop for a control frame */

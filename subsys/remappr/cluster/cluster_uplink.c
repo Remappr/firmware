@@ -17,7 +17,7 @@
  * (CONFIG_REMAPPR_CLUSTER_FWD_MOUSE, D5) and is ready only under a parent that
  * advertises cap 13 (MOTION), so under any other the mouse types alone.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

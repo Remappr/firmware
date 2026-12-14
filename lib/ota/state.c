@@ -8,7 +8,7 @@
  * never silently corrupts the displayed progress (§36). The explicit error
  * path is remappr_ota_fail().
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/ota.h>

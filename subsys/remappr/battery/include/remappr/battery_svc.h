@@ -14,7 +14,7 @@
  * The part (class BATTERY) carries the settings (low %, report period, show
  * on device) and the metrics (level, mV, charging).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BATTERY_SVC_H_

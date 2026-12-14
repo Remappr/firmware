@@ -16,7 +16,7 @@
  * the pins the chip maps to a line, one pin per line); and whether output
  * levels survive off (nRF yes, STM32 shutdown no), which a key matrix needs.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_OFF_WAKE_H_

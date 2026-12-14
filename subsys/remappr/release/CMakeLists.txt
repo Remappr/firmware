@@ -1,5 +1,5 @@
 # Remappr release build profile: configure-time checks (audit 2026-11 track F).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 #
 # Runs in the application image when CONFIG_REMAPPR_RELEASE=y (the
 # remappr-release snippet). It adds no sources. It stops a release build that

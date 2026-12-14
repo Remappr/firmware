@@ -9,7 +9,7 @@
  * `static` in their own TU. All state is in the caller-owned struct
  * remappr_link (see <remappr/radio_link.h>) — no file-scope statics.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_RADIO_LINK_INTERNAL_H_

@@ -9,7 +9,7 @@
  * and the §G safe-boot button; a factory-fresh device needs no window (it has no
  * bond to protect). Injected-clock so it is unit-tested on native_sim.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/control_auth.h>

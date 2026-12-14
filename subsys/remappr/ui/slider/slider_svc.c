@@ -12,7 +12,7 @@
  * cluster coordinator also takes its mode-A followers' slider moves
  * (remappr_slider_remote), placed above its own sliders.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #define DT_DRV_COMPAT remappr_slider

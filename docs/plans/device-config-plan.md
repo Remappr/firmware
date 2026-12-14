@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception -->
 # Device config for the mouse, dongle and radio coprocessor — plan v0.1
 
 Status: **approved 2026-10-12. Step 1 (the dongle) and step 2 (the radio

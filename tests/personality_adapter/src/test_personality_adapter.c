@@ -6,7 +6,7 @@
  * descriptor — and that a personality which cannot emit a kind drops it (the
  * route sink is never called). The keyboard bitmap path is untouched.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/personality_adapter.h>

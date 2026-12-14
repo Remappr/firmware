@@ -21,7 +21,7 @@
  *     -Dremappr_EXTRA_CONF_FILE=$HIL/oled_enc.conf \
  *     -Dremappr_EXTRA_DTC_OVERLAY_FILE=$HIL/oled_enc_nucleo_u5a5zj_q.overlay
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/input/input-event-codes.h>

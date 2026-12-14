@@ -18,7 +18,7 @@
  * usart3 rx 28 / tx 29. Channels 0..3 are distinct per stream and free in this
  * standalone sim-preset build (no RGB/SPI contends for GPDMA1 here).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/dma/stm32_dma.h>

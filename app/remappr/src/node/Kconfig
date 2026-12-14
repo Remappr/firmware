@@ -1,7 +1,7 @@
 # The node runtime (docs/plans/universal-device-model.md §3.1): one main() for every
 # input device image; the preset picks its function. Sourced by app/remappr/Kconfig.
 #
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 choice REMAPPR_NODE_FUNCTION
 	prompt "What this node is"

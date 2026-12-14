@@ -5,7 +5,7 @@
  * own capture emulator on the bus at runtime (spi_emul_register), so the child
  * needs no driver of its own.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 #include <zephyr/dt-bindings/gpio/gpio.h>
 

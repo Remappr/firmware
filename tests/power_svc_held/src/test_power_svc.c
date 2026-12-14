@@ -3,7 +3,7 @@
  * clock (idle 20 ms, sleep 60 ms here, prj.conf), and the level it applies is
  * what remappr_power_svc_level() reports.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/input/input.h>

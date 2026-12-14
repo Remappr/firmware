@@ -7,7 +7,7 @@
  * control layer sizes chunks to the flash write-block (§18), so flash_area
  * writes stay aligned. Reads and erases have no such constraint.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/config_store.h>

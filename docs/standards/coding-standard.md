@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception -->
 # Remappr coding standard
 
 This codifies the de-facto style already in the tree. It is descriptive, not a new
@@ -31,7 +31,7 @@ Zephyr/Linux-kernel style, encoded in `.clang-format`:
   brace on the same line.
 - 100-column limit. Continuation indent is 8.
 - Pointer binds to the name: `struct remappr_engine *engine`.
-- One SPDX line per source file: `SPDX-License-Identifier: Apache-2.0`.
+- One SPDX line per source file: `SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception`.
 
 Format only changed lines (`git clang-format`). **No tree-wide reformats.**
 

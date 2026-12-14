@@ -4,7 +4,7 @@
  * fuel-gauge backend (no Kconfig lines), and remappr_battery_read() takes the
  * gauge's state of charge and voltage.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/drivers/emul.h>

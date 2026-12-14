@@ -11,7 +11,7 @@
  * the token `kind`s are REMAPPR_PLACE_* (dt-bindings/remappr/layout.h) and the
  * action `type`s are RBH_* == enum remappr_behavior_type.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_KEYMAP_PARSE_H_

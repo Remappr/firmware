@@ -9,7 +9,7 @@
  * (fuel gauge or ADC divider) is devicetree-selected per the universal
  * config-driven mandate — no hardcoded pins.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BATTERY_H_

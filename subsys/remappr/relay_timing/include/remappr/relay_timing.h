@@ -8,7 +8,7 @@
  * CONFIG_REMAPPR_RELAY_TIMING (off in release images); without it every call
  * below is an inline no-op, so call sites need no #if.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_RELAY_TIMING_H_

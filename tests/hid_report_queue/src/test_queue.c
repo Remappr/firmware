@@ -7,7 +7,7 @@
  * The test report is [key, sum]: reports with the same key merge by adding
  * their sums, as mouse motion does under the same buttons.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases for one header-only queue
 

@@ -8,7 +8,7 @@
  * Event frames reuse the USB tag/header layout so the host decodes one format
  * on every transport.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/ble_control.h>

@@ -17,7 +17,7 @@
  * Call everything from the thread that serves the control plane (the
  * personality's loop), as the part subsystem does.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_PART_AXES_H_

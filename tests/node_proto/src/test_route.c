@@ -2,7 +2,7 @@
  * ROUTE_UPDATE serde (§11/§12): the short-ID allocation request/grant payloads
  * round-trip byte-exactly, and decode rejects bad kinds / wrong lengths.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

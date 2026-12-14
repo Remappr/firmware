@@ -15,7 +15,7 @@
 # KB_EXTRA_DTC (more ;-separated .conf / overlay files for the keyboard image,
 # e.g. tests/hil/power/bench_off*).
 #
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 set -euo pipefail
 
 HIL=$(cd "$(dirname "$0")" && pwd)

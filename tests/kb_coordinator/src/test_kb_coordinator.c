@@ -3,7 +3,7 @@
  * Control record carries the one usage it holds (0 on release). The last press
  * owns the channel, and only its owner's release clears the host.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

@@ -4,7 +4,7 @@
  * tapping term types mods+usage. Paired with flavor TAP_PREFERRED so interrupts
  * (fast typing) never shift — only the term decides.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

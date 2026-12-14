@@ -16,7 +16,7 @@
  * ways). The glue owns the link's roles, which the election does not move:
  * either half may coordinate over either role (§8.5).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

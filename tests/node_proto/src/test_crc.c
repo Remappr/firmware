@@ -3,7 +3,7 @@
  * bit-for-bit identical to Zephyr's crc8_ccitt()/crc16_ccitt(), so a frame
  * sealed by this lib and one sealed by the on-target Zephyr build agree (§12).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

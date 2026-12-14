@@ -14,7 +14,7 @@
  * samples it on a work-queue tick and writes the GPIO; the tick runs only
  * while some LED blinks or flashes, and a reported fact restarts it.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_STATUS_LED_H_

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Firmware update packages (docs/plans/firmware-update-plan.md, "Release package").
 
   fwpkg.py pack <build root> <dest dir> [--manifest-key PEM]

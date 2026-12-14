@@ -7,7 +7,7 @@
  * loop polls) calls remappr_app_loop_wake(). Without CONFIG_REMAPPR_APP_LOOP the
  * wake is a no-op, so producers call it unconditionally.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_APP_LOOP_H_

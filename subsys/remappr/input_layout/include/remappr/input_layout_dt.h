@@ -3,7 +3,7 @@
  * §2): the board's `remappr,input-layout` node as a const table, built at
  * compile time (no RAM).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip one accessor over a build-time table, no abstraction
 #ifndef REMAPPR_INPUT_LAYOUT_DT_H_

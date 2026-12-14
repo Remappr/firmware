@@ -24,7 +24,7 @@
  *   D8  PF12 RESET (reset)     -->  controller nRESET
  *   GND / 3V3                       common ground / supply
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/gpio/gpio.h>

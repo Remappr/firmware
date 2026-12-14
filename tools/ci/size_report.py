@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Per-preset ROM/RAM table from a twister run.
 
     twister -T app --all --build-only --enable-size-report -O twister-hw

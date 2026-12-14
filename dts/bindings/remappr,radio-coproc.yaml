@@ -1,5 +1,5 @@
 # Remappr radio coprocessor host-link control lines (§14, M7.5c).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: |
   Control-line node for the radio coprocessor's side of the SPI link v2. The

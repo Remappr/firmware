@@ -6,7 +6,7 @@
  * the active personality requests it; apps never start it by hand
  * (remappr_modules_start()).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/module_mgr.h>

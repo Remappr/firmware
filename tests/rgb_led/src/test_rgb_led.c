@@ -13,7 +13,7 @@
  * No `remappr,led-strip` is chosen on native_sim, so the service is state-only;
  * the per-pixel render math is covered by lib/ui/feedback/rgb's own tests.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

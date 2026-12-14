@@ -4,7 +4,7 @@
  * output for fixed inputs. These bytes are the ABI: a change here is a wire
  * break. The CRC bytes are independently proven Zephyr-compatible by test_crc.c.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_TEST_GOLDEN_FRAMES_H_

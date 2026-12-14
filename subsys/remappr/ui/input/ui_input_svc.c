@@ -5,7 +5,7 @@
  * that the app's engine thread drains; an optional, DT-gated ADC poller samples
  * a slider through the pure normalizer. See subsys/remappr/ui/include/remappr/ui_input_svc.h.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

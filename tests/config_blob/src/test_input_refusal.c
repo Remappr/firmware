@@ -7,7 +7,7 @@
  * and remappr_config_sliders_check with a count of 0. Its store gate runs the
  * same checks with the encoders it can bind.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases over the encoder/slider refusal, no abstraction
 

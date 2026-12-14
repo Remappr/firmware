@@ -3,7 +3,7 @@
  * fields decode, clear fields read zero, 0 means "never", out-of-range values
  * are refused, and the timeouts fall back to the defaults field by field.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 // pattern-check: skip ztest cases, one assertion group per behavior

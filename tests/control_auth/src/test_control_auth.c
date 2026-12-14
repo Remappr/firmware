@@ -5,7 +5,7 @@
  * bond mismatch, possession failure (right bond, wrong private key), tamper,
  * replay, and out-of-order calls. PSA-backed on native_sim.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/control_auth.h>

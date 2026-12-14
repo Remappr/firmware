@@ -4,7 +4,7 @@
  * sensor registry, whatever the part. Without such a sensor every call does
  * nothing and the report loop scales in software as before.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip Facade extended — three-call header over the generic sensor registry
 

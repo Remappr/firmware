@@ -12,7 +12,7 @@
  * diagnostics paths. Without CONFIG_REMAPPR_CONFIG_STORE_FLASH the load is a
  * stub.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/devicetree.h>

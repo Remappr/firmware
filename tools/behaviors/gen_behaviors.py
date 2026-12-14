@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Generate the firmware's behavior mirrors from behaviors/<name>/behavior.yaml.
 
 Each behavior is one folder. The build runs this before devicetree (see

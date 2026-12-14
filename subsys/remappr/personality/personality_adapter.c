@@ -5,7 +5,7 @@
  * app's route sink. Zero Zephyr dependency — native_sim-tested. See
  * subsys/remappr/personality/include/remappr/personality_adapter.h.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/personality_adapter.h>

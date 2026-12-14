@@ -11,7 +11,7 @@
  * own settings key and survives a COMMIT, so changing a button in the app does
  * not reset it.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: Strategy (Tier 1) — extended — fills struct remappr_control_rate_ops, the wired-handler idiom app/mouse already uses for remappr_control_mouse_ops.
 

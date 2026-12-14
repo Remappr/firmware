@@ -5,7 +5,7 @@
  * routes to the sticky-mod path so &sk LSHIFT behaves exactly like a sticky
  * modifier.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

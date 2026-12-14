@@ -3,7 +3,7 @@
  * 17-byte HID encoding, counted holds, the hat from held cardinals and the
  * default action of an unbound button. Pure, native_sim-tested.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases over the pure joystick lib, no abstraction
 

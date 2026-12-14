@@ -2,7 +2,7 @@
  * native_sim DT for the encoder part suite: two gpio-qdec encoders reporting
  * the SAME axis code, as the board generator writes them by default.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 #include <zephyr/dt-bindings/gpio/gpio.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>

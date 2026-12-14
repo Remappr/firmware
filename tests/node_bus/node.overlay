@@ -2,7 +2,7 @@
  * "node" (child) scenario: the single port faces the parent/main, so mark it
  * upstream — this is the port remappr_node_bus_submit_input() routes out of.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 &nb_port0 {

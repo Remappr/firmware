@@ -2,7 +2,7 @@
  * Remappr role manager glue — resolve a declared personality against the board's
  * capabilities, then drive the link-time module registry (§5/§29, Phase D).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/role_mgr_svc.h>

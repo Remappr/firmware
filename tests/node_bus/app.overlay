@@ -4,7 +4,7 @@
  * the firmware's TX (uart_emul_get_tx_data). The "node" scenario layers
  * node.overlay on top to flip the port to upstream.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 / {

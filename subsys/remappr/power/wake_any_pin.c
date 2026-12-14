@@ -2,7 +2,7 @@
  * Wake backend for chips whose GPIO level interrupt wakes them from system
  * off on any pin, with pin levels kept through it (nRF: the pin's SENSE).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/drivers/hwinfo.h>

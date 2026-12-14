@@ -3,7 +3,7 @@
  * native_sim overlay's remappr,input-layout node comes back as a table, with
  * defaults (pivot, position, shape) filled and disabled children dropped.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest assertions over the devicetree table glue, no abstraction
 

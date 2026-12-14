@@ -2,7 +2,7 @@
  * Status LED service test fixture: three LEDs on the emulated GPIO controller,
  * one per function under test. The service is enabled by these nodes alone.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 / {

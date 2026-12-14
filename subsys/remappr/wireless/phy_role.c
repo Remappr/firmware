@@ -6,7 +6,7 @@
  * Every backend call checks REMAPPR_PHY_OWNS() first (radio_phy.h), and a role
  * change stops the radio, so the new role starts from a clean init().
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

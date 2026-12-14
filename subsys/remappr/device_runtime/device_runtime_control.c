@@ -6,7 +6,7 @@
  * control core; with CONFIG_REMAPPR_CONTROL_AUTH the one §19 session is shared
  * by all of them and guarded per transport.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

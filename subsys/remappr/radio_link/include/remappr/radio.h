@@ -13,7 +13,7 @@
  * decision core underneath is unit-tested on native_sim against the real
  * dongle hub.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_RADIO_H_

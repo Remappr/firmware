@@ -6,7 +6,7 @@
  * Everything here runs on the report loop (main.c): init, the control poll and
  * the COMMIT it may carry, so the settings need no locking.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_MOUSE_CONFIG_H_

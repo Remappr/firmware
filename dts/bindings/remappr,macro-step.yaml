@@ -2,7 +2,7 @@
 # inside a macro node's `steps`. Unlike a bare &key step (which always taps),
 # these carry an explicit op so a macro can hold or release a modifier, or pause.
 # param0 = the HID usage (TAP / PRESS / RELEASE) or the delay in ms (WAIT).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: |
   One step of a macro sequence with an explicit op (enum remappr_macro_op):

@@ -16,7 +16,7 @@
  * and hands it over once. Not thread-safe: call everything from the thread
  * that owns the state a COMMIT changes.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_DEVICE_RUNTIME_H_

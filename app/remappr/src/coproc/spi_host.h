@@ -3,7 +3,7 @@
  * Bridges the framed SPI transport (to the main MCU) and the local 2.4 GHz
  * link stack (remappr/radio.h). See spi_host.c.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_COPROC_SPI_HOST_H_

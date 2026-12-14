@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """The verbs control_cli covers since the later audit (L2.5)."""
 
 from __future__ import annotations

@@ -4,7 +4,7 @@
  * §5.1, §5.2): this node's cluster id and side. The rules live in the pure core
  * (lib/node_proto/include/remappr/cluster_id.h); this service persists the id and reads the strap.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CLUSTER_H_

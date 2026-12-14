@@ -16,7 +16,7 @@
  *   - the beacon carries epoch µs, re-zeroed at a period boundary long
  *     before 2^32 (devices re-anchor on every beacon, so the jump is free).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "dongle.h"

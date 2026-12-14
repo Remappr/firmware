@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 #
 # The power service (subsys/remappr/power): the idle clock on the system work
 # queue, the listeners, external power and the config's TBL_POWER. Two images:

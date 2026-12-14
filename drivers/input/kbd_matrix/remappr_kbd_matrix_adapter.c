@@ -12,7 +12,7 @@
  * devicetree poll-period-ms / debounce-*-ms are the values the part settles
  * with (its defaults).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #define DT_DRV_COMPAT remappr_kbd_matrix

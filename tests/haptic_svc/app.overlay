@@ -5,7 +5,7 @@
  * present, so the service runs envelope-only (amplitude still sampled, PWM push
  * skipped); the PWM math is exercised by lib/ui/feedback/haptic's own tests.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 / {

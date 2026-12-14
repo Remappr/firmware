@@ -13,7 +13,7 @@
  * and skews every timer, so re-arm the calibration right after the clock
  * driver's PRE_KERNEL_1 init.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/init.h>

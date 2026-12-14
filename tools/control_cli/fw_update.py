@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Host update core (docs/plans/firmware-update-plan.md, phases 2 and 3).
 
   prepare  read FW_GET_INFO, pick the route (level A remappr-slot before a

@@ -9,7 +9,7 @@
  * Pure logic, injected time (native_sim-tested). The service that owns the
  * timer and applies a level to the parts and the radio is subsys/remappr/power.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_POWER_H_

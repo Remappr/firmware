@@ -1,5 +1,5 @@
 # Remappr battery service (sleep / wake design, phase 3).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_BATTERY_SVC
 	bool "Remappr battery service (sampler, listeners, battery part)"

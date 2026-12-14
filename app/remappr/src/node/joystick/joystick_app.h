@@ -13,7 +13,7 @@
  * Everything runs on the report loop: init, the control poll and the COMMIT it
  * may carry, so nothing here needs locking.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: no GoF pattern (-) — rejected — module-function header for the joystick image, mirroring app/mouse/src/mouse_config.h
 

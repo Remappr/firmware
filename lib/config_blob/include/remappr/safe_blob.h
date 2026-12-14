@@ -15,7 +15,7 @@
  * the test decodes it through the same final gate the real config takes
  * (validate → decode_keymap → budget) to guarantee the recovery image is sound.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_SAFE_BLOB_H_

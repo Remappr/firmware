@@ -12,7 +12,7 @@
 # y-selected NRFX_GPPI with unmet HAS_NRFX.) Set the family in a real board's
 # .conf — never in a shared prj.conf.
 #
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 choice REMAPPR_WIRELESS_MCU_FAMILY
 	prompt "Wireless MCU family"

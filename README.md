@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception -->
 # Remappr Firmware
 
 Remappr is one modular firmware platform for many kinds of input devices:
@@ -144,4 +144,5 @@ Workspace setup details, CLion presets and the PR gate are in
 
 ## License
 
-Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+`GPL-3.0-or-later WITH GPL-3.0-linking-exception` — see [LICENSE](LICENSE),
+[LICENSE-EXCEPTION](LICENSE-EXCEPTION), and [NOTICE](NOTICE).

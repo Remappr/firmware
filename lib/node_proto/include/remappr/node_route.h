@@ -26,7 +26,7 @@
  * RELEASE is append-only: firmware that predates it fails the kind check and
  * drops the frame, exactly as before (the id then stays allocated).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_NODE_ROUTE_H_

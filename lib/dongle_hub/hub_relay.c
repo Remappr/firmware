@@ -6,7 +6,7 @@
  * navigability; the shared pipe predicate is hub_pipe_valid() in
  * hub_internal.h. No file-scope state — everything lives in struct remappr_hub.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/battery.h> /* REMAPPR_BATTERY_FLAG_CHARGING */

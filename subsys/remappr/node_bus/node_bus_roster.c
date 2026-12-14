@@ -14,7 +14,7 @@
  * glue uses to push the live role byte up the 2.4 GHz link
  * (REMAPPR_RADIO_REPORT_ROLE) so the dongle's §5.9 roster tracks handovers.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

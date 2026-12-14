@@ -1,5 +1,5 @@
 # Remappr DISPLAY_DATA codec (architecture plan §7, M10c).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_DISPLAY
 	bool "Remappr DISPLAY_DATA codec"

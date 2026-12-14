@@ -3,7 +3,7 @@
  * the stored page shows, values pushed by the host and read by the screens,
  * and the clock drawn from the host time in every format.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 // pattern-check: skip ztest cases, one assertion group per behavior

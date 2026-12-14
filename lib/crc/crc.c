@@ -4,7 +4,7 @@
  * by this pure-C lib and one CRC'd by the on-target Zephyr build are identical
  * on the wire. No kernel dependency, so it is unit-tested on native_sim.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/crc.h>

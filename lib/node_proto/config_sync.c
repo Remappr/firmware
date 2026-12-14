@@ -4,7 +4,7 @@
  * reassembly. Blob validation is delegated to lib/config_blob; this file only
  * moves bytes. Unit-tested/fuzzed on native_sim.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

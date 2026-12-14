@@ -2,7 +2,7 @@
  * Remappr behavior package API: what a behaviors/<name>/<name>.c may use. The
  * engine includes each package into its own translation unit.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BEHAVIOR_API_H_

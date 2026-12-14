@@ -8,7 +8,7 @@
  * post-UCH bytes reassemble to the original inner stream; oversized non-universal
  * input is rejected; malformed input and send failures are reported.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

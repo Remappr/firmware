@@ -4,7 +4,7 @@
  * wire layout, bounds). Pure C, native_sim — the curve and codec are the
  * "testable now" half; the devicetree measurement backend is bench-gated.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <dt-bindings/remappr/sensor.h>

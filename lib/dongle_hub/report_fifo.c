@@ -3,7 +3,7 @@
  * (lib/dongle_hub/include/remappr/dongle_report_fifo.h). Pure logic, unit-tested on
  * native_sim (tests/dongle_hub).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/dongle_report_fifo.h>

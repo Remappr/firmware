@@ -5,7 +5,7 @@
  * remappr_boot_run() with the function's ops and runs the loop, feeding the
  * watchdog and calling the function's step once per pass.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_APP_NODE_H_

@@ -9,7 +9,7 @@
  * vertical or horizontal tiling, bit order, colour bytes per pixel), applying
  * the rotation and inversion there, so every driver gets them.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CANVAS_H_

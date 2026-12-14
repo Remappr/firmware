@@ -1,5 +1,5 @@
 # pattern-check: skip pytest cases over fake twister output, no production logic
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """The CI size budget and symbol-absence gates fail what they must.
 
 Run: python3 -m pytest tools/ci/tests

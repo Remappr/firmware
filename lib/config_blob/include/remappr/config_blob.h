@@ -17,7 +17,7 @@
  *
  * All multi-byte integers are little-endian.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CONFIG_BLOB_H_

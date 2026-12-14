@@ -28,7 +28,7 @@
  * radio driver calls, fill the caps with your radio's numbers, keep the vtable
  * + REMAPPR_PHY_ASSERT_CAPS, add a Kconfig choice entry + a CMake _ifdef line.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 #include <remappr/radio_phy.h>
 #include <remappr/radio_proto.h>

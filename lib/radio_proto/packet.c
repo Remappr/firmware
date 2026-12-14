@@ -3,7 +3,7 @@
  * checked, no allocation. MIC bytes are laid out zeroed here and filled by
  * the §17 session layer (M7.2).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/radio_proto.h>

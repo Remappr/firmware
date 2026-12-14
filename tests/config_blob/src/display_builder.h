@@ -2,7 +2,7 @@
  * Test helper: a TBL_DISPLAY table (include/remappr/screen.h layout) inside a
  * blob built with blob_builder.h. Shared by tests/config_blob and tests/screen.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_TEST_DISPLAY_BUILDER_H_

@@ -14,7 +14,7 @@
  * exchange uses; a sample goes out through remappr_radio_beacon_time(), the
  * call node_bus_esb.c reads.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/app_loop.h>

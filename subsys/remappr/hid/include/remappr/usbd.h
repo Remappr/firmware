@@ -1,7 +1,7 @@
 /*
  * Remappr USB device bring-up (usbd / device_next) — shared by the keyboard
  * HID interface and the dongle's composite HID set.
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_USBD_H_

@@ -29,7 +29,7 @@
  *                                    coordinator's active config, so a member
  *                                    adopts only what a MAC'd roster names (§5.5)
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_NODE_ROSTER_H_

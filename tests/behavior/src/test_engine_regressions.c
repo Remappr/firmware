@@ -14,7 +14,7 @@
  *     out-of-range layer targets are ignored
  *   - a unicode key pressed mid-playback does not rewrite the playing steps
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

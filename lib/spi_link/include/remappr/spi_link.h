@@ -25,7 +25,7 @@
  * specs, little-endian, written/read field-by-field. Structs are NEVER cast or
  * memcpy'd to the wire. Decoded views point back into the caller's buffer.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_SPI_LINK_H_

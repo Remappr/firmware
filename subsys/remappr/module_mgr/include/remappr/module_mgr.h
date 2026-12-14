@@ -6,7 +6,7 @@
  * remappr_module_mgr_run() walks them. The decision/drive logic itself is the
  * pure remappr_module_apply_array() from <remappr/module.h>.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_MODULE_MGR_H_

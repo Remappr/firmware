@@ -2,7 +2,7 @@
  * Capability registry tests (§4): the pure bitmask model and the caps-aware
  * blob validator (a TBL_RGB blob needs REMAPPR_CAP_RGB on the board).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "blob_builder.h"

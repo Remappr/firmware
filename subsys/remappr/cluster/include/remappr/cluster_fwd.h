@@ -9,7 +9,7 @@
  * the run loop (remappr_cluster_fwd_retry). Every call is on the run-loop
  * thread, except remappr_cluster_fwd_reset (any thread).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CLUSTER_FWD_H_

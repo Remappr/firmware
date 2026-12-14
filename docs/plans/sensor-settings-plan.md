@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception -->
 # Sensor settings, generic — plan v1
 
 Status: **approved 2026-10-16 with every recommended ruling (§9); step 1, the

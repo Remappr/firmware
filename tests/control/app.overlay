@@ -3,7 +3,7 @@
  * entry): FW_GET_INFO lists it, ENTER_BOOTLOADER refuses it (phase 1a). And a
  * build identity, as board-gen writes it (phase 1c).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/fw-update/nordic-open-dfu.dtsi>

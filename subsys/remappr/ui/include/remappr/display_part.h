@@ -9,7 +9,7 @@
  * settings 0x70-0x72) and its "In sleep" dimming. What it shows is the
  * consumer's: draw between remappr_display_begin() and remappr_display_end().
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_DISPLAY_PART_H_

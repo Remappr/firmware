@@ -28,7 +28,7 @@
  * never had any. A unit taken back to firmware from before the part id
  * keys writes index keys again, and this firmware does not look for them.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

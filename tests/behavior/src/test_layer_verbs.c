@@ -4,7 +4,7 @@
  * current top layer until re-pressed), &setbasesaved (set the base layer and
  * fire the persist callback). One 2-layer keymap; L1 pos1 = B, L0 pos1 = A.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

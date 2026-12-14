@@ -10,7 +10,7 @@
  * new "boot": it wipes or keeps the flash and opens the store with a fresh
  * descriptor.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

@@ -23,7 +23,7 @@
  * receive time}) and no frame; otherwise the hub's next radio_proto frame
  * follows, or nothing (a bare RESUME).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_PEER_LINK_H_

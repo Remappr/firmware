@@ -8,7 +8,7 @@
  * of the two tests fails.
  *
  * Do not edit by hand — re-capture from the TS test's locked golden array.
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 unsigned char golden_canonical[] = {
   0x52, 0x4d, 0x42, 0x43, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,

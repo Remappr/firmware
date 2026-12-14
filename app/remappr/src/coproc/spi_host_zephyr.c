@@ -21,7 +21,7 @@
  * priority. The deaf window is narrowed instead by the core deferring frame
  * dispatch off this thread.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "spi_host_backend.h"

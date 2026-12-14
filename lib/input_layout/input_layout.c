@@ -2,7 +2,7 @@
  * Remappr input layout — the GET_INPUT_LAYOUT pager and the table source
  * (docs/plans/input-layout-joystick-plan.md §2). Pure C, native_sim-tested.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: Strategy (Tier 1) — extended — remappr_input_table_ops is one implementation of the ops seam the control core pages through
 

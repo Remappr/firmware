@@ -9,7 +9,7 @@
  * effect-driven lighting sink (engine_lighting_action) stays with the behavior
  * sinks; this is just the config-blob -> per-key-map path.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

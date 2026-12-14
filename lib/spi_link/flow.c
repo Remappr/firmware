@@ -3,7 +3,7 @@
  * version handshake and the per-class credit accounting that sits on top of
  * the frame codec. Pure C; see lib/spi_link/include/remappr/spi_link.h.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/spi_link.h>

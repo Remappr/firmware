@@ -3,7 +3,7 @@
  * INPUT lossy drop-oldest with a sticky counter, ring wraparound, and the
  * accessor/edge contracts.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

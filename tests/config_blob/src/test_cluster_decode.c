@@ -5,7 +5,7 @@
  * table declares no cluster, and the §21 final gate rejects a pool overflow or a
  * truncated frame.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "blob_builder.h"

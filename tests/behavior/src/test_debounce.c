@@ -3,7 +3,7 @@
  * press reports immediately; a release is held back for the release window and
  * cancelled if the key bounces back down inside it.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

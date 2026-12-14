@@ -3,7 +3,7 @@
  * §3): what the DEVICE actions on a mouse button do to the DPI. Pure C, no
  * Zephyr; see lib/mouse/include/remappr/mouse.h.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: Dispatch Map (Tier 0) — applied — DEVICE action codes map to per-code handlers in a const table indexed by the code
 

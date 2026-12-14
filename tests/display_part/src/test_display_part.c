@@ -2,7 +2,7 @@
  * Display parts (display part design §2): one DISPLAY part per panel, each
  * with its size (GET_IO), brightness / invert / rotation and its own canvas.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/device.h>

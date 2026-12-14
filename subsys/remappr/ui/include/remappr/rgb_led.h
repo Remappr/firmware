@@ -16,7 +16,7 @@
  * still runs and latches the synced state; only the hardware push is skipped, so
  * the path stays unit-testable.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_RGB_LED_H_

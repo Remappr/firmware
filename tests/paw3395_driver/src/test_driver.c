@@ -8,7 +8,7 @@
  * the RawData grab and the lift calibration. Checks the boot setup, motion
  * events, lift, pacing, every run-time setting and every procedure.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases plus a fake sensor emulator for one driver
 

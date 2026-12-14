@@ -5,7 +5,7 @@
  * yields a REMAPPR_BH_NONE no-op, and the final gate rejects an out-of-range
  * output index (§21), an over-cap count, or a truncated record.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "blob_builder.h"

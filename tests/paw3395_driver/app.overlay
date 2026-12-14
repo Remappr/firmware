@@ -3,7 +3,7 @@
  * pixart,paw3395 node. MOTION, NRESET and chip select are gpio-emul pins; the
  * suite binds its fake sensor to the node as an emulator.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 #include <zephyr/dt-bindings/gpio/gpio.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>

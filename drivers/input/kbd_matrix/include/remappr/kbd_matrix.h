@@ -7,7 +7,7 @@
  * blob can tune the scan without a reflash (the devicetree values are only the
  * boot defaults, and a 0 restores them).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_KBD_MATRIX_H_

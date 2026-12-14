@@ -5,7 +5,7 @@
  * feed rx_rb and clear tx_busy once the frame in flight has left, and the core
  * reaches them only through nb_uart_ops.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

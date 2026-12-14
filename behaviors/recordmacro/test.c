@@ -1,7 +1,7 @@
 /*
  * &recordmacro: a press starts recording into a slot and the next stops it.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "package_test.h"

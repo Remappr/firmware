@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """relay_auth_cli and control_auth_cli on the shared link."""
 
 from __future__ import annotations

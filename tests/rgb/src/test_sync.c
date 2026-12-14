@@ -2,7 +2,7 @@
  * RGB_SYNC wire codec (§7, M10): round-trip, golden byte layout (FROZEN),
  * unknown-effect rejection, fuzz.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

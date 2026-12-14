@@ -6,7 +6,7 @@
  * REMAPPR_FLASHMAP=nucleo_u575zi_q. The node-bus follower wiring is the
  * node_bus rig (../node_bus/nucleo_u575zi_q_follower.overlay).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 /* No pointer interface on this board only: the OTG FS controller declares

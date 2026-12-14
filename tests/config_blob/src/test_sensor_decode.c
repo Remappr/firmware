@@ -5,7 +5,7 @@
  * than the caller holds (§21). Fitting the entries to the sensors present is
  * the sensor subsystem's check (tests/part_settings).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases for the TBL_SENSOR decoder, no abstraction
 

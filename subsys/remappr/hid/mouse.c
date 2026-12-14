@@ -11,7 +11,7 @@
  * a few wait behind it (subsys/remappr/hid/include/remappr/hid_report_queue.h), and motion that
  * waits adds up into the newest waiting report so no delta is lost.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/usbd.h>

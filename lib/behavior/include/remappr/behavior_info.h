@@ -10,7 +10,7 @@
  * Names are empty for a behavior the image lacks, and for every behavior when
  * CONFIG_REMAPPR_BEHAVIOR_NAMES is off.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BEHAVIOR_INFO_H_

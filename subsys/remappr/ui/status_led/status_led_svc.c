@@ -10,7 +10,7 @@
  * every level holds (solid, dark) it stops, and reporting a fact starts it
  * again.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #define DT_DRV_COMPAT remappr_status_led

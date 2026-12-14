@@ -14,7 +14,7 @@
  * Plain state behind a spinlock: the caller does the USB submit, so the queue
  * runs on native_sim.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_HID_REPORT_QUEUE_H_

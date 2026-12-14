@@ -1,5 +1,5 @@
 # Remappr release build profile (audit 2026-11 track F).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_RELEASE
 	bool "Release build profile"

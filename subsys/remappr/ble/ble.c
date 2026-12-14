@@ -14,7 +14,7 @@
  * general-discoverable (open pairing). Keyboard input rides HID-over-GATT as the
  * shared 8-byte boot report (hid_report codec), identical to the USB path.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/ble.h>

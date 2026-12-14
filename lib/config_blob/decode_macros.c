@@ -6,7 +6,7 @@
  * be read back. Split out of keymap_decode.c; the cross-TU entry point is
  * kmd_decode_macros() in keymap_decode_internal.h.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/config_blob.h>

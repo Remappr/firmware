@@ -4,7 +4,7 @@
  * setting (off by default). Asleep, the LEDs set to off go dark and the ones
  * set to on keep showing their function; awake, all follow their function.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/drivers/gpio.h>

@@ -1,6 +1,6 @@
 /*
  * Remappr keyboard HID report codec — pure C (see lib/hid_report/include/remappr/hid_report.h).
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/hid_report.h>

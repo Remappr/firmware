@@ -18,7 +18,7 @@
  * here; the node-bus thread takes them in through nb_handle_input as if read
  * off the port, so press tracking and the release on departure hold.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

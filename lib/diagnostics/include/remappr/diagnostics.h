@@ -43,7 +43,7 @@
  *   52    4    uptime_s        (seconds since boot)                             [v2]
  *   56        == REMAPPR_DIAG_WIRE_LEN
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_DIAGNOSTICS_H_

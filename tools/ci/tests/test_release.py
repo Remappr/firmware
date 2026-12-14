@@ -1,5 +1,5 @@
 # pattern-check: skip pytest cases over fake VERSION files and twister output, no production logic
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """The release helpers stamp the version and pack the images they must.
 
 Run: python3 -m pytest tools/ci/tests

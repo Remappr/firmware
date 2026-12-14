@@ -6,7 +6,7 @@
  * field, an out-of-range output index, an over-cap count and a short table.
  * remappr_config_sliders_check refuses a slider past the image's count.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases over the TBL_SLIDER decoder, no abstraction
 

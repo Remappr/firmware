@@ -1,5 +1,5 @@
 # Remappr analog slider driver and its part adapter.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_SLIDER
 	bool "Remappr analog slider (ADC wiper) input driver"

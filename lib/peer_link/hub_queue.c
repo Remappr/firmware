@@ -6,7 +6,7 @@
  * until that pipe's next new frame, which proves it arrived; the PHY can hold
  * one payload, so an armed pipe that went silent yields to a pipe with work.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/peer_link.h>

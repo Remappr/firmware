@@ -3,7 +3,7 @@
 # boards/<board>_<preset>.overlay/.conf and sysbuild_<preset>.conf (Zephyr's
 # own suffix lookup). The preset's conf sets REMAPPR_IMAGE_*, which picks the
 # sources below.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 cmake_minimum_required(VERSION 3.20.0)
 

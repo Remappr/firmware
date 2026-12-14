@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception */
 /* The power-off plan's room (remappr/off_wake_room.h): every
  * REMAPPR_OFF_WAKE_ROOM() reservation, gathered into one array per kind.
  * In .noinit: the plan writes each slot before it reads it, so the room

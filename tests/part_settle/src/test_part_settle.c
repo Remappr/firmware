@@ -7,7 +7,7 @@
  * prj.conf sets fast 10 ms x 2, slow from 20 ms doubling to 80 ms, 8 tries.
  * The cases run in name order over one fake part.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases plus a fake part adapter, no abstraction
 

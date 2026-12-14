@@ -4,7 +4,7 @@
  * glue policy. Wire layouts per the header; byte-exact little-endian,
  * field-by-field (§12 rule).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "radio_crypto_internal.h"

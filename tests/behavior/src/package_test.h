@@ -2,7 +2,7 @@
  * Helpers for the test.c in each behavior package: position 0 holds the behavior
  * under test and position 1 a plain X key.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_TEST_PACKAGE_TEST_H_

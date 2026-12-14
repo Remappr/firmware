@@ -19,7 +19,7 @@
  * The store below is pure C with the time passed in (unit-tested); the
  * service around it is subsys/remappr/host_values.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_HOST_VALUES_H_

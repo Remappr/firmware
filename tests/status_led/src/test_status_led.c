@@ -2,7 +2,7 @@
  * Status LED level logic (lib/ui/feedback/status_led): each function's level
  * from its timing, the reported facts and the time, including the u32 wrap.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/status_led.h>

@@ -3,7 +3,7 @@
  * factory bootloader of the nRF52840 Dongle. It enters DFU on a pin reset, so
  * a board enables it with entry-reset-gpios on the GPIO tied to RESET.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 /* Included by a board file and by a generated shield: once only, or the

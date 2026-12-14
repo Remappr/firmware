@@ -4,7 +4,7 @@
  * a macro-lowered composite — its string→steps conversion is covered by the
  * keymap_parse suite, and playback by the macro suite.)
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

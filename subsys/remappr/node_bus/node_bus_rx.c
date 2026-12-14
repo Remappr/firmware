@@ -9,7 +9,7 @@
  * and the COBS deframer that feeds them. Shared state and helpers live in the
  * core TU and are reached via node_bus_internal.h.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

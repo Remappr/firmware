@@ -7,7 +7,7 @@
  * a board without such a sensor keeps software scaling and the
  * remappr,mouse node's range.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/logging/log.h>

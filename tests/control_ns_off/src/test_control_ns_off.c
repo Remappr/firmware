@@ -6,7 +6,7 @@
  * is absent from the capability bits, the feature bits, the personality map and
  * the manifest. tests/control covers the same verbs with every family built in.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/control.h>

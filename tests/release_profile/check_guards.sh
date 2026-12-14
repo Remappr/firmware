@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Negative checks for the remappr-release profile (snippets/remappr-release).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 #
 # Each case configures a release build that breaks one rule of the profile and
 # expects CMake to stop with that rule's message from

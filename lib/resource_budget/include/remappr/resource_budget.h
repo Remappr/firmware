@@ -11,7 +11,7 @@
  * audio buffers) are reserved below but not computed — they need audio + an
  * active radio + a running scheduler to be meaningful.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_RESOURCE_BUDGET_H_

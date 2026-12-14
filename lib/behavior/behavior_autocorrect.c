@@ -21,7 +21,7 @@
  * aware mapping is a later extension; until then a dictionary authored for a
  * different layout simply never matches, rather than mis-correcting.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/behavior.h>

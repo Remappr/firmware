@@ -10,7 +10,7 @@
  * struct initializer AND the compile-time REMAPPR_PHY_ASSERT_CAPS() guard
  * (which cannot read struct members — see radio_phy.h).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 #ifndef REMAPPR_SUBSYS_RADIO_LINK_ESB_PHY_CAPS_H_
 #define REMAPPR_SUBSYS_RADIO_LINK_ESB_PHY_CAPS_H_

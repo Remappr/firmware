@@ -3,7 +3,7 @@
  * after press and release. A latching behavior must clear on a config flush. A
  * behavior the image built out does nothing at all.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

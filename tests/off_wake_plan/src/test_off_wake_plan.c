@@ -4,7 +4,7 @@
  * one pin per line, the board's pick first), with a matrix that needs its
  * drive lines held, strict and partial boards.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases over the pure plan, no abstraction
 

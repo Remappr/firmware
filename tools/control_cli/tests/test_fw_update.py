@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """The host update core (fw_update.py) against a fake remappr-slot device that
 follows subsys/remappr/bootloader/fw_slot.c: resume from the received count,
 gaps refused with the count, APPLY's refusal reason, a reboot into a test

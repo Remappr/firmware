@@ -25,7 +25,7 @@
  * from coproc_spis_backend(), and gate its TU in CMakeLists.txt on a new Kconfig
  * option. No core change is needed.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_COPROC_SPI_HOST_BACKEND_H_

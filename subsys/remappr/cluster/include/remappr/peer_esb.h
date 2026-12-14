@@ -8,7 +8,7 @@
  * device link (subsys/remappr/radio_link). One radio carries both roles, one at a
  * time (remappr_phy_set_role, radio_phy.h).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_PEER_ESB_H_

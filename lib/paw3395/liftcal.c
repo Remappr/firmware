@@ -6,7 +6,7 @@
  * ratio and the brightness say so. Integer averages, as the datasheet's
  * Var_*_Avg; 32-bit sums, as its note asks.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/paw3395_proto.h>

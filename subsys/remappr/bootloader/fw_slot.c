@@ -7,7 +7,7 @@
  * The transfer resumes after a reset: the write progress and the transfer's id
  * are kept in settings, so FW_BEGIN with the same size and id carries on.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

@@ -3,7 +3,7 @@
  * private to subsys/remappr/control: control.c routes a SENSOR inner frame
  * here.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip private one-function header mirroring control_joystick.h
 

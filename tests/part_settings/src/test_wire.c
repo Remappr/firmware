@@ -3,7 +3,7 @@
  * byte-locked goldens the client parses, GET_SENSORS paging, and the 48-byte
  * unsealed-chunk budget every read must fit.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases for lib/parts/settings wire encoders, no abstraction
 

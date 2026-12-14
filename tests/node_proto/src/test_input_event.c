@@ -2,7 +2,7 @@
  * node_proto INPUT_EVENT — byte-exact serialization, the byte-0 bit packing,
  * full frame round-trip, and CRC / framing rejection paths (§12).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

@@ -12,7 +12,7 @@
  * a state, so a waiting one takes newer axes into itself; a button or hat
  * change waits as its own, so a short press still reaches the host.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: no GoF pattern (-) — rejected — USB HID interface mirroring subsys/remappr/hid/mouse.c; ops table is Zephyr's
 

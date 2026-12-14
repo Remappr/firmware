@@ -13,7 +13,7 @@
  * controller (zephyr_udc0) in devicetree, so enable it per board (native_sim
  * has no UDC).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_HID_GAMEPAD_H_

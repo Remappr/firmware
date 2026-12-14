@@ -6,7 +6,7 @@
  * use the model in <remappr/capabilities.h>; this header is the one place that
  * ties a running image to its physical board.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_BOARD_CAPS_H_

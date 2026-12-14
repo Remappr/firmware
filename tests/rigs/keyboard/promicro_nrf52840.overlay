@@ -5,7 +5,7 @@
  * for GPIO use (the USB console is off anyway: the HID device owns the UDC).
  * The board-gen shield does not free them yet, so the scenario passes this.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 &uart0 {

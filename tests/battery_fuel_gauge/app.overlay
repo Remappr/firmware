@@ -2,7 +2,7 @@
  * Fuel-gauge battery fixture: the remappr,battery node points at an emulated
  * SBS gauge (fuel-gauge = <&gauge>), no ADC and no Kconfig lines.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/i2c/i2c.h>

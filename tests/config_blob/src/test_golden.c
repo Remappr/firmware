@@ -5,7 +5,7 @@
  * match that JSON. The client locks the same bytes on its side, so a layout
  * change on either side fails one of the two suites (golden/README.md).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/config_blob.h>

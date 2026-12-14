@@ -2,7 +2,7 @@
 # mandate). THE single source (this overlay now, the JSON->RMBC config blob
 # later) for what each engine position is and where it sits, so no key /
 # position / size / rotation data lives in firmware C.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: |
   Default keymap and physical layout for an input-bearing personality. Position

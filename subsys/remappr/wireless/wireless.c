@@ -8,7 +8,7 @@
  * linked, so there is nothing to dispatch over at runtime. New families extend
  * the ladder — see docs/dev/adding-a-wireless-family.md.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/wireless.h>

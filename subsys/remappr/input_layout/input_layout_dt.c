@@ -4,7 +4,7 @@
  * remappr_input_def table at compile time. The pure table source and pager are
  * in lib/input_layout.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip devicetree-to-const-table glue plus one accessor, no abstraction
 

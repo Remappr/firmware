@@ -3,7 +3,7 @@
  * Remappr control core — the CLUSTER namespace (docs/plans/universal-device-model.md
  * §7.1): this node's cluster identity and members, and the identity verbs.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

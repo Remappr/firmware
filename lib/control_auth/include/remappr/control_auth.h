@@ -19,7 +19,7 @@
  * so it is unit-tested and fuzzed on native_sim. The bond store (NVS), the
  * presence bootstrap, and the control-verb wiring are separate glue layers.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CONTROL_AUTH_H_

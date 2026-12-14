@@ -3,7 +3,7 @@
  * lib/config_blob/include/remappr/config_blob.h). Pure C, fully bounds-checked so it is safe to
  * fuzz on untrusted input (§35).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/config_blob.h>

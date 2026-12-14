@@ -3,7 +3,7 @@
  * golden byte layout (FROZEN), unknown-effect rejection, and the amplitude
  * envelope shape of each effect.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

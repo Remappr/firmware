@@ -13,7 +13,7 @@
  * Like the join FSM (node_proto.h), the FSM is pure: events + an injected
  * now_ms go in, an action bitmask comes out, and the glue performs the actions.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_NODE_ELECTION_H_

@@ -5,7 +5,7 @@
  * with the SPI link (include/remappr/radio_settings.h). Pure C, bounds-checked,
  * unit-tested on native_sim; the node applies the result.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/config_blob.h>

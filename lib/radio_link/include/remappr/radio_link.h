@@ -17,7 +17,7 @@
  * the dongle re-zeroes its epoch long before 2^32 and the device re-anchors
  * on every received beacon, so the math only ever runs near the anchor.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_RADIO_LINK_H_

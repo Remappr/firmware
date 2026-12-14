@@ -1,6 +1,6 @@
 # Nordic nRF wireless family — the ESB PHY backend + folded radio driver knobs.
 # Sourced from subsys/remappr/wireless/Kconfig.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 # PHY-HAL backend binding (relocated here from subsys/remappr/radio_link/Kconfig
 # so the whole Nordic radio config lives in the family folder). Follows the

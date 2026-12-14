@@ -2,7 +2,7 @@
  * lib/peer_link follower: helpers shared by follower.c (lifecycle, handshakes,
  * downlink) and follower_tx.c (queues, frame choice, sweep).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_PEER_LINK_FOLLOWER_INTERNAL_H_

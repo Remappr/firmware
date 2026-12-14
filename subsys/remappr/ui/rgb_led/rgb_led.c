@@ -18,7 +18,7 @@
  * With no device bound (native_sim / headless node) the render math still runs;
  * only the backend push is skipped, keeping the path unit-testable.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

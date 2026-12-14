@@ -23,7 +23,7 @@
  * uptime milestone, NOT merely "transports came up"). force_recovery() latches
  * a flag that makes the next boot enter recovery regardless of the count.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_SAFE_MODE_H_

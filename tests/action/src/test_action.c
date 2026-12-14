@@ -4,7 +4,7 @@
  * collapsing) the frozen HID/mouse/connectivity/lighting outputs, gating per
  * personality, and reserving the gamepad/audio kinds. Pure, native_sim-tested.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/action.h>

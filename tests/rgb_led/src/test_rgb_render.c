@@ -5,7 +5,7 @@
  * parked loop; an animated effect keeps its frame cadence; dark is one black
  * frame.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases plus a counting led-strip test driver
 

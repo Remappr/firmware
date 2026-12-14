@@ -19,7 +19,7 @@
  * share the dongle). A failsafe expiry clears that pipe's contribution and
  * re-emits, so a dead link can never wedge a key (§15).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_DONGLE_HUB_H_

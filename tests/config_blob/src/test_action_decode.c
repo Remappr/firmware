@@ -7,7 +7,7 @@
  * record count that overruns the frame or the caller's pool, and a position-less
  * non-empty table.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "blob_builder.h"

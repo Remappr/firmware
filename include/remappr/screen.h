@@ -25,7 +25,7 @@
  *   CLOCK  source = REMAPPR_SCREEN_CLOCK_* format, the time from the host
  *   RECT   filled, or an outline with REMAPPR_SCREEN_W_FRAME
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_SCREEN_H_

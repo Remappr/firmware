@@ -11,7 +11,7 @@
  * include anywhere) holds them once; control.h and dongle_hub.h alias their
  * domain-named macros to these so there is exactly one literal per value.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip relocating frozen wire literals into one header, no logic
 

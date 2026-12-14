@@ -37,7 +37,7 @@
  *     -DEXTRA_DTC_OVERLAY_FILE="$HIL/tier0_nucleo_u5a5zj_q.overlay;$HIL/tier05_ws2812_nucleo_u5a5zj_q.overlay" \
  *     -DEXTRA_CONF_FILE="$HIL/tier0.conf;$HIL/tier05.conf"
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/led/led.h>

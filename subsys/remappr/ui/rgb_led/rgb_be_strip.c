@@ -3,7 +3,7 @@
  * Drives a WS2812 / APA102-class strip bound via the chosen `remappr,led-strip`
  * devicetree node. Built when REMAPPR_RGB_LED_BACKEND_STRIP is selected.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/device.h>

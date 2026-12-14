@@ -2,7 +2,7 @@
 /*
  * Cluster identity rules (see lib/node_proto/include/remappr/cluster_id.h, §5.1).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/cluster_id.h>

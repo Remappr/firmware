@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Add radio link settings (TBL_RADIO) to a config blob (RMBC).
 
 A keyboard needs its keymap in the same blob, so pass the current config as

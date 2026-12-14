@@ -9,7 +9,7 @@
 # nothing. The seven marked "source" are on in no CI scenario; their names come
 # from the feature's own sources.
 #
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 # Transports and links
 CONFIG_BT                          ^bt_(enable|conn_|gatt_|le_)

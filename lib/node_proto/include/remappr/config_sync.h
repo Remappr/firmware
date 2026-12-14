@@ -14,7 +14,7 @@
  * HEARTBEAT advertises that pair, and a node seeing a newer version pulls
  * CONFIG_SYNC chunks from its upstream parent.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CONFIG_SYNC_H_

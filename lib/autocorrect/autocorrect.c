@@ -8,7 +8,7 @@
  * walks, so a blob that slipped through (or flash rot) can misbehave but cannot
  * read outside the buffer.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/autocorrect.h>

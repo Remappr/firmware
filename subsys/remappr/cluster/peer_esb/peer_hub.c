@@ -17,7 +17,7 @@
  * (remappr_peer_hub_start/stop); the hub is not thread-safe, so every request
  * from another thread (pairing, CTRL) and every radio event is queued to it.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

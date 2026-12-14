@@ -15,7 +15,7 @@
  * on SoCs whose EXTI lines are shared by pin index across ports (e.g. STM32U5,
  * where matrix row interrupts would collide with other peripherals).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #define DT_DRV_COMPAT remappr_kbd_matrix

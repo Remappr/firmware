@@ -4,7 +4,7 @@
  * devicetree scan timing as its defaults, and the personality's set / reset
  * reach the right driver instance.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest cases over the matrix part adapter, no abstraction
 

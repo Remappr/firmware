@@ -11,7 +11,7 @@
  * complement. The coordinator keeps each member's HELLO identity for the
  * CLUSTER namespace's GET_MEMBERS.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <string.h>

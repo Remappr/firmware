@@ -2,7 +2,7 @@
  * Remappr placement-token nodes (keymap-dsl §6) — the labeled markers the
  * KEY()/GAP/KW… macros in <dt-bindings/remappr/layout.h> reference.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  *
  * Every board overlay that uses a `placement` array #includes this once so the
  * &at/&skip/&x/&y/&w/&h/&rot/&rotx/&roty labels resolve. Each token is a

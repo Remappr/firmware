@@ -4,7 +4,7 @@
 # tree (Kconfig.zephyr) at the end — that pulls in the board, SoC and Remappr
 # module symbols exactly as the default root would.
 #
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 choice REMAPPR_IMAGE
 	prompt "Image this build makes"

@@ -5,7 +5,7 @@
  * to the coordinator's downstream port (the U5A5's usart2, PD5 TX / PD6 RX),
  * 3.3 V logic on both ends.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 &uart1 {

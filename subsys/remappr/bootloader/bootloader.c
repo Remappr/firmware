@@ -4,7 +4,7 @@
  * running image reboots into that bootloader (a retained marker, a pin wired to
  * RESET, a jump to a ROM bootloader) and how a person gets there by hand.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <errno.h>

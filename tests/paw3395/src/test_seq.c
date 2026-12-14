@@ -5,7 +5,7 @@
  * the datasheet's variables, the §7.3 modes and the §7.1 / §7.2 / §7.5
  * procedures.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // pattern-check: skip ztest assertions over the pure sequencer with a fake register file
 

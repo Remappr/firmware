@@ -4,7 +4,7 @@
  * AES-128-CCM seal/open round-trip + tamper/aad/key rejection, CSPRNG, and the
  * constant-time compare / zeroize helpers. PSA-backed on native_sim (mbedTLS).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/crypto_core.h>

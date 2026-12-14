@@ -4,7 +4,7 @@
  * &altrepeat (REMAPPR_BH_ALT_REPEAT) emits the directional opposite of the last
  * emitted key (Left<->Right, Up<->Down, …) with the mods that were live with it.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

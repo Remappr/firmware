@@ -3,7 +3,7 @@
  * mouse, joystick; docs/plans/universal-device-model.md §3.1, ruling Q16). The
  * preset's function (node.h) supplies the boot steps and the loop step.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

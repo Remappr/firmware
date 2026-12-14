@@ -16,7 +16,7 @@
  * Contributors are called in no promised order, on the thread that sets the
  * core up, after remappr_control_init(). Each wires only its own verbs.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_CONTROL_CONTRIBUTOR_H_

@@ -14,7 +14,7 @@
  * a node image only the device. An ESB-peer image carries both, and
  * remappr_phy_set_role() (phy_role.c) decides which one drives the radio.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_PHY_ESB_COMMON_H_

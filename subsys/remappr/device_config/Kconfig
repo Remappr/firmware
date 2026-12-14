@@ -1,5 +1,5 @@
 # Remappr device config service (docs/plans/device-config-plan.md).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_DEVICE_CONFIG
 	bool "Remappr device config (the config store and control core of an image)"

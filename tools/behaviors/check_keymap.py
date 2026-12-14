@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Refuse a keymap whose action parameters are out of range, or whose macro
 calls form a cycle or nest deeper than the image plays.
 

@@ -6,7 +6,7 @@
  * app/mouse/src/main.c (pointer REL/BTN). See lib/ui/include/remappr/ui_input.h for
  * the contract and the frozen-wire rationale.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/ui_input.h>

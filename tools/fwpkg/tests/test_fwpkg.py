@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """fwpkg's own pieces against known-good output. The whole pack + verify runs
 on real builds in CI (hardware.yml)."""
 

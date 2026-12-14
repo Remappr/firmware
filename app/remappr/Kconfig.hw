@@ -5,7 +5,7 @@
 # A board .conf may still override any of these. native_sim has no USB device
 # controller in use (no USB interface nodes) and no config slots, so it gets
 # none of them.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 DT_UDC := $(dt_nodelabel_enabled,zephyr_udc0)
 DT_CONFIG_SLOTS := $(dt_nodelabel_enabled,config_a_partition)

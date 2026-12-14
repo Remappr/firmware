@@ -13,7 +13,7 @@
  * is only compiled into the bootloader image on non-Nordic SoCs anyway (see the
  * guard in the module CMakeLists.txt).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 __attribute__((weak)) void nrf_crypto_keys_housekeeping(void)

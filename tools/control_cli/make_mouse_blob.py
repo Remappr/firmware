@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 """Build a mouse config blob (RMBC): TBL_PERSONALITY (mouse) + TBL_MOUSE.
 
 Part settings (TBL_PART, was TBL_SENSOR) are added with

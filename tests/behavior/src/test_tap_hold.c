@@ -3,7 +3,7 @@
  * tap_unless_interrupted, plus quick_tap, require_prior_idle, retro_tap and
  * hold_while_undecided.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

@@ -8,7 +8,7 @@
  * RGB-brightness slider is removed, so A5 is only the battery here (with it, A5
  * at GND also turned the strip off).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/dt-bindings/gpio/gpio.h>

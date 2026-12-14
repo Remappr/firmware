@@ -2,7 +2,7 @@
  * RGB effect engine (§7, M10): HSV conversion, per-effect behavior and the
  * cluster-sync determinism guarantee.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/ztest.h>

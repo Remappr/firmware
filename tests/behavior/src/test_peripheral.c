@@ -3,7 +3,7 @@
  * the peripheral sink on press — the dispatch path behind &haptic / &audio /
  * &joystick / &midi / … The actual device drivers are app-side / HW-gated.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

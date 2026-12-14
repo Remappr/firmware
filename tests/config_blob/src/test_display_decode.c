@@ -2,7 +2,7 @@
  * TBL_DISPLAY (display part design §3) on native_sim: an absent table shows
  * nothing, pages and widgets read back, and every malformed table is refused.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 // pattern-check: skip ztest cases, one assertion group per behavior

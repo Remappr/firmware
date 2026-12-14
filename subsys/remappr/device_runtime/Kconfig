@@ -1,5 +1,5 @@
 # Remappr shared device runtime (docs/plans/universal-device-model.md §4.1).
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 config REMAPPR_DEVICE_RUNTIME
 	bool "Remappr device runtime (control transports, control auth, system actions)"

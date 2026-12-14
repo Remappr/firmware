@@ -5,7 +5,7 @@
  * Unbound directions are no-ops; a layer-specific binding shadows an any-layer
  * one; an unknown encoder index or an absent table does nothing.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include "test_common.h"

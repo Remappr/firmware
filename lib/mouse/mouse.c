@@ -4,7 +4,7 @@
  * saturate to the §15 wire ranges (int16 motion, int8 wheel) only at snapshot,
  * matching the device link core's saturating accumulation (lib/radio_link).
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/mouse.h>

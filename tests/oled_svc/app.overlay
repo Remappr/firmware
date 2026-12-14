@@ -5,7 +5,7 @@
  * the service runs state-only (per-slot text latched, nothing drawn); the
  * codec is exercised by lib/ui/feedback/display's own tests.
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 / {

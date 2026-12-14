@@ -1,6 +1,6 @@
 # Macro composite action (keymap-dsl §5.2-D / §5.5): play a fixed key sequence
 # on press. Engine BH_MACRO; the steps fill the engine macros[] / macro_steps[].
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: |
   Plays each step as a complete tap when the key is pressed. Referenced bare from

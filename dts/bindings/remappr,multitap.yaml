@@ -1,6 +1,6 @@
 # Multi-tap (tap-dance) composite action (keymap-dsl §5.2-D / §5.5): a different
 # result by tap count. Engine BH_TAP_DANCE; the steps fill the engine subs[] pool.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 description: |
   A tap-dance: tapping the key N times invokes steps[N-1] (counts past the last
