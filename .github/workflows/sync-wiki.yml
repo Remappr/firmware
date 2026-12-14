@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+name: sync-wiki
+
+# Mirrors docs/wiki/*.md to the repository's GitHub Wiki on pushes to main
+# (and on manual workflow_dispatch). The GitHub Wiki must be initialized once
+# by clicking "Create the first page" in the Wiki tab before .wiki.git exists.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/wiki/**"
+      - ".github/workflows/sync-wiki.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-wiki
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone and update GitHub Wiki
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          WIKI_URL="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.wiki.git"
+
+          if ! git clone "$WIKI_URL" wiki-repo; then
+            echo "::error::Could not clone ${REPO}.wiki.git. Enable Wiki in repo settings and click 'Create the first page' once to initialize it."
+            exit 1
+          fi
+
+          # Remove old synced markdown pages and copy current docs/wiki/*.md
+          rm -f wiki-repo/*.md
+          cp docs/wiki/*.md wiki-repo/
+
+          cd wiki-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki is already up to date."
+            exit 0
+          fi
+
+          git commit -m "docs(wiki): sync from docs/wiki (${GITHUB_SHA::8})"
+          git push origin HEAD
