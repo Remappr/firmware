@@ -12,13 +12,15 @@ def test_one_image_with_the_known_traps():
     recipe = {"format": 1, "images": [{
         "name": "main", "app": "app/remappr", "board": "nucleo_u5a5zj_q/stm32u5a5xx",
         "preset": "keyboard", "shield": "my_kbd", "snippets": ["remappr-radio-spi"],
-        "extraConf": ["extra.conf"], "sysbuild": {"REMAPPR_MCUBOOT": "y"}}]}
+        "extraConf": ["extra.conf"], "sysbuild": {"REMAPPR_MCUBOOT": "y"},
+        "flashmap": "memory.overlay"}]}
     (cmd,) = b.commands(recipe, "/bundle", "/fw", "out")
     assert cmd == [
         "west", "build", "-p", "always", "--sysbuild", "-b", "nucleo_u5a5zj_q/stm32u5a5xx",
         "-d", "out/main", "/fw/app/remappr", "-S", "remappr-radio-spi", "--",
         "-DFILE_SUFFIX=keyboard", "-DBOARD_ROOT=/bundle", "-Dremappr_SHIELD=my_kbd",
-        "-Dremappr_EXTRA_CONF_FILE=/bundle/extra.conf", "-DSB_CONFIG_REMAPPR_MCUBOOT=y"]
+        "-Dremappr_EXTRA_CONF_FILE=/bundle/extra.conf",
+        "-DREMAPPR_FLASHMAP=/bundle/memory.overlay", "-DSB_CONFIG_REMAPPR_MCUBOOT=y"]
 
 
 def test_unknown_format_refused():

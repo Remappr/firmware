@@ -11,25 +11,27 @@ tests:
   # Hardware only (no native_sim image), build only.
   app.remappr.coproc.nrf52840dk:
     build_only: true
-    extra_args: FILE_SUFFIX=coproc
+    extra_args: FILE_SUFFIX=coproc REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   # The portable Zephyr SPIS backend (the default is the always-armed nrfx
   # one): kept building for coprocessor MCUs without the nrfx driver.
   app.remappr.coproc.nrf52840dk.zephyr_spis:
     build_only: true
-    extra_args: FILE_SUFFIX=coproc
+    extra_args: FILE_SUFFIX=coproc REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
     extra_configs: [CONFIG_REMAPPR_COPROC_SPIS_ALWAYS_ARMED=n]
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
-  # The production coprocessor SoC.
+  # The production coprocessor SoC. No MCUboot until it has a memory map: the
+  # board's own map gives MCUboot 64 KB, more than the nRF Connect SDK MCUboot
+  # can flash-protect (62 KB, FPROTECT).
   app.remappr.coproc.nrf54l15dk:
     build_only: true
-    extra_args: FILE_SUFFIX=coproc
+    extra_args: FILE_SUFFIX=coproc SB_CONFIG_REMAPPR_MCUBOOT=n
     platform_allow: nrf54l15dk/nrf54l15/cpuapp
     integration_platforms: [nrf54l15dk/nrf54l15/cpuapp]
   # Preset dongle: the 2.4 GHz receiver. native_sim runs on every pull request
-  # (boot-log check); hardware scenarios are build only (pm_static flash maps).
+  # (boot-log check); hardware scenarios are build only.
   app.remappr.dongle.native_sim:
     sysbuild: false
     extra_args: FILE_SUFFIX=dongle
@@ -43,27 +45,28 @@ tests:
   # ESB PRX + TDMA beacons + composite USB HID.
   app.remappr.dongle.nrf52840dongle:
     build_only: true
-    extra_args: FILE_SUFFIX=dongle
+    extra_args: FILE_SUFFIX=dongle REMAPPR_FLASHMAP=boards/flashmap/nrf52840dongle.overlay
     platform_allow: nrf52840dongle/nrf52840
     integration_platforms: [nrf52840dongle/nrf52840]
   # The same receiver on a DK (bench, J-Link).
   app.remappr.dongle.nrf52840dk:
     build_only: true
-    extra_args: FILE_SUFFIX=dongle
+    extra_args: FILE_SUFFIX=dongle REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   # Release profile (snippet remappr-release, docs/dev/release-builds.md). No
-  # MCUboot on either board (the build warns that the image is unsigned) and
-  # no control auth in the dongle yet (the build warns about that too).
+  # real signing key exists in CI, so these compile checks alone allow MCUboot's
+  # development key (REMAPPR_RELEASE_ALLOW_DEV_KEY, a loud warning); never ship
+  # their output. No control auth in the dongle yet (the build warns).
   app.remappr.dongle.nrf52840dongle.release:
     build_only: true
-    extra_args: FILE_SUFFIX=dongle
+    extra_args: FILE_SUFFIX=dongle REMAPPR_FLASHMAP=boards/flashmap/nrf52840dongle.overlay remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
     platform_allow: nrf52840dongle/nrf52840
     integration_platforms: [nrf52840dongle/nrf52840]
     required_snippets: [remappr-release]
   app.remappr.dongle.nrf52840dk.release:
     build_only: true
-    extra_args: FILE_SUFFIX=dongle
+    extra_args: FILE_SUFFIX=dongle REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
     required_snippets: [remappr-release]
@@ -81,7 +84,7 @@ tests:
         - "Remappr mouse(_node)? boot"
   app.remappr.mouse.nrf52840dk:
     build_only: true
-    extra_args: FILE_SUFFIX=mouse
+    extra_args: FILE_SUFFIX=mouse REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.mouse.nrf52840dk.radio:
@@ -89,11 +92,12 @@ tests:
     extra_args:
       - FILE_SUFFIX=mouse
       - remappr_EXTRA_CONF_FILE=radio_local_mouse.conf
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.mouse.nrf52840dk.release:
     build_only: true
-    extra_args: FILE_SUFFIX=mouse
+    extra_args: FILE_SUFFIX=mouse REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
     required_snippets: [remappr-release]
@@ -105,6 +109,7 @@ tests:
       - FILE_SUFFIX=mouse
       - remappr_EXTRA_CONF_FILE=node_bus_member.conf
       - remappr_EXTRA_DTC_OVERLAY_FILE=boards/nrf52840dk_nrf52840_mouse_node_bus.overlay
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   # D6: the mouse as a member over an ESB peer link (§8.4), not a wire: its
@@ -115,6 +120,7 @@ tests:
       - FILE_SUFFIX=mouse
       - remappr_EXTRA_CONF_FILE="node_bus_member.conf;radio_local_mouse.conf;esb_peer.conf"
       - remappr_EXTRA_DTC_OVERLAY_FILE=boards/nrf52840dk_nrf52840_esb_peer.overlay
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   # Preset joystick. Joystick: analog axes + hat, USB gamepad + 2.4 GHz. native_sim runs on every pull request (boot-log
@@ -131,7 +137,7 @@ tests:
         - "Remappr joystick(_node)? boot"
   app.remappr.joystick.nrf52840dk:
     build_only: true
-    extra_args: FILE_SUFFIX=joystick
+    extra_args: FILE_SUFFIX=joystick REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.joystick.nrf52840dk.radio:
@@ -139,11 +145,12 @@ tests:
     extra_args:
       - FILE_SUFFIX=joystick
       - remappr_EXTRA_CONF_FILE=radio_local_joystick.conf
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.joystick.nrf52840dk.release:
     build_only: true
-    extra_args: FILE_SUFFIX=joystick
+    extra_args: FILE_SUFFIX=joystick REMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
     required_snippets: [remappr-release]
@@ -182,7 +189,7 @@ tests:
 
   # ---- nRF54LM20 (single-chip, MCUboot) ------------------------------------
   app.remappr.keyboard.nrf54lm20dk:
-    extra_args: FILE_SUFFIX=keyboard
+    extra_args: FILE_SUFFIX=keyboard REMAPPR_FLASHMAP=boards/flashmap/nrf54lm20dk.overlay
     build_only: true
     platform_allow: nrf54lm20dk/nrf54lm20a/cpuapp
     integration_platforms: [nrf54lm20dk/nrf54lm20a/cpuapp]
@@ -193,9 +200,10 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_proto_matrix
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf54lm20dk.overlay
   # BLE HID-over-GATT + multi-host profile slots + GATT control (M6).
   app.remappr.keyboard.nrf54lm20dk.ble:
-    extra_args: FILE_SUFFIX=keyboard
+    extra_args: FILE_SUFFIX=keyboard REMAPPR_FLASHMAP=boards/flashmap/nrf54lm20dk.overlay
     build_only: true
     platform_allow: nrf54lm20dk/nrf54lm20a/cpuapp
     integration_platforms: [nrf54lm20dk/nrf54lm20a/cpuapp]
@@ -209,6 +217,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_CONFIG_REMAPPR_CONTROL_AUTH_SVC=y
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf54lm20dk.overlay
 
   # ---- nRF52840 DK (plain build, no MCUboot) --------------------------------
   app.remappr.keyboard.nrf52840dk.matrix:
@@ -218,6 +227,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_proto_matrix
+      - SB_CONFIG_REMAPPR_MCUBOOT=n
   # Preset kbd-52840-radio: in-process ESB link to the dongle next to USB HID.
   app.remappr.keyboard.nrf52840dk.radio:
     build_only: true
@@ -227,6 +237,7 @@ tests:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_proto_matrix
       - remappr_EXTRA_CONF_FILE=radio_local_keyboard.conf
+      - SB_CONFIG_REMAPPR_MCUBOOT=n
   # D6 (§8.4): two DKs as the halves of an ESB peer link, both flashed with
   # this image; the elected one runs the mini-hub. The D6 HIL image.
   app.remappr.keyboard.nrf52840dk.esb_peer:
@@ -238,6 +249,7 @@ tests:
       - remappr_SHIELD=remappr_proto_matrix
       - remappr_EXTRA_CONF_FILE="radio_local_keyboard.conf;election_keyboard.conf;esb_peer.conf"
       - remappr_EXTRA_DTC_OVERLAY_FILE="boards/nrf52840dk_nrf52840_esb_peer.overlay;boards/nrf52840dk_nrf52840_control.overlay"
+      - SB_CONFIG_REMAPPR_MCUBOOT=n
   # D6 (§8.5): two DKs as the halves of a BLE peer link, both flashed with this
   # image, each with its own BLE host link; the elected one is the central.
   # The D6 BLE peer HIL image.
@@ -251,6 +263,7 @@ tests:
       - remappr_SHIELD=remappr_proto_matrix
       - remappr_EXTRA_CONF_FILE="election_keyboard.conf;ble_peer.conf"
       - remappr_EXTRA_DTC_OVERLAY_FILE="boards/nrf52840dk_nrf52840_ble_peer.overlay;boards/nrf52840dk_nrf52840_control.overlay"
+      - SB_CONFIG_REMAPPR_MCUBOOT=n
 
   # ---- promicro nRF52840 (nice!nano-class, UF2) ----------------------------
   app.remappr.keyboard.promicro_nrf52840:
@@ -260,6 +273,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=nrf52840_test
+      - SB_CONFIG_REMAPPR_MCUBOOT=n
 
   # ---- STM32U5A5 (split-tier main MCU, MCUboot) ----------------------------
   app.remappr.keyboard.nucleo_u5a5.matrix:
@@ -269,6 +283,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_proto_matrix
+      - REMAPPR_FLASHMAP=boards/flashmap/nucleo_u5a5zj_q.overlay
   # Preset kbd-u5a5-radio-spi: STM32 drives the radio coprocessor over SPI v2.
   app.remappr.keyboard.nucleo_u5a5.radio_spi:
     build_only: true
@@ -278,6 +293,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_proto_matrix
+      - REMAPPR_FLASHMAP=boards/flashmap/nucleo_u5a5zj_q.overlay
   # Preset kbd-u5a5-bench14: the 14-key bench matrix + RGB.
   app.remappr.keyboard.nucleo_u5a5.bench14:
     build_only: true
@@ -286,6 +302,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_bench14
+      - REMAPPR_FLASHMAP=boards/flashmap/nucleo_u5a5zj_q.overlay
   # The documented cluster-main bench build: node-bus MAIN + SPI radio + the
   # onboard USER button over the bench14 shield.
   app.remappr.keyboard.nucleo_u5a5.bench14.node_bus_main:
@@ -296,6 +313,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_bench14
+      - REMAPPR_FLASHMAP=boards/flashmap/nucleo_u5a5zj_q.overlay
   # Every optional behavior family built out on a keyboard with a config store:
   # a host push that uses one is refused, a stored or synced config still loads.
   app.remappr.keyboard.nucleo_u5a5.bench14.no_families:
@@ -305,6 +323,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_bench14
+      - REMAPPR_FLASHMAP=boards/flashmap/nucleo_u5a5zj_q.overlay
     extra_configs:
       - CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD=n
       - CONFIG_REMAPPR_BEHAVIOR_COMBOS=n
@@ -322,6 +341,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_bench14
+      - REMAPPR_FLASHMAP=boards/flashmap/nucleo_u5a5zj_q.overlay
   # §6 / N5b scored election + promote.
   app.remappr.keyboard.nucleo_u5a5.failover_election:
     build_only: true
@@ -331,6 +351,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_bench14
+      - REMAPPR_FLASHMAP=boards/flashmap/nucleo_u5a5zj_q.overlay
   # §19 control auth: kb_control.c's handshake + bond-store glue.
   app.remappr.keyboard.nucleo_u5a5.control_auth:
     build_only: true
@@ -340,16 +361,17 @@ tests:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_bench14
       - remappr_CONFIG_REMAPPR_CONTROL_AUTH_SVC=y
+      - REMAPPR_FLASHMAP=boards/flashmap/nucleo_u5a5zj_q.overlay
 
   # ---- STM32U575 (node-bus follower, MCUboot) ------------------------------
   app.remappr.keyboard.nucleo_u575:
-    extra_args: FILE_SUFFIX=keyboard
+    extra_args: FILE_SUFFIX=keyboard REMAPPR_FLASHMAP=boards/flashmap/nucleo_u575zi_q.overlay
     build_only: true
     platform_allow: nucleo_u575zi_q
     integration_platforms: [nucleo_u575zi_q]
   # §N5a degrade-only failover.
   app.remappr.keyboard.nucleo_u575.failover_degrade:
-    extra_args: FILE_SUFFIX=keyboard
+    extra_args: FILE_SUFFIX=keyboard REMAPPR_FLASHMAP=boards/flashmap/nucleo_u575zi_q.overlay
     build_only: true
     platform_allow: nucleo_u575zi_q
     integration_platforms: [nucleo_u575zi_q]
@@ -364,6 +386,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_proto_matrix
+      - SB_CONFIG_REMAPPR_MCUBOOT=n
   # STM32U5A5 + MCUboot: control auth on, IWDG on. No real signing key exists
   # in CI, so this compile check alone allows MCUboot's development key
   # (REMAPPR_RELEASE_ALLOW_DEV_KEY, a loud warning). Never ship its output.
@@ -376,6 +399,7 @@ tests:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_proto_matrix
       - remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
+      - REMAPPR_FLASHMAP=boards/flashmap/nucleo_u5a5zj_q.overlay
   # nRF54LM20 + BLE HOGP + MCUboot: Secure Connections pairing, auth over BLE.
   app.remappr.keyboard.nrf54lm20dk.ble.release:
     build_only: true
@@ -385,6 +409,7 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
+      - REMAPPR_FLASHMAP=boards/flashmap/nrf54lm20dk.overlay
   # Preset sim: the cluster simulator node (tools/cluster_sim, §35). The
   # native_sim images build on every pull request and tools/ci/cluster_sim.sh
   # wires them together. Each image is one static role, so node-ids and role
