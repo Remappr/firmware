@@ -206,8 +206,9 @@
  * (those are small enum values handled on-device, not sent to the host). Carried
  * in the action's param0 and emitted on the system-control HID interface
  * (full-state: usage on press, 0 on release). Never invent a value — add from
- * the spec as boards need them (the interface's logical max already allows the
- * rest of the 0x81..0xB7 System Control range without a descriptor change).
+ * the spec as boards need them (the interface declares 0x81..0x8F, Power Down ..
+ * Warm Restart; a usage past 0x8F needs a descriptor change, and 0x90..0x93
+ * System D-Pad must stay out — it makes Linux see a joystick).
  */
 #define RSC_POWER        0x0081 /* System Power Down                         */
 #define RSC_SLEEP        0x0082 /* System Sleep                              */

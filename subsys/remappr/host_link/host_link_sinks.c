@@ -95,7 +95,7 @@ static const struct remappr_hid_sink usb_sink = {
  * while the sink vtable — like the USB interface — is u16. The width is not a
  * real limit: both ends build their System Control report from the SAME
  * descriptor macro (REMAPPR_HID_SYSTEM_REPORT_DESC), whose usage range is
- * 0..0xB7, and the dongle widens the byte back to the 16-bit report before
+ * 0x81..0x8F, and the dongle widens the byte back to the 16-bit report before
  * submitting it. A usage outside that range cannot be expressed on the wire, so
  * it is refused here rather than silently truncated into a DIFFERENT usage. */
 static int radio_sysctrl(uint16_t usage)
