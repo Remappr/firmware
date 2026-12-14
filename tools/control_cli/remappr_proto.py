@@ -524,7 +524,7 @@ NODE_CAP_NAMES = {
     5: "pointer", 6: "role-status", 7: "input-refresh", 8: "position",
     9: "elect-mac", 10: "baud-switch", 11: "geometry", 12: "sliders",
     13: "motion", 14: "axes", 15: "cluster-id", 16: "side", 17: "rucp-relay",
-    19: "power-level",
+    19: "power-level", 20: "side-status",
 }
 
 STATUS_NAMES = {
