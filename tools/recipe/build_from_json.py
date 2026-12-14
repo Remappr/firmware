@@ -12,7 +12,8 @@ build.json (format 1):
   {"format": 1, "images": [{"name": "main", "app": "app/remappr",
     "board": "<Zephyr board target>", "preset": "<FILE_SUFFIX>",
     "shield": "<shield>", "snippets": [...], "extraConf": [...],
-    "sysbuild": {"<SB_CONFIG_ name without prefix>": "y" | "<string>"}}]}
+    "sysbuild": {"<SB_CONFIG_ name without prefix>": "y" | "<string>"},
+    "flashmap": "<memory map overlay, relative to the bundle>"}]}
 """
 
 import argparse
@@ -42,6 +43,8 @@ def commands(recipe, bundle, fw, out):
         if img.get("extraConf"):
             confs = ";".join(os.path.join(bundle, c) for c in img["extraConf"])
             cmd.append(f"-D{image}_EXTRA_CONF_FILE={confs}")
+        if img.get("flashmap"):
+            cmd.append(f"-DREMAPPR_FLASHMAP={os.path.join(bundle, img['flashmap'])}")
         for k, v in sorted(img.get("sysbuild", {}).items()):
             cmd.append(f"-DSB_CONFIG_{k}={v}")
         cmds.append(cmd)

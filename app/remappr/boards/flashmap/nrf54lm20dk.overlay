@@ -1,22 +1,12 @@
 /*
- * MCUboot's copy of the Remappr flash map — nRF54LM20 (2 MiB RRAM).
- * KEEP IN SYNC with app/remappr/boards/nrf54lm20dk_nrf54lm20a_cpuapp_keyboard.overlay.
+ * Config input, not firmware: the memory map a build of this board passes as
+ * REMAPPR_FLASHMAP (firmware update plan, phase 4). sysbuild applies the one
+ * file to the app and to MCUboot, so the two cannot disagree.
  */
 
 /*
- * MCUboot itself must link into boot_partition, not slot0. The board's chosen
- * code-partition defaults to &slot0_partition (correct for the application
- * image). MCUboot normally overrides this to &boot_partition via its own
- * boot/zephyr/app.overlay — but sysbuild.cmake hands us to the mcuboot image
- * through mcuboot_DTC_OVERLAY_FILE, which REPLACES that default overlay. So the
- * override is lost unless re-asserted here. Without it MCUboot links at the
- * slot0 offset and the reset vector at flash base is empty -> boots garbage.
+ * Remappr flash map — nRF54LM20 (2 MiB RRAM).
  */
-/ {
-	chosen {
-		zephyr,code-partition = &boot_partition;
-	};
-};
 
 /delete-node/ &slot0_partition;
 /delete-node/ &slot1_partition;

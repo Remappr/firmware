@@ -29,9 +29,8 @@ board overlay. The overlay also declares:
 - `hid_ctrl`, the control interface;
 - a `remappr,mouse` node: the sensor's own resolution (`native-cpi`) and the
   DPI range a config may pick; motion is scaled in software;
-- the `config_a` / `config_b` partitions (on the nRF52840 DK, in
-  `pm_static_nrf52840dk_nrf52840.yml`, since that build uses Partition
-  Manager).
+- the `config_a` / `config_b` partitions, in the build's memory map
+  (`-DREMAPPR_FLASHMAP`; `boards/flashmap/nrf52840dk.overlay` on the DK).
 
 On the nRF52840 DK the four buttons are left, right, middle and back.
 `radio_local_mouse.conf` (in `app/remappr`) adds an on-chip 2.4 GHz radio. Where it has been built:
@@ -41,7 +40,7 @@ On the nRF52840 DK the four buttons are left, right, middle and back.
 
 ```sh
 west build -p always -b <board> --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=mouse \
-	[-Dremappr_EXTRA_CONF_FILE=radio_local_mouse.conf]
+	-DREMAPPR_FLASHMAP=<memory map overlay> [-Dremappr_EXTRA_CONF_FILE=radio_local_mouse.conf]
 ```
 
 `radio_local_mouse.conf` (in `app/remappr`) adds the in-process 2.4 GHz radio (ESB) and its crypto. App

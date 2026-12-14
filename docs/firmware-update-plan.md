@@ -1045,6 +1045,43 @@ product hand overlays are deleted; bench fixtures stay.
 4. **MCUboot on the nRF52840 images** (mouse, coprocessor, stick per D2): new
    partition maps, one probe reflash per bench board; MCUboot's DFU mode per
    D10b, with its size measured. HIL on the mouse and the stick.
+   Ruled 2026-12-14 (recommendations taken; the first amended): every
+   bootloader choice is a build option whose help says what it does, with
+   these as defaults. A product sets them in its JSON (`sysbuild`, passed
+   through by `tools/recipe`) or per build with `-DSB_CONFIG_...`.
+   - Which images get MCUboot: `SB_CONFIG_REMAPPR_MCUBOOT`, default y for
+     every hardware image (the sim preset has none). A build sets n where a
+     vendor bootloader must stay first (the promicro's UF2) or none is wanted
+     (the keyboard on a DK); the app then links where the board puts code
+     without one.
+   - Upgrade mode: Zephyr's `SB_CONFIG_MCUBOOT_MODE_*`, default swap with
+     revert, as on the U5; overwrite-only is the smaller choice that cannot
+     revert.
+   - MCUboot's update mode (D10b): `BOOT_USB_DFU` on the stick and the mouse,
+     none on the coprocessor (updated through the main MCU, phase 5); a
+     build option in 4b. Measured on the stick (MCUboot alone, ECDSA P-256 on
+     the CC310): USB DFU 57.3 KB, serial recovery over CDC-ACM 59.1 KB, both
+     inside its 60 KB.
+   - Nothing in the firmware names a board (ruled 2026-12-14: generic for every
+     MCU; the bench boards are configured, never special-cased). The memory
+     map is a config input: one devicetree overlay given as
+     `-DREMAPPR_FLASHMAP` (a product JSON's `flashmap`, a test scenario,
+     board-gen), which sysbuild applies to the app and to MCUboot alike;
+     without it the board's own map is used. The Partition Manager is off.
+     The bench maps live in `app/remappr/boards/flashmap/`: the stick has
+     MCUboot at 0x1000 (60 KB), two 224 KB slots, settings and config kept
+     at 0x80000-0x84000; the DK has MCUboot at 0x0 (64 KB), two 472 KB slots,
+     config and settings kept in the top 16 KB, so bonds and configs keep
+     their addresses. The U5 and nRF54 maps moved there from the board
+     overlays and their MCUboot copies.
+   - The stick gets MCUboot once through its Nordic bootloader (`nordic-dfu`,
+     MCUboot and the signed app as one image at 0x1000); the DKs by probe.
+   - Routes: the stick `remappr-slot`, then `usb-dfu` (SW1 held at reset),
+     then `nordic-dfu`; the mouse `remappr-slot`, then `usb-dfu` (Button 1
+     held at reset). The host gains a plain `usb-dfu` backend.
+   - PRs: **4a** MCUboot and the flash maps, **4b** the update mode, the routes
+     and the host backend, **4c** the client if it must read anything new;
+     HIL after 4a and 4b on the mouse (DK 1050257535) and the stick.
 5. **Sub-chips.** SPI `FW_*` into the coprocessor; paired apply and confirm, and
    the ordering rules. HIL: break either image, both revert.
 6. **Releases and the app.** `release.yml` and `beta.yml` (#257) extended
