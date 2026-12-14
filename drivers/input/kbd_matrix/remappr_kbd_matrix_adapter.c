@@ -1,4 +1,4 @@
-// Pattern check: Adapter (Tier 1) — extended — maps the part registry ids onto the matrix driver's own calls (<remappr/kbd_matrix.h>), as drivers/input/remappr_paw3395_adapter.c does for the PAW3395.
+// Pattern check: Adapter (Tier 1) — extended — maps the part registry ids onto the matrix driver's own calls (<remappr/kbd_matrix.h>), as drivers/input/paw3395/remappr_paw3395_adapter.c does for the PAW3395.
 /*
  * Remappr keyboard matrix — part adapter. What a scanned matrix can do, as the
  * generic part registry states it: its scan period and its press / release

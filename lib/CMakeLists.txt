@@ -125,7 +125,7 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_MOUSE mouse)
 
 # PixArt PAW3395 sensor core: datasheet register sequences, the sequencer that
 # walks them, burst decode and resolution (pure C, native_sim-tested) —
-# docs/paw3395-driver-plan.md. The bus side is drivers/input/remappr_paw3395.c.
+# docs/paw3395-driver-plan.md. The bus side is drivers/input/paw3395/remappr_paw3395.c.
 add_subdirectory_ifdef(CONFIG_REMAPPR_PAW3395 paw3395)
 
 # Joystick report model: the 17-byte gamepad report, the analog-axis pipeline

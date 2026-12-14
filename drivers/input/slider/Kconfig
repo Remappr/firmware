@@ -1,0 +1,36 @@
+# Remappr analog slider driver and its part adapter.
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_SLIDER
+	bool "Remappr analog slider (ADC wiper) input driver"
+	default y
+	depends on DT_HAS_REMAPPR_SLIDER_ENABLED
+	depends on INPUT
+	depends on REMAPPR
+	select ADC
+	select REMAPPR_UI_INPUT
+	select REMAPPR_PART_ADAPTERS
+	help
+	  One input device per `remappr,slider` node
+	  (drivers/input/slider/remappr_slider.c): reads the wiper's ADC channel every
+	  read period and reports its position over the calibrated travel as
+	  0..255 (INPUT_ABS_THROTTLE), past a deadband.
+
+config REMAPPR_SLIDER_ADAPTER
+	def_bool REMAPPR_SLIDER
+	select REMAPPR_PART
+	select REMAPPR_PART_RESULTS
+	help
+	  Every slider as a SLIDER part (drivers/input/slider/remappr_slider_adapter.c):
+	  read period, invert and deadband as part settings, and its travel's
+	  ends as the calibration procedure's result, kept per unit.
+
+config REMAPPR_SLIDER_CAL_REST_MS
+	int "Slider calibration: how long the rest phase lasts (ms)"
+	default 1000
+	range 100 10000
+	depends on REMAPPR_SLIDER_ADAPTER
+	help
+	  The calibration's second phase: the slider is left still this long
+	  and its jitter becomes the noise floor. NEXT before it is up answers
+	  -EAGAIN. Longer catches slower drift.

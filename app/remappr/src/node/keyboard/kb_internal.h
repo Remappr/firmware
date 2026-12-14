@@ -120,7 +120,7 @@ struct keymap_entry {
 #endif
 
 /* Encoders and sliders the devicetree declares: each gpio-qdec node is an
- * ENCODER part (drivers/input/remappr_qdec_adapter.c), each remappr,slider node
+ * ENCODER part (drivers/input/qdec/remappr_qdec_adapter.c), each remappr,slider node
  * a SLIDER part. They size the config's encoder and slider binding pools. */
 #define KB_DT_ENCODERS DT_NUM_INST_STATUS_OKAY(gpio_qdec)
 #define KB_DT_SLIDERS  DT_NUM_INST_STATUS_OKAY(remappr_slider)

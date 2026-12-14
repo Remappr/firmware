@@ -1,4 +1,4 @@
-// Pattern check: Adapter (Tier 1) — extended — registers Zephyr's stock gpio-qdec under the part registry, as drivers/input/remappr_kbd_matrix_adapter.c does for the matrix.
+// Pattern check: Adapter (Tier 1) — extended — registers Zephyr's stock gpio-qdec under the part registry, as drivers/input/kbd_matrix/remappr_kbd_matrix_adapter.c does for the matrix.
 /*
  * Rotary encoder (Zephyr's stock gpio-qdec) — part adapter. An encoder has no
  * runtime setting the stock driver can change (its steps-per-period is a

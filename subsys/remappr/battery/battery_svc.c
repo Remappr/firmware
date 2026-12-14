@@ -1,4 +1,4 @@
-// Pattern check: Observer (Tier 1) — extended — the sampler notifies the REMAPPR_BATTERY_LISTENER_DEFINE section (<remappr/battery_svc.h>); the part adapter follows drivers/input/remappr_qdec_adapter.c.
+// Pattern check: Observer (Tier 1) — extended — the sampler notifies the REMAPPR_BATTERY_LISTENER_DEFINE section (<remappr/battery_svc.h>); the part adapter follows drivers/input/qdec/remappr_qdec_adapter.c.
 /*
  * Remappr battery service (see remappr/battery_svc.h): the one battery sampler
  * on the system work queue, its listeners, and the battery part.

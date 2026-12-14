@@ -2,14 +2,15 @@
 # Pulled in for every app via zephyr/module.yml. Subsystem/driver/lib sources
 # are added here as they appear (M2+); apps live under app/<target>/.
 # Public headers, all included as <remappr/x.h>: each one lives next to the
-# module that implements it (<lib|subsys/remappr|drivers>/<module>/include/
+# module that implements it (<lib|subsys/remappr|drivers/input>/<module>/include/
 # remappr/), and headers shared by several modules stay in include/remappr/.
 # Every module's include dir is on the path whether or not the module is
 # built, so a header's inline no-op stubs still serve images without it.
 file(GLOB remappr_module_includes LIST_DIRECTORIES true
      ${CMAKE_CURRENT_LIST_DIR}/lib/*/include
      ${CMAKE_CURRENT_LIST_DIR}/subsys/remappr/*/include
-     ${CMAKE_CURRENT_LIST_DIR}/drivers/*/include)
+     ${CMAKE_CURRENT_LIST_DIR}/drivers/*/include
+     ${CMAKE_CURRENT_LIST_DIR}/drivers/*/*/include)
 # One flat namespace: two headers with the same name would shadow each other
 # by include-path order, so refuse that at configure time.
 set(remappr_header_names)
