@@ -1,0 +1,60 @@
+/*
+ * keyboard_node on the bare Nucleo-U575ZI-Q (no shield): the controller's
+ * facts (USB endpoint budget, safe-boot button, status LED, firmware-update
+ * route, watchdog) until the boards catalog has a U575 device. The HID set
+ * comes from app_keyboard.overlay, the memory map from
+ * REMAPPR_FLASHMAP=nucleo_u575zi_q. The node-bus follower wiring is the
+ * node_bus rig (../node_bus/nucleo_u575zi_q_follower.overlay).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* No pointer interface on this board only: the OTG FS controller declares
+ * num-bidir-endpoints = 6, so EP0 plus five IN endpoints, exactly the boot
+ * keyboard, NKRO keyboard, consumer, system control and vendor control
+ * interfaces. A sixth (the pointer) makes usbd_init fail with "Failed to
+ * assign endpoint addresses". Disabling the node also turns
+ * CONFIG_REMAPPR_HID_MOUSE off (src/node/Kconfig). */
+&hid_mouse {
+	status = "disabled";
+};
+
+/ {
+	aliases {
+		/* §G safe-boot / §19 rebind presence: the blue USER button (B1, PC13).
+		 * A raw pin read via the alias, so it still works with the gpio-keys
+		 * child disabled. */
+		safe-boot = &user_button;
+	};
+};
+
+/* Status LEDs (dts/bindings/remappr,status-led.yaml): which board LED shows
+ * what. Nothing in the image hardcodes an LED. */
+/ {
+	link_status {
+		compatible = "remappr,status-led";
+		led = <&blue_led_1>;
+		function = "link";
+	};
+};
+
+#include <remappr/fw-update/st-rom-stm32u5.dtsi>
+
+&st_rom_stm32u5 {
+	entry-retained-mem = <&fwu_retained>;
+	status = "okay";
+};
+
+/ {
+	fw-update {
+		compatible = "remappr,fw-update";
+		routes = <&st_rom_stm32u5>;
+	};
+};
+
+/* The watchdog behind watchdog0, which the board files leave disabled.
+ * CONFIG_REMAPPR_WATCHDOG (off by default, on in remappr-release) needs it
+ * enabled; with the watchdog off no driver is built and nothing starts it. */
+&iwdg {
+	status = "okay";
+};

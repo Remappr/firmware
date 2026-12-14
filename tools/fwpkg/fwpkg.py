@@ -371,6 +371,7 @@ def pack_build(build, dest, manifest_key):
     manifest = {
         "format": FORMAT,
         "identity": {"version": version, "board": board, "image_class": cls,
+                     "hw_id": cfg.get("CONFIG_REMAPPR_HW_ID", board),
                      "scenario": os.path.basename(build), "hw_hash": hw_hash,
                      "source": source},
         "probe_only": not routes,

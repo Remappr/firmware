@@ -33,14 +33,15 @@ build_keyboard() {
 	west build -p auto -b nucleo_u5a5zj_q --sysbuild -d "$OUT/keyboard" "$FW/app/remappr" \
 		-S remappr-node-bus-main -S remappr-radio-spi -S remappr-onboard-btn -- \
 		-DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_bench14 \
-		-DREMAPPR_FLASHMAP=boards/flashmap/nucleo_u5a5zj_q.overlay \
+		-DREMAPPR_FLASHMAP=nucleo_u5a5zj_q \
 		"-Dremappr_EXTRA_CONF_FILE=$KB_HIL/tier1.conf;$KB_HIL/oled_enc.conf;$KB_HIL/autocorrect.conf${KB_EXTRA_CONF:+;$KB_EXTRA_CONF}" \
 		"-Dremappr_EXTRA_DTC_OVERLAY_FILE=$KB_HIL/tier1_adc_fader_nucleo_u5a5zj_q.overlay;$KB_HIL/oled_enc_nucleo_u5a5zj_q.overlay${KB_EXTRA_DTC:+;$KB_EXTRA_DTC}"
 }
 
 build_coproc() {
 	west build -p auto -b nrf52840dk/nrf52840 --sysbuild -d "$OUT/coproc" "$FW/app/remappr" -- -DFILE_SUFFIX=coproc \
-		-DREMAPPR_FLASHMAP=boards/flashmap/nrf52840dk.overlay \
+		-DREMAPPR_FLASHMAP=nrf52840dk \
+		"-Dremappr_EXTRA_DTC_OVERLAY_FILE=$FW/tests/rigs/coproc/nrf52840dk.overlay" \
 		"-Dremappr_EXTRA_CONF_FILE=$HIL/coproc/bench.conf"
 }
 

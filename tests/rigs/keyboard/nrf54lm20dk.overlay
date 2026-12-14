@@ -1,10 +1,10 @@
 /*
- * keyboard_node on the nRF54LM20 DK. Its memory map is a separate config
- * input, boards/flashmap/nrf54lm20dk.overlay, passed as REMAPPR_FLASHMAP.
+ * keyboard_node on the bare nRF54LM20 DK (no shield): the DK's status LED and
+ * watchdog. A shield build (remappr_proto_matrix_nrf54lm20dk, board-gen) gets
+ * both from its shield; the HID set comes from app_keyboard.overlay.
+ *
+ * SPDX-License-Identifier: Apache-2.0
  */
-
-#include <remappr/keyboard-hid.dtsi>
-#include <remappr/control-hid.dtsi>
 
 /* Status LEDs (dts/bindings/remappr,status-led.yaml): which board LED shows
  * what. Nothing in the image hardcodes an LED. */

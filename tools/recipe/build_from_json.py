@@ -12,7 +12,7 @@ build.json (format 1):
   {"format": 1, "images": [{"name": "main", "app": "app/remappr",
     "board": "<Zephyr board target>", "preset": "<FILE_SUFFIX>",
     "shield": "<shield>", "snippets": [...], "extraConf": [...],
-    "sysbuild": {"<SB_CONFIG_ name without prefix>": "y" | "<string>"},
+    "sysbuild": {"<SB_CONFIG_ name without prefix>": "y" | "n" | <int> | "<string>"},
     "flashmap": "<memory map overlay, relative to the bundle>"}]}
 """
 
@@ -24,6 +24,18 @@ import subprocess
 import sys
 
 FW = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+
+# Kconfig takes a string symbol (SB_CONFIG_REMAPPR_HW_ID, _HW_HASH) only
+# quoted. A JSON string is one unless it is y/n (a bool) or already quoted; a
+# JSON number is an int. A hw hash can be all digits, so a string never counts
+# as a number.
+def sb_value(v):
+    if not isinstance(v, str):
+        return str(v)
+    if v in ("y", "n") or (len(v) >= 2 and v[0] == v[-1] == '"'):
+        return v
+    return f'"{v}"'
 
 
 def commands(recipe, bundle, fw, out):
@@ -46,7 +58,7 @@ def commands(recipe, bundle, fw, out):
         if img.get("flashmap"):
             cmd.append(f"-DREMAPPR_FLASHMAP={os.path.join(bundle, img['flashmap'])}")
         for k, v in sorted(img.get("sysbuild", {}).items()):
-            cmd.append(f"-DSB_CONFIG_{k}={v}")
+            cmd.append(f"-DSB_CONFIG_{k}={sb_value(v)}")
         cmds.append(cmd)
     return cmds
 

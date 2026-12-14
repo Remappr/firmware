@@ -38,6 +38,16 @@ config REMAPPR_HID_MOUSE
 config REMAPPR_HID_GAMEPAD
 	default y if $(dt_nodelabel_enabled,hid_gamepad) && $(DT_UDC)
 
+# Opt-in for a mouse or joystick image without its pointer/gamepad USB
+# interface (native_sim smoke build): it boots and logs, nothing more. Without
+# it such an image is a configure error (boards-and-config-plan D6).
+config REMAPPR_BOOT_LOG_STUB
+	bool "Allow a pointer/gamepad image with no HID interface (boot log only)"
+	help
+	  A mouse or joystick node without REMAPPR_HID_MOUSE / REMAPPR_HID_GAMEPAD
+	  has no input path and flashes a dead device. Say y only for a smoke
+	  build that checks the boot log.
+
 config REMAPPR_CONTROL
 	default y if $(dt_nodelabel_enabled,hid_ctrl) && $(DT_UDC)
 

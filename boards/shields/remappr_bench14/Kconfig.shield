@@ -1,2 +1,0 @@
-config SHIELD_REMAPPR_BENCH14
-	def_bool $(shields_list_contains,remappr_bench14)

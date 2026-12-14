@@ -15,8 +15,9 @@ default build is a follower.
 ## Targets
 
 `native_sim` is the simulator target (the node-bus ports are PTYs). The
-`boards/<board>_sim.overlay` files map the node-bus ports and the demo LEDs,
-haptics and display onto real boards for bring-up.
+bench rigs in `tests/rigs/sim/` map the node-bus ports and the demo LEDs,
+haptics and display onto real boards for bring-up; a hardware build passes
+one with `-Dremappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/sim/<board>.overlay`.
 
 ## Build
 

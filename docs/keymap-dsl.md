@@ -23,22 +23,40 @@ encoders, sliders, RGB, displays, …), physical layout, and the keymap (layers 
 actions). The **build generates** everything Zephyr needs from it:
 
 ```
-board.json ──(generator)──▶ <board>.overlay   hardware devicetree: pins, matrix, peripherals
-                          ├▶ <board>.conf       Kconfig: which features compile in
-                          └▶ default.rmbc        factory-default keymap blob
+device JSON ──(board-gen)──▶ boards/shields/<slug>[_<node>]/   shield: pins, matrix, parts, ports,
+   │                                                           controller facts (safe-boot, status LED,
+   │                                                           fw-update route, watchdog, USB speed)
+   ├────────────────────────▶ <slug>.build.json                 recipe: board target, preset, shield,
+   │                                                           snippets, sysbuild options, flashmap
+   ├────────────────────────▶ flashmap overlay                  memory map copied into the bundle
+   └────────────────────────▶ default.rmbc                      factory-default keymap blob
                                    │
-                                   ▼  west build ──▶ firmware image
+                                   ▼  tools/recipe/build_from_json.py ──▶ west build ──▶ image(s)
 ```
 
-So the devicetree DSL in this doc is primarily a **generated artifact** (and stays
-hand-authorable for bring-up). **Interim working mode (until the generator exists):
-overlays, `.conf`s, and RMBC blobs are hand-authored** — the DT DSL (P1–P3) is the
-surface we build on now; the JSON generator (§12) automates producing them later, as
-the end goal. The JSON schema mirrors §5.2/§6 **1:1** — same action
-names, same layout tokens — so there is **one vocabulary** across JSON, devicetree,
-the RMBC blob, and the engine. §5.2 is that single registry: a feature is defined
-once and every layer reuses it. This realizes the config-json pipeline
-(docs/remappr_firmware_architecture_plan.md §44) and the universal-config mandate (no board-specific C).
+The output is a **self-contained bundle**, not `<board>.overlay` + `<board>.conf`:
+the controller board itself is never generated, it is data (below). The bundle is
+passed as `-DBOARD_ROOT=<bundle>`, so a build needs nothing from the firmware tree
+but the app and `build_from_json.py` (one `west build` per image in `build.json`).
+
+Board data has four layers, kept in the `Remappr/boards` repo (west module
+`remappr_boards`); only bench-rig wiring stays in the firmware (`tests/rigs/`):
+
+| Layer | Folder | Says |
+|---|---|---|
+| SoC | `socs/<vendor>/<family>/` | the chip: pin naming, USB endpoints, flash, WS2812 timings, ROM bootloader |
+| Part | `parts/<category>/` | reusable component presets (`ws2812b`, `ec11`, `pmw3360`) |
+| Controller | `controllers/<vendor>/<board>/` | a reusable dev board or module: SoC, Zephyr target, pin labels, fixed LEDs/buttons, bootloader, memory maps |
+| Device | `devices/<maker>/<device>/device.json` | a product: standalone, no `$ref`; hardware plus `communication` |
+| Bench rig | firmware `tests/rigs/` | how the bench is wired (node-bus USART, coproc SPIS, sim overlays) |
+
+`communication` declares how a device talks, never who it talks to: `nodeBus`
+(`role` main/follower, `transport` `usart` falling back to `uart` on chips with no
+USART), `wireless` (`protocols`, `role: receiver` for a dongle, `coproc` for a
+companion radio MCU on the same board) and, for a split, `split`/`sides`. A
+standalone dongle, a modular node (numpad, trackball) and a split with extra nodes
+are each their own `device.json`; pairing is decided at runtime. A device with a
+`coproc` or a split emits one shield per image and one `images[]` entry each.
 
 At runtime the app still pushes an RMBC blob to remap live (§8.4); the generated
 default is just the power-on state. The generator + engine are MCU-agnostic (STM32U5

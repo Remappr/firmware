@@ -18,7 +18,7 @@ devicetree `remappr,keymap` defaults.
 Any Zephyr board with a USB device controller and GPIOs for the keys. What the
 device has is described in devicetree, not in this app's code:
 
-- **Keys and LEDs** come from a shield (`boards/shields/`), applied to this
+- **Keys and LEDs** come from a shield (board-gen, the boards catalog), applied to this
   image only so they do not leak into MCUboot: `-Dremappr_SHIELD=<shield>`.
   The matrix driver (`remappr,kbd-matrix`) takes rows, columns and diode
   direction from devicetree.

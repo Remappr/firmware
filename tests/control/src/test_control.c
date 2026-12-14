@@ -3813,6 +3813,7 @@ ZTEST(control, test_fw_get_info_lists_identity_and_routes)
 	bool hash_seen = false;
 	bool source_seen = false;
 	bool serial_seen = false;
+	bool hw_id_seen = false;
 	uint8_t uid[8];
 	char hex[17];
 	const ssize_t uid_len = hwinfo_get_device_id(uid, sizeof(uid));
@@ -3834,6 +3835,12 @@ ZTEST(control, test_fw_get_info_lists_identity_and_routes)
 			zassert_equal(all[o + 2], 0x00, "hash byte 0");
 			zassert_equal(all[o + 2 + 31], 0x1f, "hash byte 31");
 			hash_seen = true;
+			continue;
+		}
+		if (all[o] == REMAPPR_FW_INFO_HW_ID) {
+			zassert_equal(all[o + 1], strlen(CONFIG_REMAPPR_HW_ID), "hw_id length");
+			zassert_mem_equal(&all[o + 2], CONFIG_REMAPPR_HW_ID, all[o + 1], "hw_id");
+			hw_id_seen = true;
 			continue;
 		}
 		if (all[o] == REMAPPR_FW_INFO_SOURCE) {
@@ -3860,6 +3867,7 @@ ZTEST(control, test_fw_get_info_lists_identity_and_routes)
 	zassert_true(route_seen, "the overlay's route is listed");
 	zassert_true(hash_seen && source_seen, "the build identity is listed");
 	zassert_true(serial_seen, "the route's bootloader serial is listed");
+	zassert_true(hw_id_seen, "the hardware identity is listed");
 
 	/* Past the end: refused. */
 	const uint8_t past[2] = {(uint8_t)(total + 1U), (uint8_t)((total + 1U) >> 8)};

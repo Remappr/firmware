@@ -153,6 +153,7 @@ from remappr_proto import (
     FW_INFO_SOURCE,
     FW_INFO_SLOT,
     FW_INFO_BOOT_SERIAL,
+    FW_INFO_HW_ID,
     FW_XFER_STATES,
     FW_INFO_UPDATE,
     FW_SLOT_F_CONFIRMED,
@@ -458,6 +459,8 @@ def cmd_fw_info(ctrl: Control, short_id: int = 0) -> None:
             print(f"  unit id     : {v.hex()}")
         elif t == FW_INFO_BOARD:
             print(f"  board       : {v.decode(errors='replace')}")
+        elif t == FW_INFO_HW_ID:
+            print(f"  hw id       : {v.decode(errors='replace')}")
         elif t == FW_INFO_VERSION:
             which = {0: "main", 1: "coproc"}.get(v[0], f"image {v[0]}")
             print(f"  version     : {which} {v[1]}.{v[2]}.{v[3]}")

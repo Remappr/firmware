@@ -9,6 +9,8 @@ manifest:
       url-base: https://github.com/nrfconnect
     - name: zephyrproject
       url-base: https://github.com/zephyrproject-rtos
+    - name: remappr
+      url-base: https://github.com/Remappr
 
   projects:
     # NCS's manifest does not import Zephyr's hal_stm32 (Nordic-only scope), but the
@@ -38,6 +40,17 @@ manifest:
           - zcbor             # mcumgr SMP encoding
           - picolibc
           - littlefs
+
+    # The boards catalog (docs/boards-and-config-plan.md §4.3): controllers,
+    # their memory maps (REMAPPR_FLASHMAP=<controller>[:<map>]) and the
+    # board-gen shields the twister scenarios build (a Zephyr module whose
+    # generated/ is a board root). Product builds do not need it: a board-gen
+    # bundle carries its own shield and map.
+    - name: remappr_boards
+      remote: remappr
+      repo-path: boards
+      path: modules/remappr-boards
+      revision: 5728a5700cba0294455cc6ed9d78158337b01352
 
   self:
     path: remappr-firmware

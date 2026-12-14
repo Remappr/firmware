@@ -24,8 +24,8 @@ defaults do not change. The snippet is the only switch.
 
    ```sh
    west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/remappr \
-   	-S remappr-release -- -DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_proto_matrix \
-   	-DREMAPPR_FLASHMAP=boards/flashmap/nucleo_u5a5zj_q.overlay \
+   	-S remappr-release -- -DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_proto_matrix_u5a5 \
+   	-DREMAPPR_FLASHMAP=nucleo_u5a5zj_q \
    	-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"$HOME/keys/remappr-u5.pem\"
    ```
 

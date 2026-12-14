@@ -462,6 +462,10 @@ static bool put_rec(uint8_t *buf, size_t cap, size_t *o, uint8_t type, const voi
 	return true;
 }
 
+BUILD_ASSERT(sizeof(CONFIG_REMAPPR_HW_ID) > 1U &&
+		     sizeof(CONFIG_REMAPPR_HW_ID) - 1U <= REMAPPR_FW_HW_ID_MAX,
+	     "CONFIG_REMAPPR_HW_ID: 1 to REMAPPR_FW_HW_ID_MAX characters");
+
 size_t remappr_fw_info_build(uint8_t *buf, size_t cap)
 {
 	size_t o = 0;
@@ -476,6 +480,8 @@ size_t remappr_fw_info_build(uint8_t *buf, size_t cap)
 	     !put_rec(buf, cap, &o, REMAPPR_FW_INFO_UNIT_ID, uid, (size_t)uid_len)) ||
 	    !put_rec(buf, cap, &o, REMAPPR_FW_INFO_BOARD, CONFIG_BOARD_TARGET,
 		     sizeof(CONFIG_BOARD_TARGET) - 1U) ||
+	    !put_rec(buf, cap, &o, REMAPPR_FW_INFO_HW_ID, CONFIG_REMAPPR_HW_ID,
+		     sizeof(CONFIG_REMAPPR_HW_ID) - 1U) ||
 	    !put_rec(buf, cap, &o, REMAPPR_FW_INFO_VERSION, main_ver, sizeof(main_ver))) {
 		return 0;
 	}
