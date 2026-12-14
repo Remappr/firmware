@@ -7,12 +7,17 @@
 
 cmake_minimum_required(VERSION 3.20.0)
 
-# The keyboard's radio_local_keyboard.conf config slots, on a board that carves
-# them only with it (a sysbuild build gets them from sysbuild.cmake instead).
-include(${CMAKE_CURRENT_LIST_DIR}/radio_local.cmake)
-remappr_radio_local_overlay("${EXTRA_CONF_FILE}" "${BOARD}" _remappr_slots_overlay)
-if(_remappr_slots_overlay)
-  list(APPEND EXTRA_DTC_OVERLAY_FILE ${_remappr_slots_overlay})
+# The memory map (REMAPPR_FLASHMAP, see sysbuild.cmake) on a build without
+# sysbuild (--no-sysbuild, IDE presets): the app gets the same overlay. Under
+# sysbuild, sysbuild.cmake hands it to this image instead.
+if(REMAPPR_FLASHMAP AND NOT SYSBUILD)
+  foreach(_m ${REMAPPR_FLASHMAP})
+    cmake_path(ABSOLUTE_PATH _m BASE_DIRECTORY ${CMAKE_CURRENT_LIST_DIR} NORMALIZE)
+    if(NOT EXISTS ${_m})
+      message(FATAL_ERROR "REMAPPR_FLASHMAP: ${_m} not found")
+    endif()
+    list(APPEND EXTRA_DTC_OVERLAY_FILE ${_m})
+  endforeach()
 endif()
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})

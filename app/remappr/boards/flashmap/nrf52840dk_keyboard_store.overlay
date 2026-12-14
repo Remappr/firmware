@@ -1,13 +1,11 @@
 /*
- * keyboard_node on the nRF52840 DK with radio_local_keyboard.conf — the config slots.
- *
- * radio_local_keyboard.conf turns the flash config store on (CONFIG_REMAPPR_CONFIG_STORE_FLASH)
- * so the radio build can serve a relayed control read (app->dongle->node->host,
- * RUCP §6). The store needs the dual config slots (config_a/config_b, §19/§22),
- * so they are carved here, applied only with that fragment (radio_local.cmake):
- * a DK build with the store off reserves none (invariant 1 of
- * docs/universal-device-model.md). The product MCUs (nRF54LM20 / STM32U5A5)
- * own the frozen map; this is a bench carve on a borrowed DK.
+ * Remappr memory map, nRF52840 DK, keyboard preset with the config store on
+ * (radio_local_keyboard.conf, ble_peer.conf). Config input, not firmware: the
+ * build passes it as REMAPPR_FLASHMAP. A partial map: it keeps the board's
+ * stock map and only adds the dual config slots (config_a/config_b, §19/§22)
+ * the store needs, so a DK keyboard build with the store off passes no map
+ * and reserves none (invariant 1 of docs/universal-device-model.md).
+ * Builds without MCUboot (SB_CONFIG_REMAPPR_MCUBOOT=n).
  *
  * Stock nrf52840dk map: boot@0 (48K) / slot0@c000 (472K, code-partition) /
  * slot1@82000 (472K) / storage@f8000 (32K). With no MCUboot the app links from
