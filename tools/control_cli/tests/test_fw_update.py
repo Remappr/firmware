@@ -6,6 +6,8 @@ image, FW_CONFIRM, and the config check after."""
 
 import struct
 
+import subprocess
+
 import pytest
 
 import fw_update
@@ -311,6 +313,37 @@ def test_route_choice_prefers_level_a(node, dev):
     assert fw_update.pick_route(info, ["usb-dfuse", "remappr-slot"], "usb-dfuse")["index"] == 0
     with pytest.raises(ControlError, match="no route"):
         fw_update.pick_route(info, ["uf2"], None)
+
+
+def test_route_levels_slot_then_mcuboot_dfu_then_vendor(node, dev):
+    """The stick's order: remappr-slot, MCUboot's usb-dfu, then nordic-dfu,
+    whatever order the unit lists them in."""
+    info = {"routes": [{"index": 0, "kind": "nordic-dfu"}, {"index": 1, "kind": "usb-dfu"},
+                       {"index": 2, "kind": "remappr-slot"}]}
+    kinds = ["nordic-dfu", "usb-dfu", "remappr-slot"]
+    assert fw_update.pick_route(info, kinds, None)["kind"] == "remappr-slot"
+    assert fw_update.pick_route(info, kinds[:2], None)["kind"] == "usb-dfu"
+
+
+def test_usb_dfu_writes_slot_1_of_the_unit(monkeypatch):
+    """dfu-util writes alt 1 of the bootloader with the unit's serial; MCUboot
+    resets once the image is in, so "Download done" is success."""
+    seen = []
+
+    def run(args, what):
+        seen.append(args)
+        return subprocess.CompletedProcess(args, 74, "Download done.\n", "error get_status\n")
+
+    monkeypatch.setattr(fw_update, "_run", run)
+    fw_update.UsbDfuBackend().write({"usb_id": [0x1209, 0x0005], "serial": "C8C31DCD4C2D1234"},
+                                    IMAGE, {})
+    args = seen[0]
+    assert args[:5] == ["dfu-util", "-d", "1209:0005", "-S", "C8C31DCD4C2D1234"]
+    assert args[5:8] == ["-a", "1", "-D"]
+    monkeypatch.setattr(fw_update, "_run",
+                        lambda a, w: subprocess.CompletedProcess(a, 74, "", "No DFU capable USB device"))
+    with pytest.raises(ControlError, match="dfu-util failed"):
+        fw_update.UsbDfuBackend().write({"usb_id": [0x1209, 0x0005]}, IMAGE, {})
 
 
 def test_usb_bootloaders_are_read_from_sysfs(tmp_path, monkeypatch):

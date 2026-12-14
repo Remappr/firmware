@@ -160,6 +160,9 @@ def _read_fields(b):
 
 
 def nordic_zip(app_bin):
+    # The bootloader writes whole words: an image not a multiple of 4 fails its
+    # CRC check. nrfutil pads the same way.
+    app_bin += b"\xff" * (-len(app_bin) % 4)
     buf = io.BytesIO()
     man = {"manifest": {"application": {"bin_file": "app.bin", "dat_file": "app.dat"}}}
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -169,10 +172,14 @@ def nordic_zip(app_bin):
     return buf.getvalue()
 
 
-def check_nordic_zip(data):
+def _nordic_parts(data):
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         app = json.loads(z.read("manifest.json"))["manifest"]["application"]
-        app_bin, dat = z.read(app["bin_file"]), z.read(app["dat_file"])
+        return z.read(app["bin_file"]), z.read(app["dat_file"])
+
+
+def check_nordic_zip(data):
+    app_bin, dat = _nordic_parts(data)
     init = _read_fields(_read_fields(_read_fields(dat)[1][0])[2][0])
     if init[4][0] != 0 or init[7][0] != len(app_bin):
         raise PkgError("nordic zip: init packet type or size does not match the app")
@@ -262,7 +269,12 @@ def _routes(edt):
     if len(nodes) > 1:
         raise PkgError("more than one remappr,fw-update node")
     out = []
-    for n in nodes[0].props["routes"].val if nodes else []:
+    listed = list(nodes[0].props["routes"].val) if nodes else []
+    # MCUboot's USB DFU mode: the app lists it after the board's routes.
+    dfu = edt.label2node.get("mcuboot_usb_dfu")
+    if dfu is not None and dfu.status == "okay":
+        listed.append(dfu)
+    for n in listed:
         p = n.props
         r = {"kind": p["kind"].val, "software": False}
         if "usb-id" in p:
@@ -319,6 +331,9 @@ def pack_build(build, dest, manifest_key):
             with open(os.path.join(zdir, "zephyr.signed.bin"), "rb") as f:
                 add(f"{stem}.signed.bin", f.read(), kind,
                     load_address=_part(edt, "slot0_partition")[0], key=signed_key)
+        elif kind == "usb-dfu":  # MCUboot's own DFU mode: the signed app into slot 1
+            with open(os.path.join(zdir, "zephyr.signed.bin"), "rb") as f:
+                add(f"{stem}.signed.bin", f.read(), kind, key=signed_key)
         elif kind in ("usb-dfuse", "wb32-dfu") and mcuboot:
             ranges = [_part(edt, "boot_partition"), _part(edt, "slot0_partition")]
             addr, data = full_image(
@@ -333,6 +348,15 @@ def pack_build(build, dest, manifest_key):
             with open(os.path.join(zdir, "zephyr.uf2"), "rb") as f:
                 add(f"{stem}.uf2", f.read(), kind,
                     family_id=int(cfg["CONFIG_BUILD_OUTPUT_UF2_FAMILY_ID"], 0))
+        elif kind == "nordic-dfu" and mcuboot:
+            # The Nordic bootloader writes at its own app start, where MCUboot
+            # sits: MCUboot and the signed app go as one image.
+            ranges = [_part(edt, "boot_partition"), _part(edt, "slot0_partition")]
+            addr, data = full_image(
+                os.path.join(build, "mcuboot", "zephyr", "zephyr.hex"),
+                os.path.join(zdir, "zephyr.signed.hex"), ranges)
+            add(f"{stem}.nordic.zip", nordic_zip(data), kind, load_address=addr,
+                key=signed_key, ranges=[list(x) for x in ranges], slot0=ranges[1][0])
         elif kind == "nordic-dfu":
             ih = IntelHex(os.path.join(zdir, "zephyr.hex"))
             add(f"{stem}.nordic.zip", nordic_zip(ih.tobinstr()), kind,
@@ -399,12 +423,12 @@ def verify(path, keys_dir=DEV_KEYS):
                 pub = load_private(pem).public_key()
                 if key_fingerprint(pub) != a["key"]:
                     raise PkgError(f"{a['file']}: not signed with the {cls} key")
-                image = data
+                image = _nordic_parts(data)[0] if a["route"] == "nordic-dfu" else data
                 if "ranges" in a:  # MCUboot + app: boot partition start to slot 0 end
                     (boot, _), (slot0, size) = a["ranges"]
-                    if a["load_address"] != boot or boot + len(data) > slot0 + size:
+                    if a["load_address"] != boot or boot + len(image) > slot0 + size:
                         raise PkgError(f"{a['file']}: not inside boot + slot 0")
-                    image = data[slot0 - boot:]
+                    image = image[slot0 - boot:]
                 mcuboot_verify(image, pem)
             if a["route"] == "nordic-dfu":
                 check_nordic_zip(data)

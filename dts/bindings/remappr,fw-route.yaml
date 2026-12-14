@@ -86,7 +86,11 @@ properties:
     description: |
       How the bootloader makes its USB serial from the chip, so the device
       can report it (FW_GET_INFO BOOT_SERIAL) and the host can tell which
-      unit a bootloader belongs to: "hwinfo", the hwinfo device id in
-      uppercase hex; "st-uid96", the ST ROM's hex8(UID word 0 + word 2) then
+      unit a bootloader belongs to: "hwinfo", the last 8 bytes of the
+      hwinfo device id in uppercase hex (Zephyr's USB device stack); "st-uid96", the ST ROM's hex8(UID word 0 + word 2) then
       the top 4 hex digits of word 1; "nordic-deviceaddr", the nRF5 SDK's
       hex4(FICR DEVICEADDR[1] | 0xC000) then hex8(DEVICEADDR[0]).
+
+  image-checked:
+    type: boolean
+    description: The bootloader checks the image's signature before it runs it.

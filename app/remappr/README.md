@@ -44,6 +44,12 @@ map as config.
   takes the board's own map, which must then have those partitions.
 - `-DSB_CONFIG_REMAPPR_MCUBOOT=n` builds the app alone, for a board whose
   vendor bootloader must stay first or a bench build that needs none.
+- `-DSB_CONFIG_REMAPPR_MCUBOOT_DFU_USB=y` gives MCUboot its own USB DFU mode
+  (default: none): holding the board's `mcuboot-button0` at reset, or no
+  bootable image, puts MCUboot in DFU as `1209:0005` "Remappr Bootloader", and
+  the app reports the `usb-dfu` route. For chips with no ROM USB bootloader
+  and no vendor bootloader claiming the same button; it costs MCUboot about
+  25 KB. On Linux, dfu-util needs a udev rule giving the user `1209:0005`.
 - A product JSON sets both: `sysbuild` options and the map file (`tools/recipe`).
 
 `boards/flashmap/` holds the maps of the bench boards; the twister scenarios in

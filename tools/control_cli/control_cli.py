@@ -1851,7 +1851,7 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--previous", action="store_true",
                     help="put back the package installed before the last good one (D11)")
     up.add_argument("--route", default=None,
-                    help="force a route kind (remappr-slot, usb-dfuse, nordic-dfu, uf2)")
+                    help="force a route kind (remappr-slot, usb-dfu, usb-dfuse, nordic-dfu, uf2)")
     up.add_argument("--image", default=None,
                     help="bench: a raw file (signed image, DFU .zip, .uf2), no package checks")
     up.add_argument("--keys", default=None,

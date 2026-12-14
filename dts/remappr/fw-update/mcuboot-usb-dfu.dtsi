@@ -1,0 +1,29 @@
+/*
+ * Firmware update catalog: MCUboot's own USB DFU mode (D10b), built in with
+ * SB_CONFIG_REMAPPR_MCUBOOT_DFU_USB. Entered by holding the mcuboot-button0
+ * button at reset (no software entry: MCUboot's USB DFU reads no boot mode).
+ * The host writes a signed image over the image in slot 0 (DFU alt 1: inside
+ * MCUboot, Zephyr's flash_img writes slot 0); MCUboot checks its signature at
+ * the next boot and stays in DFU if it fails. No revert: the old image is gone. The USB identity matches app/remappr/sysbuild/usb-dfu-mcuboot.conf.
+ * The app lists this route on its own: a board does not add it to its
+ * remappr,fw-update routes.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_FW_UPDATE_MCUBOOT_USB_DFU_DTSI
+#define REMAPPR_FW_UPDATE_MCUBOOT_USB_DFU_DTSI
+
+/ {
+	mcuboot_usb_dfu: fw-route-mcuboot-usb-dfu {
+		compatible = "remappr,fw-route";
+		kind = "usb-dfu";
+		usb-serial = "hwinfo";
+		usb-id = <0x1209 0x0005>;
+		manual-entry = "button";
+		image-checked;
+		status = "disabled";
+	};
+};
+
+#endif /* REMAPPR_FW_UPDATE_MCUBOOT_USB_DFU_DTSI */
