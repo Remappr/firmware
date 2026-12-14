@@ -1,0 +1,12 @@
+/*
+ * The app's side of MCUboot's USB DFU mode (SB_CONFIG_REMAPPR_MCUBOOT_DFU_USB,
+ * sysbuild.cmake): the route it adds, reported by FW_GET_INFO after the
+ * board's own routes.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include <remappr/fw-update/mcuboot-usb-dfu.dtsi>
+
+&mcuboot_usb_dfu {
+	status = "okay";
+};

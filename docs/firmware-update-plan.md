@@ -1082,6 +1082,21 @@ product hand overlays are deleted; bench fixtures stay.
    - PRs: **4a** MCUboot and the flash maps, **4b** the update mode, the routes
      and the host backend, **4c** the client if it must read anything new;
      HIL after 4a and 4b on the mouse (DK 1050257535) and the stick.
+   - 4b as built: `SB_CONFIG_REMAPPR_MCUBOOT_DFU` (none, or `_USB`: MCUboot's
+     `BOOT_USB_DFU_GPIO` on the `mcuboot-button0` alias, plus
+     `BOOT_USB_DFU_NO_APPLICATION`, serial recovery off), default none on
+     every MCU; the stick and mouse scenarios turn it on. MCUboot enumerates
+     as `1209:0005` "Remappr Bootloader" with the hwinfo serial; it writes
+     slot 1 (DFU alt 1) as a test image, so the route is checked and reverts.
+     It has no software entry: MCUboot's USB DFU reads no boot mode, and on
+     a two-slot board `remappr-slot` already covers that case. The route is
+     the catalog entry `dts/remappr/fw-update/mcuboot-usb-dfu.dtsi`, which
+     sysbuild enables in the app; FW_GET_INFO lists it after the board's
+     routes. Stick MCUboot: 57.3 KB of 60 KB. On an MCUboot board the
+     `nordic-dfu` artifact is now MCUboot plus the signed app from the boot
+     partition (the Nordic bootloader writes at its own app start). The
+     `hwinfo` serial is the last 8 bytes of the id, as Zephyr's USB stack
+     makes it.
 5. **Sub-chips.** SPI `FW_*` into the coprocessor; paired apply and confirm, and
    the ordering rules. HIL: break either image, both revert.
 6. **Releases and the app.** `release.yml` and `beta.yml` (#257) extended
