@@ -208,16 +208,27 @@
 		HID_INPUT(0x00), /* Data,Array,Abs */                        \
 	HID_END_COLLECTION
 
+/* System Control usage range the system-control interface declares: System
+ * Power Down (0x81) .. System Warm Restart (0x8F). It stops before 0x90 (System
+ * D-Pad Up/Down/Right/Left) and leaves out 0x30..0x38 (X/Y/Z/Rx/Ry/Rz/Slider/
+ * Dial/Wheel): a host that maps those builds joystick axes / D-pad buttons, and
+ * Linux udev then tags the interface ID_INPUT_JOYSTICK (a phantom controller). */
+#define REMAPPR_HID_SYSCTRL_USAGE_MIN 0x81
+#define REMAPPR_HID_SYSCTRL_USAGE_MAX 0x8F
+
 /* System control (power/sleep/wake): one 16-bit array slot carrying the active
- * Generic-Desktop System Control usage (0 = released). Input-only. */
+ * Generic-Desktop System Control usage (0 = released: HID 1.11 §6.2.2.5, an
+ * array value outside Logical Min..Max means no control is asserted). Logical
+ * Min/Max are 2-byte items because a 1-byte 0x81/0x8F would read as negative
+ * (signed). Input-only. */
 #define REMAPPR_HID_SYSTEM_REPORT_DESC                                         \
 	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),                                 \
 	HID_USAGE(0x80), /* System Control */                                  \
 	HID_COLLECTION(HID_COLLECTION_APPLICATION),                            \
-		HID_LOGICAL_MIN8(0),                                          \
-		HID_LOGICAL_MAX16(0xB7, 0x00),                               \
-		HID_USAGE_MIN8(0),                                           \
-		HID_USAGE_MAX16(0xB7, 0x00),                                 \
+		HID_LOGICAL_MIN16(REMAPPR_HID_SYSCTRL_USAGE_MIN, 0x00),      \
+		HID_LOGICAL_MAX16(REMAPPR_HID_SYSCTRL_USAGE_MAX, 0x00),      \
+		HID_USAGE_MIN8(REMAPPR_HID_SYSCTRL_USAGE_MIN),               \
+		HID_USAGE_MAX8(REMAPPR_HID_SYSCTRL_USAGE_MAX),               \
 		HID_REPORT_SIZE(16),                                         \
 		HID_REPORT_COUNT(1),                                         \
 		HID_INPUT(0x00), /* Data,Array,Abs */                        \
