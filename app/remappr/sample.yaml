@@ -94,7 +94,7 @@ tests:
   # check); hardware scenarios are build only.
   app.remappr.mouse.native_sim:
     sysbuild: false
-    extra_args: FILE_SUFFIX=mouse
+    extra_args: FILE_SUFFIX=mouse CONFIG_REMAPPR_BOOT_LOG_STUB=y
     platform_allow: native_sim
     integration_platforms: [native_sim]
     harness: console
@@ -157,7 +157,7 @@ tests:
   # check); hardware scenarios are build only.
   app.remappr.joystick.native_sim:
     sysbuild: false
-    extra_args: FILE_SUFFIX=joystick
+    extra_args: FILE_SUFFIX=joystick CONFIG_REMAPPR_BOOT_LOG_STUB=y
     platform_allow: native_sim
     integration_platforms: [native_sim]
     harness: console
