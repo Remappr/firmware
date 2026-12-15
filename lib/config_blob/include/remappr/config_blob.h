@@ -271,6 +271,19 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 				 struct remappr_keymap *out_km);
 
 /**
+ * Check a blob's keymap tables as remappr_config_decode_keymap would decode
+ * them at @p pools' capacities, without writing any pool or keymap (only the
+ * `_cap` fields of @p pools are read). For a host push, before activation:
+ * also refuses more combos than the engine tracks (REMAPPR_BEHAVIOR_COMBO_MAX)
+ * or more than 32 conditionals (the engine's u32 active mask), which a stored
+ * config may still carry and the engine ignores.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_check_keymap(const uint8_t *buf, size_t len,
+				const struct remappr_config_pools *pools);
+
+/**
  * Encode a live keymap back into an RMBC blob (inverse of decode_keymap): emits
  * LAYER + BEHAVIOR + BINDING, plus SUBS / MACRO / POSHOLD when the keymap uses
  * them, with an identity binding (BEHAVIOR = cells[] verbatim, BINDING = 0..N).

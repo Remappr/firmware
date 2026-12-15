@@ -9,7 +9,8 @@
  * is declared here with a `kmd_` prefix so the generic decode_* names do not
  * leak into the firmware's global symbol namespace (the radio_link/behavior
  * split idiom). No file-scope state anywhere — every decoder writes into the
- * caller-owned remappr_config_pools.
+ * caller-owned remappr_config_pools; a NULL backing array (check-only decode,
+ * remappr_config_check_keymap) means check the bounds and write nothing.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */

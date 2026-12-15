@@ -49,7 +49,9 @@ int kmd_decode_key_overrides(const uint8_t *buf, size_t len,
 
 	off = 2U;
 	for (uint16_t i = 0; i < count; i++) {
-		struct remappr_key_override *ko = &pools->key_overrides[i];
+		struct remappr_key_override tmp; /* check only: no pool */
+		struct remappr_key_override *ko =
+			pools->key_overrides != NULL ? &pools->key_overrides[i] : &tmp;
 		uint16_t layers = rd_u16(&data[off + 6U]);
 
 		/* The layer mask must not name a layer the keymap lacks. */

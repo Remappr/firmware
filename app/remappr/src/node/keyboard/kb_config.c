@@ -1180,7 +1180,9 @@ static int kb_config_check_push(const uint8_t *blob, size_t len)
 	rc = (rc != 0) ? rc
 		       : remappr_config_check_macro_calls(blob, len, nested, ARRAY_SIZE(nested));
 #endif
-	return rc;
+	/* Every bound and reference the commit's decode checks, at the pools'
+	 * capacities, before activation and without touching the live pools. */
+	return (rc != 0) ? rc : remappr_config_check_keymap(blob, len, &cfg_pools);
 }
 #endif
 

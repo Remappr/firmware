@@ -63,7 +63,8 @@ int kmd_decode_poshold(const uint8_t *buf, size_t len,
 			return REMAPPR_CONFIG_ERR_BOUNDS;
 		}
 
-		uint16_t *plist = &pools->trigger_positions[pos_used];
+		uint16_t *plist = pools->trigger_positions != NULL
+					  ? &pools->trigger_positions[pos_used] : NULL;
 
 		for (uint8_t k = 0; k < np; k++) {
 			uint16_t p = rd_u16(&data[off + (uint32_t)k * 2U]);
@@ -71,10 +72,15 @@ int kmd_decode_poshold(const uint8_t *buf, size_t len,
 			if (p >= num_positions) {
 				return REMAPPR_CONFIG_ERR_REFERENCE;
 			}
-			plist[k] = p;
+			if (plist != NULL) {
+				plist[k] = p;
+			}
 		}
 		off += (uint32_t)np * 2U;
 		pos_used = (uint16_t)(pos_used + np);
+		if (plist == NULL || pools->behaviors == NULL) { /* check only */
+			continue;
+		}
 
 		pools->behaviors[bidx].trigger_positions = plist;
 		pools->behaviors[bidx].num_trigger_positions = np;
