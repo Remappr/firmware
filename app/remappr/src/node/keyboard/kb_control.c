@@ -30,6 +30,7 @@
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
 #include <remappr/behavior_info.h>
+#include <remappr/table_limits.h>
 #include <remappr/device_config.h> /* the control core and the store */
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h> /* relay-only control: poll + reply over the 2.4 GHz link (§6) */
@@ -193,11 +194,27 @@ static int control_behaviors(void *user, uint8_t start, uint8_t *buf, size_t cap
 	return remappr_behavior_list(&u, start, buf, cap);
 }
 
+/* GET_TABLE_LIMITS: the pools the config decoder fills, so a limit is what a
+ * push is refused at. GET_OP_SUPPORT: the peripheral kinds VALIDATE accepts. */
+static int control_table_limits(void *user, uint16_t start, uint8_t *buf, size_t cap)
+{
+	ARG_UNUSED(user);
+	return remappr_table_limits_page(&cfg_pools, start, buf, cap);
+}
+
+static int control_op_support(void *user, uint16_t start, uint8_t *buf, size_t cap)
+{
+	ARG_UNUSED(user);
+	return remappr_op_support_page(kb_peripheral_kinds(), start, buf, cap);
+}
+
 static const struct remappr_control_keymap_ops control_keymap_ops = {
 	.count = control_keymap_count,
 	.get = control_keymap_get,
 	.bounds = control_keymap_bounds,
 	.behaviors = control_behaviors,
+	.table_limits = control_table_limits,
+	.op_support = control_op_support,
 };
 
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)

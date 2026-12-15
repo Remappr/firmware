@@ -8,6 +8,8 @@ import re
 import struct
 import zlib
 
+import pytest
+
 from conftest import ERR_CMD, OK
 
 import control_cli as cc
@@ -158,6 +160,50 @@ def test_behaviors_paged(node, link, capsys):
     assert "key" in out and "built, used" in out
     assert "needs pointer" in out
     assert " 12  ?" in out
+
+
+def _limit_rec(table, res, unit, kind, mx, extra=b""):
+    return bytes([8 + len(extra)]) + struct.pack("<BBBBI", table, res, unit, kind, mx) + extra
+
+
+def test_limits_paged_skips_longer_records(node, link, capsys):
+    from remappr_proto import KBD_GET_TABLE_LIMITS
+    recs = [_limit_rec(6, 0, 0, 0, 32), _limit_rec(6, 3, 2, 2, 0, b"\xaa\xbb"),
+            _limit_rec(34, 7, 0, 2, 1)]
+
+    def page(a, _t):
+        first = struct.unpack("<H", a)[0]
+        chunk = recs[first:first + 2]
+        return OK, struct.pack("<BHHH", 1, len(recs), first, len(chunk)) + b"".join(chunk)
+    node.handlers[(NS_KEYBOARD, KBD_GET_TABLE_LIMITS)] = page
+    cc.cmd_limits(link)
+    out = capsys.readouterr().out
+    assert "3 limits" in out and "macro" in out and "definition-directory" in out
+    assert "depth" in out and "format-version" in out
+
+
+def test_limits_rejects_a_stalled_or_truncated_page(node, link):
+    from remappr_proto import KBD_GET_TABLE_LIMITS
+    stalled = struct.pack("<BHHH", 1, 2, 0, 0)
+    node.handlers[(NS_KEYBOARD, KBD_GET_TABLE_LIMITS)] = lambda a, _t: (OK, stalled)
+    with pytest.raises(cc.ControlError, match="no progress"):
+        cc.cmd_limits(link)
+    cut = struct.pack("<BHHH", 1, 1, 0, 1) + _limit_rec(6, 0, 0, 0, 32)[:-1]
+    node.handlers[(NS_KEYBOARD, KBD_GET_TABLE_LIMITS)] = lambda a, _t: (OK, cut)
+    with pytest.raises(cc.ControlError, match="truncated"):
+        cc.cmd_limits(link)
+
+
+def test_ops_lists_peripheral_kinds(node, link, capsys):
+    from remappr_proto import KBD_GET_OP_SUPPORT
+    recs = [bytes([8]) + struct.pack("<BBBBHH", 1, 2, 1, 0, 0, 65535),
+            bytes([8]) + struct.pack("<BBBBHH", 1, 4, 0, 1, 0, 65535)]
+    body = struct.pack("<BHHH", 1, 2, 0, 2) + b"".join(recs)
+    node.handlers[(NS_KEYBOARD, KBD_GET_OP_SUPPORT)] = lambda a, _t: (OK, body)
+    cc.cmd_ops(link)
+    out = capsys.readouterr().out
+    assert "peripheral haptic" in out and "available" in out
+    assert "peripheral joystick" in out and "missing 0x01" in out
 
 
 def test_part_io_paged(node, link, capsys):

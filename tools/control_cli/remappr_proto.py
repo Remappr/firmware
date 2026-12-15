@@ -347,6 +347,61 @@ KBD_GET_KEY_LAYOUT = 0x43
 KBD_GET_UNICODE_MODE = 0x44     # §5.2-E: -> u8 mode | u8 supported bitmask
 KBD_SET_UNICODE_MODE = 0x45     # §5.2-E: arg u8 mode (sealed/mutating, persisted)
 KBD_GET_BEHAVIORS = 0x46        # arg u8 start -> paged behavior list (behavior_info.h)
+KBD_GET_TABLE_LIMITS = 0x47     # arg u16 start -> paged table limits (table_limits.h)
+KBD_GET_OP_SUPPORT = 0x48       # arg u16 start -> paged operation support (table_limits.h)
+
+# GET_TABLE_LIMITS / GET_OP_SUPPORT share one paged frame (lib/config_blob/include/
+# remappr/table_limits.h): u8 version | u16 total | u16 start | u16 count, then
+# count records, each u8 length (bytes after it) + body. Index = id for the names.
+TLIM_RESOURCE_NAMES = ("primary", "children", "per-item", "depth", "rec-slots",
+                       "rec-length", "layer-stack", "format-version")
+TLIM_UNIT_NAMES = ("count", "bytes", "depth")
+TLIM_KIND_NAMES = ("pool", "per-item", "constraint")
+OP_DOMAIN_PERIPHERAL = 1
+OP_FLAG_AVAILABLE = 1
+# enum remappr_peripheral_kind (behavior_table.h); index = op id.
+PERIPHERAL_KIND_NAMES = ("encoder", "dipswitch", "haptic", "audio", "joystick", "midi",
+                         "steno", "sequencer", "wpm", "rawhid")
+# Config table ids that carry limits (lib/config_blob/include/remappr/config_blob.h
+# plus the table_limits.h additions); 0 is the global scope.
+TLIM_TABLE_NAMES = {0: "global", 3: "binding", 4: "behavior", 5: "combo", 6: "macro",
+                    12: "subs", 13: "conditional", 14: "key-override", 15: "leader",
+                    18: "poshold", 20: "encoder", 32: "slider", 33: "alt-repeat",
+                    34: "definition-directory"}
+
+
+def decode_paged(data: bytes, body_min: int, fmt: str) -> tuple[int, int, int, list[tuple]]:
+    """Decode one GET_TABLE_LIMITS / GET_OP_SUPPORT page into (total, start,
+    count, records). `fmt` unpacks the first `body_min` body bytes; a longer
+    (newer) record is skipped by its length. Raises ValueError on a page that is
+    short, truncated, of an unknown version, or whose records are too short."""
+    if len(data) < 7:
+        raise ValueError(f"page too short ({len(data)} B)")
+    version, total, start, count = struct.unpack_from("<BHHH", data)
+    if version != 1:
+        raise ValueError(f"unknown page version {version}")
+    off, recs = 7, []
+    for _ in range(count):
+        if off >= len(data) or off + 1 + data[off] > len(data):
+            raise ValueError("page truncated")
+        n = data[off]
+        if n < body_min:
+            raise ValueError(f"record too short ({n} B)")
+        recs.append(struct.unpack_from(fmt, data, off + 1))
+        off += 1 + n
+    if off != len(data):
+        raise ValueError("trailing bytes after the last record")
+    return total, start, count, recs
+
+
+def decode_table_limits(data: bytes):
+    """-> (total, start, count, [(table, resource, unit, kind, max)])."""
+    return decode_paged(data, 8, "<BBBBI")
+
+
+def decode_op_support(data: bytes):
+    """-> (total, start, count, [(domain, op, flags, missing, arg_min, arg_max)])."""
+    return decode_paged(data, 8, "<BBBBHH")
 
 # GET_BEHAVIORS entry flags and the host outputs a behavior may need, by bit
 # (lib/behavior/include/remappr/behavior_info.h, REMAPPR_BEHAVIOR_OUT_*).

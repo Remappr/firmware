@@ -349,7 +349,9 @@ legacy byte stream unchanged. The same rule applies to every namespaced verb in
 | 0x44   | GET_UNICODE_MODE | `u8 mode | u8 supported` (&unicode input method) |
 | 0x45   | SET_UNICODE_MODE | arg `u8 mode` (sealed, mutating) |
 | **0x46** | **GET_BEHAVIORS** | **NEW** — built and inert behaviors (paged; see below) |
-| 0x47-0x7F | reserved     | per-key/macro live verbs      |
+| **0x47** | **GET_TABLE_LIMITS** | **NEW** — limits of every config table (paged; see below) |
+| **0x48** | **GET_OP_SUPPORT** | **NEW** — which concrete operations the image runs (paged; see below) |
+| 0x49-0x7F | reserved     | per-key/macro live verbs      |
 
 (The flat values 0x40/0x41 remain valid v1 verbs on the legacy path; v2 hosts
 reach them via KEYBOARD ns, per the §3 "no dual mapping" decision — the legacy path
@@ -416,6 +418,74 @@ the image lacks and for all of them in an image built without
 `CONFIG_REMAPPR_BEHAVIOR_NAMES`. The host re-issues with `start += count` until
 `start >= total`. Served only when keymap ops wire `behaviors`; `ERR_CMD`
 otherwise.
+
+**GET_TABLE_LIMITS (0x47, NEW).** A read (plaintext-open, `0xE2`-only, paged) that
+reports what each config table can hold, so a host can fit an edit before it
+pushes it. The values are the decode pools and engine bounds the config decoder
+and VALIDATE enforce, not Kconfig defaults. Served only when keymap ops wire
+`table_limits`; `ERR_CMD` means the limits are **unknown** (older firmware), never
+zero.
+
+```
+arg : u16 start                          (first record; absent/short => 0)
+data: u8 version(=1) | u16 total | u16 start | u16 count |
+      count x { u8 length(=8) | u8 table | u8 resource | u8 unit | u8 kind | u32 max }
+```
+
+`length` counts the bytes after it, so a reader skips a record it does not know,
+or a longer future one, by length. Records are ordered by `(table, resource)`.
+The host re-issues with `start += count` until `start >= total`; a page must start
+where asked and make progress, and `total` must not change between pages (else
+discard the listing). `start` past the end returns `count = 0`. A table is listed
+only when the image can store it; only a complete listing proves absence.
+Zero is a real limit (macro call depth 0 = calls built out).
+
+`table` is the config-blob table id (`config_blob.h`; 33 = alt-repeat pairs, 34 =
+definition directory), or 0 for a limit that spans tables. `unit`: 0 count,
+1 bytes, 2 depth. `kind`: 0 pool (shared by every record), 1 per-item (one record),
+2 constraint. `resource`: 0 primary capacity, 1 aggregate children (macro steps,
+combo positions, leader usages, conditional ifs, trigger positions), 2 per-item
+child count, 3 depth, 4 recording slots, 5 recording length, 6 layer stack,
+7 newest table format version decoded.
+
+| table | records |
+|---|---|
+| 0 global | depth = composite hops; layer stack = momentary layers held at once |
+| 3 BINDING | primary = cells (layers × positions) |
+| 4 BEHAVIOR | primary = behavior records |
+| 5 COMBO | primary = min(pool, engine `COMBO_MAX`); children = positions; per-item = keys per chord |
+| 6 MACRO | primary = macros; children = steps; per-item = steps per macro; depth = nested calls; recording slots and length; version = 2 |
+| 12 SUBS | primary = sub-behaviors; depth = composite hops |
+| 13 CONDITIONAL | primary = min(pool, 32) (u32 active mask); children = ifs; per-item = ifs per rule |
+| 14 KEY_OVERRIDE | primary = overrides |
+| 15 LEADER | primary = sequences; children = usages; per-item = usages per sequence |
+| 18 POSHOLD | primary = lists (one per behavior record); children = trigger positions; per-item = positions per list |
+| 20 ENCODER / 32 SLIDER | primary = bindings (only where the table decodes) |
+| 33 ALT_REPEAT | primary = pairs (`CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS`, listed only when > 0); version = 1 |
+| 34 definition directory | primary = 65535 (the u16 wire ceiling; config bytes bound it in practice); version = 1. The firmware keeps the table's bytes verbatim and never reads them. |
+
+Byte capacity and geometry stay in `GET_LIMITS` and `GET_KEYMAP_BOUNDS`.
+
+**GET_OP_SUPPORT (0x48, NEW).** Same framing and availability rule as
+`GET_TABLE_LIMITS`, for the operations the output flags of `GET_BEHAVIORS` cannot
+tell apart. A generic behavior such as `&peripheral` exists on every image, but
+whether it can run a joystick, haptic or MIDI action depends on the driver:
+
+```
+arg : u16 start                          (first record; absent/short => 0)
+data: u8 version(=1) | u16 total | u16 start | u16 count |
+      count x { u8 length(=8) | u8 domain | u8 op | u8 flags | u8 missing |
+                u16 arg_min | u16 arg_max }
+```
+
+`domain` 1 is a peripheral action: `op` is the peripheral kind (the behavior's
+`tap`: 0 encoder, 1 dipswitch, 2 haptic, 3 audio, 4 joystick, 5 midi, 6 steno,
+7 sequencer, 8 wpm, 9 rawhid) and the argument is the behavior's `hold` (u16). Every
+kind is listed, available or not. `flags` bit 0 = available (a driver in this
+build handles it — the same mask VALIDATE refuses a push against). `missing` bit 0 =
+driver absent. `arg_min`/`arg_max` are the argument's encoding bounds, 0..65535;
+per-driver ranges are not reported. A reader skips an unknown domain or op by
+`length`.
 
 **Per-key behaviors are config-blob content, NOT KEYBOARD opcodes.** The full
 per-key behavior catalog — the keymap-dsl §5.2 actions, **all 37

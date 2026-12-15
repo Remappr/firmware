@@ -969,6 +969,27 @@ static uint8_t h_behaviors(struct remappr_control *c, const uint8_t *arg,
 #endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_NS_KEYMAP)
+/* GET_TABLE_LIMITS / GET_OP_SUPPORT: one page from record arg u16 (default 0). */
+static uint8_t h_kbd_paged(int (*fn)(void *, uint16_t, uint8_t *, size_t), void *user,
+			   const uint8_t *arg, uint16_t arg_len, uint8_t *data,
+			   size_t dcap, uint16_t *dlen, bool frag_ok)
+{
+	if (fn == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+
+	const uint16_t start = (arg_len >= 2U) ? rd_u16(arg) : 0U;
+	const int n = fn(user, start, data, layout_read_budget(dcap, frag_ok));
+
+	if (n < 0) {
+		return REMAPPR_CTRL_ERR_ARG; /* buffer too small for one record */
+	}
+	*dlen = (uint16_t)n;
+	return REMAPPR_CTRL_OK;
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_CONTROL_NS_KEYMAP)
 /* GET_KEYMAP_BOUNDS (§5.4): the layer capacity, defined-layer count and position
  * count, so the app knows how many layers it may fill within the compiled
  * budget. Served only when keymap ops with a bounds fn are wired. */
@@ -1738,6 +1759,12 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		}
 		if (c->keymap_ops != NULL && c->keymap_ops->behaviors != NULL) {
 			MV(REMAPPR_CMD_GET_BEHAVIORS, 0, 0);
+		}
+		if (c->keymap_ops != NULL && c->keymap_ops->table_limits != NULL) {
+			MV(REMAPPR_CMD_GET_TABLE_LIMITS, 0, 0);
+		}
+		if (c->keymap_ops != NULL && c->keymap_ops->op_support != NULL) {
+			MV(REMAPPR_CMD_GET_OP_SUPPORT, 0, 0);
 		}
 #endif
 #if defined(CONFIG_REMAPPR_CONTROL_NS_UNICODE)
@@ -2541,7 +2568,9 @@ static bool uni_is_kbd_new_verb(uint8_t cmd)
 {
 	return cmd == REMAPPR_CMD_GET_KEY_LAYOUT ||
 	       cmd == REMAPPR_CMD_GET_KEYMAP_BOUNDS ||
-	       cmd == REMAPPR_CMD_GET_BEHAVIORS;
+	       cmd == REMAPPR_CMD_GET_BEHAVIORS ||
+	       cmd == REMAPPR_CMD_GET_TABLE_LIMITS ||
+	       cmd == REMAPPR_CMD_GET_OP_SUPPORT;
 }
 #endif
 
@@ -2578,6 +2607,15 @@ static size_t uni_dispatch_kbd_new(struct remappr_control *c,
 	case REMAPPR_CMD_GET_BEHAVIORS:
 		status = h_behaviors(c, arg, arg_len, data, dcap, &dlen, frag_ok);
 		break;
+	case REMAPPR_CMD_GET_TABLE_LIMITS:
+	case REMAPPR_CMD_GET_OP_SUPPORT: {
+		const struct remappr_control_keymap_ops *k = c->keymap_ops;
+		const bool lim = (cmd == REMAPPR_CMD_GET_TABLE_LIMITS);
+
+		status = h_kbd_paged((k == NULL) ? NULL : (lim ? k->table_limits : k->op_support),
+				     c->keymap_user, arg, arg_len, data, dcap, &dlen, frag_ok);
+		break;
+	}
 	default:
 		status = REMAPPR_CTRL_ERR_CMD;
 		break;

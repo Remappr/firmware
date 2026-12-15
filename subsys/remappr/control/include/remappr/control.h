@@ -179,6 +179,26 @@ enum remappr_control_cmd {
 	 * start += count until start >= total. */
 	REMAPPR_CMD_GET_BEHAVIORS      = 0x46,
 
+	/* The limits every config table is bound by (KEYBOARD ns), so a host can
+	 * fit an edit before it pushes it. Read-only, plaintext-open, 0xE2-only,
+	 * paged. Available only when keymap ops wire table_limits(); otherwise
+	 * ERR_CMD (old firmware: limits unknown, not zero).
+	 *   arg : u16 start (first record; absent => 0)
+	 *   data: u8 version(=1) | u16 total | u16 start | u16 count, then count x
+	 *         u8 length(=8) | u8 table | u8 resource | u8 unit | u8 kind | u32 max
+	 * (ids and layout: remappr/table_limits.h). The host re-issues with
+	 * start += count until start >= total. */
+	REMAPPR_CMD_GET_TABLE_LIMITS   = 0x47,
+
+	/* Which concrete operations of a generic behavior the image can run (e.g.
+	 * the peripheral kinds behind &peripheral), which the output flags of
+	 * GET_BEHAVIORS cannot tell apart. Same framing and availability rule as
+	 * GET_TABLE_LIMITS, with op_support():
+	 *   data: u8 version(=1) | u16 total | u16 start | u16 count, then count x
+	 *         u8 length(=8) | u8 domain | u8 op | u8 flags | u8 missing |
+	 *         u16 arg_min | u16 arg_max */
+	REMAPPR_CMD_GET_OP_SUPPORT     = 0x48,
+
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	/* Read-only diagnostics snapshot (§20, Phase H). Available only when a
 	 * source is wired via remappr_control_set_diag_source(); otherwise reports
@@ -718,6 +738,11 @@ struct remappr_control_keymap_ops {
 	 * (@p cap bytes). Returns its length, or < 0 when not even one entry
 	 * fits. NULL => that verb reports ERR_CMD. */
 	int      (*behaviors)(void *user, uint8_t start, uint8_t *buf, size_t cap);
+	/* Optional: one GET_TABLE_LIMITS / GET_OP_SUPPORT page from record @p start
+	 * into @p buf (@p cap bytes), as behaviors(). NULL => that verb reports
+	 * ERR_CMD and is not listed. Encoders: remappr/table_limits.h. */
+	int      (*table_limits)(void *user, uint16_t start, uint8_t *buf, size_t cap);
+	int      (*op_support)(void *user, uint16_t start, uint8_t *buf, size_t cap);
 };
 
 // pattern-check: skip — Strategy extended: mouse_ops mirrors the existing

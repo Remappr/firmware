@@ -133,6 +133,17 @@ from remappr_proto import (
     BEHAVIOR_FLAG_NAMES,
     BEHAVIOR_OUTPUT_NAMES,
     KBD_GET_BEHAVIORS,
+    KBD_GET_OP_SUPPORT,
+    KBD_GET_TABLE_LIMITS,
+    OP_DOMAIN_PERIPHERAL,
+    OP_FLAG_AVAILABLE,
+    PERIPHERAL_KIND_NAMES,
+    TLIM_KIND_NAMES,
+    TLIM_RESOURCE_NAMES,
+    TLIM_TABLE_NAMES,
+    TLIM_UNIT_NAMES,
+    decode_op_support,
+    decode_table_limits,
     KBD_GET_KEYMAP_BOUNDS,
     KBD_GET_KEY_LAYOUT,
     KBD_GET_UNICODE_MODE,
@@ -1370,6 +1381,52 @@ def cmd_behaviors(ctrl: Control, short_id: int = 0) -> None:
         print(f"    {bid:>3}  {name or '?':<12} {_bit_names(flags, BEHAVIOR_FLAG_NAMES)}{need}")
 
 
+def _read_paged(ctrl: Control, verb: int, decode, short_id: int) -> list[tuple]:
+    """Read every page of a u16-cursor paged KEYBOARD verb. A page must start where
+    asked and move forward, and the total must not change, else ControlError."""
+    start, total, recs = 0, None, []
+    while True:
+        data = ctrl.read(NS_KEYBOARD, verb, short_id, struct.pack("<H", start))
+        try:
+            t, first, count, page = decode(data)
+        except ValueError as e:
+            raise ControlError(str(e)) from e
+        if first != start or (total is not None and t != total):
+            raise ControlError("page does not continue the listing")
+        total = t
+        recs += page
+        start += count
+        if start >= total:
+            return recs
+        if count == 0:
+            raise ControlError("page made no progress")
+
+
+def cmd_limits(ctrl: Control, short_id: int = 0) -> None:
+    """The limits of every config table (KEYBOARD GET_TABLE_LIMITS)."""
+    recs = _read_paged(ctrl, KBD_GET_TABLE_LIMITS, decode_table_limits, short_id)
+    print(f"  {len(recs)} limits:")
+    for table, res, unit, kind, mx in recs:
+        name = TLIM_TABLE_NAMES.get(table, f"table {table}")
+        rname = TLIM_RESOURCE_NAMES[res] if res < len(TLIM_RESOURCE_NAMES) else f"res {res}"
+        uname = TLIM_UNIT_NAMES[unit] if unit < len(TLIM_UNIT_NAMES) else f"unit {unit}"
+        kname = TLIM_KIND_NAMES[kind] if kind < len(TLIM_KIND_NAMES) else f"kind {kind}"
+        print(f"    {name:<22} {rname:<15} {mx:>6} {uname:<6} {kname}")
+
+
+def cmd_ops(ctrl: Control, short_id: int = 0) -> None:
+    """Which concrete operations the device runs (KEYBOARD GET_OP_SUPPORT)."""
+    recs = _read_paged(ctrl, KBD_GET_OP_SUPPORT, decode_op_support, short_id)
+    print(f"  {len(recs)} operations:")
+    for domain, op, flags, missing, amin, amax in recs:
+        if domain == OP_DOMAIN_PERIPHERAL and op < len(PERIPHERAL_KIND_NAMES):
+            name = f"peripheral {PERIPHERAL_KIND_NAMES[op]}"
+        else:
+            name = f"domain {domain} op {op}"
+        state = "available" if flags & OP_FLAG_AVAILABLE else f"missing 0x{missing:02x}"
+        print(f"    {name:<24} {state:<14} arg {amin}..{amax}")
+
+
 def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
     """Fetch the physical key layout (RUCP KEYBOARD GET_KEY_LAYOUT, §5.3) and
     print one row per position so the layout can be rendered. Chunked: re-issue
@@ -1989,6 +2046,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="KEYBOARD.GET_BEHAVIORS (built and inert behaviors)")
     gb.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
+    for name, text in (("table-limits", "KEYBOARD.GET_TABLE_LIMITS (limits of every config table)"),
+                       ("op-support", "KEYBOARD.GET_OP_SUPPORT (concrete operations the device runs)")):
+        gp = sub.add_parser(name, help=text)
+        gp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                        help="node short_id behind the dongle (0 = attached node)")
     gi = sub.add_parser("get-inputs",
                         help="INPUT.GET_INPUT_LAYOUT (every input of any device)")
     gi.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
@@ -2139,6 +2201,8 @@ COMMANDS = {
     "display": lambda c, a: cmd_display(c, a.slot, a.text, a.clear, a.invert, a.short_id),
     "get-layout": lambda c, a: cmd_get_layout(c, a.short_id),
     "behaviors": lambda c, a: cmd_behaviors(c, a.short_id),
+    "table-limits": lambda c, a: cmd_limits(c, a.short_id),
+    "op-support": lambda c, a: cmd_ops(c, a.short_id),
     "get-inputs": lambda c, a: cmd_get_inputs(c, a.short_id),
     "get-bounds": lambda c, a: cmd_get_bounds(c, a.short_id),
     "unicode-mode": lambda c, a: cmd_unicode_mode(c, a.short_id),
