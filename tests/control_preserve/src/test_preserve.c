@@ -60,7 +60,9 @@ static size_t req(uint8_t cmd, const void *arg, uint16_t arg_len, uint8_t *resp,
 	buf[0] = cmd;
 	buf[1] = 0x42;
 	sys_put_le16(arg_len, &buf[2]);
-	memcpy(&buf[4], arg, arg_len);
+	if (arg_len) {
+		memcpy(&buf[4], arg, arg_len);
+	}
 	return remappr_control_dispatch(&ctrl, buf, 4U + arg_len, resp, cap);
 }
 

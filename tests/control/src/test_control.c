@@ -3732,7 +3732,9 @@ static size_t req_cluster(uint8_t ns, uint8_t cmd, const uint8_t *arg, uint16_t 
 	uint8_t buf[64] = {REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION, ns, 0, 0x51,
 			   0x02, 0x00, 0, 0, cmd, 0x42, (uint8_t)arg_len, 0};
 
-	memcpy(&buf[13], arg, arg_len);
+	if (arg_len) {
+		memcpy(&buf[13], arg, arg_len);
+	}
 	return remappr_control_dispatch_universal_cluster(&ctrl, buf, 13U + arg_len, resp, cap);
 }
 
