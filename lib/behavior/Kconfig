@@ -213,6 +213,15 @@ config REMAPPR_BEHAVIOR_KEY_OVERRIDES
 	  A key with given modifiers held sends another key
 	  (TBL_KEY_OVERRIDE).
 
+config REMAPPR_BEHAVIOR_NATIVE_FALLBACK
+	bool "Transparent base cells run the input's native control"
+	help
+	  A press whose cell is transparent down to the base layer runs the
+	  input's own (native) control through remappr_engine_set_native_cb()
+	  instead of nothing, and its release goes there too. Selected by a
+	  node whose inputs have a native meaning without a keymap (mouse
+	  buttons, joystick buttons; behavior-editing plan §1).
+
 config REMAPPR_BEHAVIOR_MACRO_PLAYER
 	bool
 	help

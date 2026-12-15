@@ -5,6 +5,16 @@ tests:
     integration_platforms:
       - native_sim
     tags: remappr behavior
+  # The mouse/joystick native fallback (behavior-editing plan §1): every
+  # suite again with the hook built, plus its own.
+  remappr.behavior.native_fallback:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior
+    extra_configs:
+      - CONFIG_REMAPPR_BEHAVIOR_NATIVE_FALLBACK=y
   # Each behavior family built out on its own (lib/behavior/Kconfig): the
   # engine still builds and its core suites pass; the family's own suites are
   # left out of the build (CMakeLists.txt) and the shared ones skip what
