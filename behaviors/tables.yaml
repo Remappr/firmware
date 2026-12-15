@@ -45,7 +45,7 @@ tables:
       resources: [primary, aggregate, per_item] }
   - { key: autocorrect, table: AUTOCORRECT, id: 24, family: core, editor: collection,
       summary: "On-device autocorrect dictionary",
-      resources: [], listed: false }
+      resources: [per_item, format_version] }
   - { key: altRepeat, table: ALT_REPEAT, id: 33, family: core, editor: collection,
       summary: "Alternate-repeat pairs",
       resources: [primary, format_version] }

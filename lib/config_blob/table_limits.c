@@ -12,6 +12,9 @@
 
 #include <remappr/behavior.h>
 #include <remappr/table_limits.h>
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+#include <remappr/autocorrect.h>
+#endif
 
 #define REC_LEN (1U + REMAPPR_TLIM_REC_BODY)
 
@@ -141,6 +144,11 @@ static void walk_limits(struct pager *g, const struct remappr_config_pools *p)
 	if (HAS(p->encoders, p->encoders_cap)) {
 		POOL(g, REMAPPR_TBL_ENCODER, p->encoders_cap);
 	}
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+	/* The trie lives in the blob. There is no separate entry pool. */
+	PER_ITEM(g, REMAPPR_TBL_AUTOCORRECT, REMAPPR_AUTOCORRECT_MAX_TYPO);
+	VERSION(g, REMAPPR_TBL_AUTOCORRECT, 1U);
+#endif
 	if (HAS(p->sliders, p->sliders_cap)) {
 		POOL(g, REMAPPR_TBL_SLIDER, p->sliders_cap);
 	}

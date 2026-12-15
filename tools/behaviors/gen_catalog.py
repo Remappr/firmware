@@ -64,8 +64,8 @@ def load_tables(root: Path, behaviors: list[gb.Behavior], blob: dict[str, int] |
         _require(not unknown, where, f"unknown resources: {', '.join(unknown)}")
         listed = entry.get("listed", True)
         _require(isinstance(listed, bool), where, "listed must be true or false")
-        _require(("primary" in entry["resources"]) == listed, where,
-                 "a listed table has a primary limit; an unlisted one has no limits")
+        _require(bool(entry["resources"]) == listed, where,
+                 "listed tables must declare their resources and unlisted ones must omit them")
         if blob is not None:
             _require(blob.get(entry["table"]) == entry["id"], where,
                      f"REMAPPR_TBL_{entry['table']} is {blob.get(entry['table'])} in config_blob.h")

@@ -9,5 +9,4 @@ params:
   - { name: action, type: lock_action, slot: tap }
 recommended_for: [keyboard]
 requires: [keyboard]
-table: autocorrect
 handlers: { press: autocorrect_press }

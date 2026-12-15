@@ -11,6 +11,9 @@
 
 #include <remappr/behavior.h>
 #include <remappr/table_limits.h>
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+#include <remappr/autocorrect.h>
+#endif
 
 #define REC 9U /* length byte + 8 */
 
@@ -136,6 +139,12 @@ ZTEST(table_limits, test_every_table_reports_its_pool_and_the_usable_minimum)
 	zassert_equal(want(r, n, REMAPPR_TBL_POSHOLD, 1), 300U);
 	zassert_equal(want(r, n, REMAPPR_TBL_POSHOLD, 2), 255U, "u8 list length");
 	zassert_equal(want(r, n, REMAPPR_TBL_ENCODER, 0), 4U);
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+	zassert_equal(want(r, n, REMAPPR_TBL_AUTOCORRECT, 2), REMAPPR_AUTOCORRECT_MAX_TYPO);
+	zassert_equal(want(r, n, REMAPPR_TBL_AUTOCORRECT, 7), 1U);
+#else
+	zassert_is_null(find(r, n, REMAPPR_TBL_AUTOCORRECT, 2));
+#endif
 	zassert_equal(want(r, n, REMAPPR_TBL_SLIDER, 0), 2U);
 	zassert_equal(want(r, n, REMAPPR_TLIM_TBL_GLOBAL, 6), REMAPPR_BEHAVIOR_LAYER_STACK);
 	zassert_equal(want(r, n, REMAPPR_TLIM_TBL_DEF_DIR, 7), 1U);

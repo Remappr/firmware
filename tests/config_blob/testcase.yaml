@@ -10,6 +10,7 @@ tests:
     tags: remappr config_blob
     extra_configs:
       - CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS=0
+      - CONFIG_REMAPPR_AUTOCORRECT=y
   remappr.config_blob.shared_built_out:
     # An image without the readers: the shared-table checks are built out and
     # an image asking for one is refused (fail closed).
