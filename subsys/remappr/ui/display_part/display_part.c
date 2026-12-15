@@ -334,7 +334,8 @@ SYS_INIT(display_part_init, APPLICATION, 90);
 
 /* ---- the part ------------------------------------------------------------------ */
 
-#if defined(CONFIG_REMAPPR_PART)
+/* No panel, no part: nothing to register (config-gates rule). */
+#if defined(CONFIG_REMAPPR_PART) && (DISP_COUNT > 0)
 
 static const struct remappr_part_setting disp_settings[] = {
 	{
@@ -532,4 +533,4 @@ DT_INST_FOREACH_STATUS_OKAY(INST_PART)
 DISP_PART(chosen, DT_CHOSEN(zephyr_display), .defaults = NULL)
 #endif
 
-#endif /* CONFIG_REMAPPR_PART */
+#endif /* CONFIG_REMAPPR_PART && DISP_COUNT > 0 */
