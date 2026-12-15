@@ -56,9 +56,9 @@ config REMAPPR_MCUBOOT_DFU_USB
 	  devicetree names as the mcuboot-button0 alias is held at reset, and
 	  when no slot holds a bootable image. The host writes a signed image
 	  over the one in slot 0 (the usb-dfu route, dfu-util); MCUboot checks
-	  it and resets into it. MCUboot enumerates as 1209:0005 "Remappr
-	  Bootloader" with the chip's hwinfo id as its serial
-	  (dts/remappr/fw-update/mcuboot-usb-dfu.dtsi).
+	  it and resets into it. MCUboot enumerates as "Remappr Bootloader"
+	  with REMAPPR_MCUBOOT_DFU_USB_VID:PID and the chip's hwinfo id as its
+	  serial; the app reports the same ids in its usb-dfu route.
 
 	  Needs a USB device controller and the mcuboot-button0 alias, and
 	  MCUboot must be the first thing to see that button: a vendor
@@ -69,6 +69,28 @@ config REMAPPR_MCUBOOT_DFU_USB
 	  hold it.
 
 endchoice
+
+if REMAPPR_MCUBOOT_DFU_USB
+
+config REMAPPR_MCUBOOT_DFU_USB_VID
+	string "USB vendor id of MCUboot's DFU mode"
+	default "0x1209"
+	help
+	  Hex, e.g. "0x1234". The default is the pid.codes development VID:
+	  hardware that ships sets the vendor id its maker owns (board-gen
+	  writes it from the board JSON's board.usb.vendorId). Sets MCUboot's
+	  CONFIG_USB_DEVICE_VID and the usb-id the app reports for the route.
+
+config REMAPPR_MCUBOOT_DFU_USB_PID
+	string "USB product id of MCUboot's DFU mode"
+	default "0x0005"
+	help
+	  Hex, e.g. "0x0005". Under the board maker's own vendor id any free
+	  product id of theirs (board.usb.dfuProductId). Sets MCUboot's
+	  CONFIG_USB_DEVICE_PID / CONFIG_USB_DEVICE_DFU_PID and the route's
+	  usb-id.
+
+endif # REMAPPR_MCUBOOT_DFU_USB
 
 endif # REMAPPR_MCUBOOT
 
