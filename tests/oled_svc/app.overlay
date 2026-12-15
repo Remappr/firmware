@@ -9,6 +9,11 @@
  */
 
 / {
+	/* State-only: native_sim's chosen SDL panel stays out (no SDL in CI). */
+	chosen {
+		/delete-property/ zephyr,display;
+	};
+
 	oled_uart: uart-emul {
 		compatible = "zephyr,uart-emul";
 		status = "okay";
