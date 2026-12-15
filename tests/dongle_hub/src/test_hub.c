@@ -1481,6 +1481,117 @@ ZTEST(dongle_hub, test_relay_online_tracks_liveness_not_session)
 	remappr_hub_reset(&hub);
 }
 
+/* usb-ids plan 12.6: the dongle asks a secured node for its UID once, then
+ * lists it in its identity block with the node's personality and state. */
+ZTEST(dongle_hub, test_node_uid_roster)
+{
+	struct remappr_hub hub;
+	struct sim_dev d1, d2;
+	struct remappr_identity_node nodes[4];
+	const uint8_t uid[REMAPPR_NODE_UID_LEN] = {1, 2, 3, 4, 5, 6, 7, 8};
+
+	hub_init(&hub);
+	uint8_t p1 = pair_device(&hub, &d1, REMAPPR_RADIO_DEV_MOUSE);
+	uint8_t p2 = pair_device(&hub, &d2, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, p1, 0x0031), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_set_short_id(&hub, p2, 0x0032), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_uid_wanted(&hub, 0), -1, "no session yet: nobody to ask");
+
+	resume_session(&hub, &d1, p1);
+	zassert_equal(remappr_hub_uid_wanted(&hub, 0), p1);
+	zassert_equal(remappr_hub_uid_wanted(&hub, (uint8_t)BIT(p1)), -1, "asked already");
+	zassert_equal(remappr_hub_identity_nodes(&hub, nodes, ARRAY_SIZE(nodes)), 0U,
+		      "a node without a UID is not listed");
+
+	zassert_equal(remappr_hub_set_node_uid(&hub, p1, uid), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_uid_wanted(&hub, 0), -1, "known now");
+	zassert_equal(remappr_hub_identity_nodes(&hub, nodes, ARRAY_SIZE(nodes)), 1U);
+	zassert_mem_equal(nodes[0].uid, uid, sizeof(uid));
+	zassert_equal(nodes[0].personality, REMAPPR_PERSONALITY_MOUSE_NODE);
+	zassert_equal(nodes[0].state, BIT(REMAPPR_WIRE_IDN_ONLINE) | BIT(REMAPPR_WIRE_IDN_SECURED));
+	zassert_equal(remappr_hub_identity_nodes(&hub, nodes, 0), 0U, "respects cap");
+
+	/* Silent past the roster horizon: still listed, as offline. */
+	struct remappr_hub_out out;
+
+	(void)remappr_hub_tick(&hub, REMAPPR_RADIO_ROSTER_LIVE_US_DEFAULT, &out);
+	zassert_equal(remappr_hub_identity_nodes(&hub, nodes, ARRAY_SIZE(nodes)), 1U);
+	zassert_equal(nodes[0].state, 0, "offline");
+
+	/* An unbonded pipe forgets its UID; a stale set is refused. */
+	zassert_equal(remappr_hub_unbond(&hub, p1), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_identity_nodes(&hub, nodes, ARRAY_SIZE(nodes)), 0U);
+	zassert_equal(remappr_hub_set_node_uid(&hub, p1, uid), REMAPPR_RP_EINVAL);
+
+	remappr_session_reset(&d1.session);
+	remappr_pair_dev_reset(&d1.pair);
+	remappr_pair_dev_reset(&d2.pair);
+	remappr_hub_reset(&hub);
+
+	/* A stored UID comes back with its bond. */
+	const struct remappr_hub_bond bonds[] = {
+		{.pipe = 3, .device_type = REMAPPR_RADIO_DEV_KEYBOARD, .short_id = 3,
+		 .uid = {9, 9, 9, 9, 9, 9, 9, 9}, .uid_known = true},
+		{.pipe = 4, .device_type = REMAPPR_RADIO_DEV_KEYBOARD, .short_id = 4},
+	};
+
+	zassert_equal(remappr_hub_init(&hub, &hub_cfg, allowed_channels,
+				       ARRAY_SIZE(allowed_channels), 8U, bonds,
+				       ARRAY_SIZE(bonds)),
+		      REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_identity_nodes(&hub, nodes, ARRAY_SIZE(nodes)), 1U);
+	zassert_mem_equal(nodes[0].uid, bonds[0].uid, REMAPPR_NODE_UID_LEN);
+	zassert_equal(nodes[0].personality, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	remappr_hub_reset(&hub);
+}
+
+/* The dongle's own GET_IDENTITY reply: rebuilt from a FRAG chain or taken
+ * whole, the UID found; an error status or a broken block gives up. */
+ZTEST(dongle_hub, test_node_uid_reply)
+{
+	const struct remappr_identity id = {
+		.personality = 1, .uid_len = 8, .uid = {7, 7, 7, 7, 1, 2, 3, 4},
+		.has_fw_version = true, .has_config_version = true};
+	uint8_t inner[6 + REMAPPR_IDENTITY_MAX_LEN] = {0x0C, 0x01, 0 /* OK */};
+	const int blen = remappr_identity_encode(&id, &inner[6], REMAPPR_IDENTITY_MAX_LEN);
+
+	zassert_true(blen > 30);
+	inner[4] = (uint8_t)blen;
+	const size_t ilen = 6U + (size_t)blen;
+
+	/* Two fragments: FIRST|MORE with 20 inner bytes, then the rest. */
+	uint8_t f[1 + REMAPPR_HUB_UCH_LEN + sizeof(inner)];
+	size_t flen;
+	struct remappr_hub_uid_rx rx = {0};
+	uint8_t uid[REMAPPR_NODE_UID_LEN];
+
+	make_e2_frame(f, &flen, 0, 0x7E, 1);
+	f[3] = REMAPPR_WIRE_UCH_FLAG_FRAG_FIRST | REMAPPR_HUB_UCH_FLAG_FRAG_MORE;
+	memcpy(&f[9], inner, 20);
+	zassert_equal(remappr_hub_uid_reply(&rx, f, 9 + 20, uid), 0, "more follows");
+	f[3] = 0;
+	memcpy(&f[9], &inner[20], ilen - 20U);
+	zassert_equal(remappr_hub_uid_reply(&rx, f, 9 + ilen - 20U, uid), 1);
+	zassert_mem_equal(uid, id.uid, sizeof(uid));
+
+	/* One frame, no flags. */
+	rx = (struct remappr_hub_uid_rx){0};
+	memcpy(&f[9], inner, ilen);
+	zassert_equal(remappr_hub_uid_reply(&rx, f, 9 + ilen, uid), 1);
+
+	/* Older firmware: ERR_CMD, no data. */
+	rx = (struct remappr_hub_uid_rx){0};
+	f[11] = 0x02;
+	zassert_equal(remappr_hub_uid_reply(&rx, f, 9 + 6, uid), REMAPPR_RP_EINVAL);
+
+	/* A damaged block. */
+	rx = (struct remappr_hub_uid_rx){0};
+	memcpy(&f[9], inner, ilen);
+	f[9 + ilen - 1U] ^= 1U;
+	zassert_equal(remappr_hub_uid_reply(&rx, f, 9 + ilen, uid), REMAPPR_RP_EINVAL);
+}
+
 /* P2: node telemetry (battery / hop / rssi) recorded by the radio glue is
  * surfaced verbatim in the §5.9 node directory; bad/unbonded pipes are rejected. */
 ZTEST(dongle_hub, test_node_telemetry_setters)

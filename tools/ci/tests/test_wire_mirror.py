@@ -45,6 +45,11 @@ TS_IDENTITY = """
 export const IDENTITY_MAGIC = [0x52, 0x4d, 0x50, 0x52] as const // "RMPR"
 const HDR_LEN = 7
 const CRC_LEN = 2
+const NODE_LEN = 10
+export const NodeState = {
+    ONLINE: 0,
+    SECURED: 1,
+} as const
 export const IdentityFlag = {
     AUTH_REQUIRED: 0,
     CONFIG_LOCKED: 1,
@@ -68,6 +73,7 @@ const FIELDS: ReadonlyMap<number, Setter> = new Map<number, Setter>([
     ],
     [0x07, (id, v) => (id.board = v)],
     [0x08, (id, v) => (id.configVersion = Number(le(v.subarray(0, 4))))],
+    [0x09, (id, v) => (id.nodes ??= []).push(...nodeOf(v))],
 ])
 """
 

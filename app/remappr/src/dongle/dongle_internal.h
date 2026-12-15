@@ -16,6 +16,7 @@
 #define REMAPPR_DONGLE_INTERNAL_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <remappr/dongle_hub.h>
@@ -44,6 +45,8 @@ void dongle_channels_tick(uint32_t period_num);
 /* RUCP §6 relay entry points (dongle_relay.c), pumped by the dongle.c loop. */
 void host_control_poll(void);
 void expire_pending(uint32_t now_ms);
+/* A node answered the dongle's own request (REMAPPR_ORIGIN_SELF). */
+void self_reply(const uint8_t *frame, size_t len, uint8_t pipe);
 #endif
 
 #endif /* REMAPPR_DONGLE_INTERNAL_H_ */

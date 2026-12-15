@@ -66,6 +66,14 @@
 #define REMAPPR_WIRE_ID_FW_VERSION      0x06U /* u8 major, minor, patch, tweak      */
 #define REMAPPR_WIRE_ID_BOARD           0x07U /* board id bytes                     */
 #define REMAPPR_WIRE_ID_CONFIG_VERSION  0x08U /* u32 LE active config_version       */
+/* One per node a relaying device (a dongle) has bonded, repeated:
+ * uid[8] | u8 personality | u8 state (REMAPPR_WIRE_IDN_* bits). */
+#define REMAPPR_WIRE_ID_NODE            0x09U
+#define REMAPPR_WIRE_ID_NODE_LEN        10U
+
+/* Node state bits (REMAPPR_WIRE_ID_NODE). */
+#define REMAPPR_WIRE_IDN_ONLINE         0U    /* heard on the radio now              */
+#define REMAPPR_WIRE_IDN_SECURED        1U    /* online with its secure session up    */
 
 /* Identity flag bits (REMAPPR_WIRE_ID_FLAGS). */
 #define REMAPPR_WIRE_IDF_AUTH_REQUIRED  0U

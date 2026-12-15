@@ -56,7 +56,10 @@ ID_MAGIC = b"RMPR"
 ID_HDR_LEN = 7
 ID_FIELD_NAMES = {0x01: "personality", 0x02: "flags", 0x03: "hw_caps", 0x04: "uid",
                   0x05: "cluster", 0x06: "fw_version", 0x07: "board",
-                  0x08: "config_version"}
+                  0x08: "config_version", 0x09: "node"}
+# A relaying device's node field: uid[8] | personality | state bits.
+ID_NODE_LEN = 10
+ID_NODE_STATE_NAMES = {0: "online", 1: "secured"}
 ID_FLAG_NAMES = {0: "auth-required", 1: "config-locked", 2: "bootloader",
                  3: "safe-mode", 4: "factory-config", 5: "link-busy",
                  6: "coordinator", 7: "relays", 8: "dev-usb-ids"}
@@ -95,6 +98,11 @@ def parse_identity(block: bytes) -> dict | None:
             out[name] = v[0] if v else 0
         elif name in ("flags", "hw_caps", "config_version", "cluster"):
             out[name] = int.from_bytes(v, "little")
+        elif name == "node":  # repeated: one per node the device relays
+            if n >= ID_NODE_LEN:
+                out.setdefault("nodes", []).append(
+                    {"uid": v[:8], "personality": v[8],
+                     "state": {s for b, s in ID_NODE_STATE_NAMES.items() if v[9] >> b & 1}})
         else:
             out[name] = v
         o += 2 + n

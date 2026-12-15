@@ -18,6 +18,9 @@
 
 #include "hub_internal.h"
 
+_Static_assert(REMAPPR_NODE_UID_LEN == REMAPPR_IDENTITY_UID_MAX,
+	       "a node's UID fills one identity node field");
+
 /* The §5.9 node-record master flag / GET_MASTER resolution key on the low byte of
  * the node_role mask. Pin the header's literal mask to the real enum bits so the
  * two never drift (dongle_hub.h keeps the literal to avoid pulling node_proto.h). */
@@ -461,6 +464,118 @@ int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
 	}
 	return ns_write_node(hub, (uint8_t)pipe, resp);
 }
+
+/* online = radio liveness (the roster horizon), secured = online + session up:
+ * the same two bits LIST_NODES reports (ns_write_node). */
+static bool node_online(const struct remappr_hub *hub, uint8_t pipe)
+{
+	return (hub->failsafe.roster & (uint8_t)(1U << pipe)) != 0U;
+}
+
+int remappr_hub_uid_wanted(const struct remappr_hub *hub, uint8_t skip)
+{
+	if (hub == NULL) {
+		return -1;
+	}
+	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST; p <= REMAPPR_RADIO_PIPE_LAST; p++) {
+		const struct remappr_hub_pipe *pp = &hub->pipe[p];
+
+		if (pp->bonded && (hub->uid_known & (uint8_t)(1U << p)) == 0U &&
+		    pp->short_id != 0U && pp->session_up &&
+		    node_online(hub, p) && (skip & (uint8_t)(1U << p)) == 0U) {
+			return p;
+		}
+	}
+	return -1;
+}
+
+int remappr_hub_set_node_uid(struct remappr_hub *hub, uint8_t pipe,
+			     const uint8_t uid[REMAPPR_NODE_UID_LEN])
+{
+	if (hub == NULL || uid == NULL || !hub_pipe_valid(pipe) || !hub->pipe[pipe].bonded) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	memcpy(hub->node_uid[pipe], uid, REMAPPR_NODE_UID_LEN);
+	/* The identity Feature report is built off the dongle thread: publish the
+	 * bit only after the whole UID is in place. */
+	__atomic_or_fetch(&hub->uid_known, (uint8_t)(1U << pipe), __ATOMIC_RELEASE);
+	return REMAPPR_RP_OK;
+}
+
+size_t remappr_hub_identity_nodes(const struct remappr_hub *hub,
+				  struct remappr_identity_node *out, size_t cap)
+{
+	size_t n = 0;
+
+	if (hub == NULL || out == NULL) {
+		return 0;
+	}
+	const uint8_t known = __atomic_load_n(&hub->uid_known, __ATOMIC_ACQUIRE);
+
+	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST; p <= REMAPPR_RADIO_PIPE_LAST && n < cap; p++) {
+		const struct remappr_hub_pipe *pp = &hub->pipe[p];
+
+		if (!pp->bonded || (known & (uint8_t)(1U << p)) == 0U) {
+			continue;
+		}
+
+		const bool online = node_online(hub, p);
+
+		memcpy(out[n].uid, hub->node_uid[p], REMAPPR_NODE_UID_LEN);
+		out[n].personality =
+			(uint8_t)remappr_personality_from_device_type(pp->device_type);
+		out[n].state = (uint8_t)((online ? 1U << REMAPPR_WIRE_IDN_ONLINE : 0U) |
+					 (online && pp->session_up
+						  ? 1U << REMAPPR_WIRE_IDN_SECURED
+						  : 0U));
+		n++;
+	}
+	return n;
+}
+
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+/* Inner response header: cmd | seq | status | reserved | u16 data_len LE. */
+#define UID_RX_HDR 6U
+
+int remappr_hub_uid_reply(struct remappr_hub_uid_rx *rx, const uint8_t *frame,
+			  size_t len, uint8_t uid[REMAPPR_NODE_UID_LEN])
+{
+	const size_t hdr = 1U + REMAPPR_HUB_UCH_LEN;
+
+	if (rx == NULL || frame == NULL || uid == NULL || len < hdr ||
+	    frame[0] != REMAPPR_HUB_UNIVERSAL_TAG) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	const uint8_t flags = frame[REMAPPR_HUB_F_FLAGS];
+	const size_t chunk = len - hdr;
+
+	if ((flags & REMAPPR_WIRE_UCH_FLAG_FRAG_FIRST) != 0U) {
+		rx->len = 0U; /* a chain starts over */
+	}
+	if (rx->len + chunk > sizeof(rx->buf)) {
+		return REMAPPR_RP_EINVAL;
+	}
+	memcpy(&rx->buf[rx->len], &frame[hdr], chunk);
+	rx->len = (uint16_t)(rx->len + chunk);
+	if ((flags & REMAPPR_HUB_UCH_FLAG_FRAG_MORE) != 0U) {
+		return 0;
+	}
+
+	if (rx->len < UID_RX_HDR || rx->buf[2] != 0U /* status OK */) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	const size_t dlen = (size_t)rx->buf[4] | ((size_t)rx->buf[5] << 8);
+
+	if (UID_RX_HDR + dlen > rx->len ||
+	    remappr_identity_uid(&rx->buf[UID_RX_HDR], dlen, uid) != (int)REMAPPR_NODE_UID_LEN) {
+		return REMAPPR_RP_EINVAL;
+	}
+	return 1;
+}
+#endif
 
 int remappr_dongle_ns_get_coordinator(const struct remappr_hub *hub, uint8_t *resp,
 				 size_t resp_cap)

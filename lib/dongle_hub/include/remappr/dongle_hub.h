@@ -29,6 +29,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <remappr/identity.h>
 #include <remappr/node_uid.h>
 #include <remappr/radio_proto.h>
 #include <remappr/radio_crypto.h>
@@ -82,6 +83,10 @@ struct remappr_hub_bond {
 	 *  matches it on re-pair to reuse this pipe instead of leaking a new one.
 	 *  All-zero = legacy/unknown bond (never matched). */
 	uint8_t device_id[REMAPPR_PAIR_DEVICE_ID_LEN];
+	/** The node's own UID (what its USB/BLE links report), read once over the
+	 *  relay and kept beside the bond; uid_known false until then. */
+	uint8_t uid[REMAPPR_NODE_UID_LEN];
+	bool uid_known;
 };
 
 /** The merged keyboard report the hub emits: [modifiers][21-byte bitmap],
@@ -187,6 +192,8 @@ struct remappr_hub_pipe {
 enum remappr_origin_transport {
 	REMAPPR_ORIGIN_USB = 0,
 	REMAPPR_ORIGIN_BLE = 1,
+	/** The dongle itself (reading a node's UID): its replies stay here. */
+	REMAPPR_ORIGIN_SELF = 2,
 	REMAPPR_ORIGIN_NONE = 0xFF,
 };
 
@@ -211,6 +218,12 @@ struct remappr_hub_pending {
 struct remappr_hub {
 	struct remappr_hub_config cfg;
 	struct remappr_hub_pipe pipe[REMAPPR_RADIO_MAX_DEVICES + 1]; /**< [1..7] */
+	/** Each node's UID (usb-ids plan 12.6), so a host matches it to the same
+	 *  device's other links; beside the pipe table to keep a pipe's size. */
+	uint8_t node_uid[REMAPPR_RADIO_MAX_DEVICES + 1][REMAPPR_NODE_UID_LEN];
+	/** Bit n: node_uid[n] is known. Set after the UID is written (release),
+	 *  so a reader on another thread that sees the bit sees the whole UID. */
+	uint8_t uid_known;
 	struct remappr_hub_pending pending[REMAPPR_HUB_PENDING_MAX]; /**< RUCP §6 relay */
 	struct remappr_pair_dgl pairing;   /**< pipe-0 handshake in flight */
 	bool     pair_window;              /**< glue policy opens/closes (§17) */
@@ -563,6 +576,47 @@ int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
  * @return bytes written (REMAPPR_DONGLE_NS_NODE_REC), or REMAPPR_RP_EINVAL when no
  * bonded node reports a MAIN role / @p resp_cap too small.
  */
+/**
+ * A pipe whose node is secured (online, session up) and has a short-id but no
+ * known UID yet, skipping the pipes in @p skip (bit n = pipe n): the next node
+ * the dongle should ask for its identity. @return the pipe, or -1 for none.
+ */
+int remappr_hub_uid_wanted(const struct remappr_hub *hub, uint8_t skip);
+
+/** Record @p pipe's node UID (read from its identity block).
+ *  @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for an unbonded pipe. */
+int remappr_hub_set_node_uid(struct remappr_hub *hub, uint8_t pipe,
+			     const uint8_t uid[REMAPPR_NODE_UID_LEN]);
+
+/**
+ * The bonded nodes whose UID is known, as identity node fields (usb-ids plan
+ * 12.6): UID, personality, online/secured state. A node without a UID is left
+ * out, since a host could not tell it from another. @return entries written.
+ */
+size_t remappr_hub_identity_nodes(const struct remappr_hub *hub,
+				  struct remappr_identity_node *out, size_t cap);
+
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+/** The dongle's own GET_IDENTITY reply in flight: the inner response
+ *  [cmd|seq|status|0|u16 len|identity block] rebuilt from its frames (§9.2). */
+struct remappr_hub_uid_rx {
+	uint8_t buf[6U + REMAPPR_IDENTITY_MAX_LEN];
+	uint16_t len;
+};
+
+/**
+ * Feed one reply frame ([0xE2][UCH][inner...]) of the dongle's own
+ * GET_IDENTITY request to a node. Frames of one FRAG chain are joined; a
+ * single-frame reply needs no flags. Zero @p rx before the first frame.
+ *
+ * @return 1 when the reply is whole and carries a UID (copied to @p uid), 0
+ *         when more frames follow, or REMAPPR_RP_EINVAL when the reply is an
+ *         error, malformed, or has no valid identity (give up on this ask).
+ */
+int remappr_hub_uid_reply(struct remappr_hub_uid_rx *rx, const uint8_t *frame,
+			  size_t len, uint8_t uid[REMAPPR_NODE_UID_LEN]);
+#endif
+
 int remappr_dongle_ns_get_coordinator(const struct remappr_hub *hub, uint8_t *resp,
 				 size_t resp_cap);
 

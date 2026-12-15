@@ -1636,6 +1636,11 @@ int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap
 	/* Still on the pid.codes development VID (usb-ids-plan §3 step 3). */
 	id.flags |= 1U << REMAPPR_WIRE_IDF_DEV_USB_IDS;
 #endif
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+	/* A relaying image lists its nodes, so a host can show them without
+	 * opening it (usb-ids plan 12.6). */
+	id.node_count = (uint8_t)remappr_identity_nodes(id.nodes, REMAPPR_IDENTITY_NODES_MAX);
+#endif
 	return remappr_identity_encode(&id, out, cap);
 }
 

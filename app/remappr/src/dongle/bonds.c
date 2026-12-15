@@ -25,6 +25,9 @@
 LOG_MODULE_REGISTER(remappr_dongle_bonds, CONFIG_REMAPPR_DONGLE_LOG_LEVEL);
 
 #define BOND_KEY_PREFIX "remappr/bond"
+/* "remappr/nuid/<pipe>": the node's 8-byte UID, apart from the bond so the
+ * LTK-carrying blob and its back-compat forms stay as they are. */
+#define UID_KEY_PREFIX "remappr/nuid"
 /* [device_type u8 | LTK 16 B | short_id u16 LE | device_id 6 B | node_role u8] —
  * short_id is the RUCP §6 relay address, device_id the stable node identity for
  * re-pair pipe reuse, node_role the §5 election-role low byte (which node is the
@@ -97,6 +100,26 @@ static int bond_load_cb(const char *key, size_t len,
 	return 0;
 }
 
+/* A stored node UID: fill the loaded bond of the same pipe. */
+static int uid_load_cb(const char *key, size_t len, settings_read_cb read_cb,
+		       void *cb_arg, void *param)
+{
+	struct bonds_load_ctx *ctx = param;
+
+	if (key == NULL || key[0] < '1' || key[0] > '7' || key[1] != '\0' ||
+	    len != REMAPPR_NODE_UID_LEN) {
+		return 0;
+	}
+	for (size_t i = 0; i < ctx->count; i++) {
+		struct remappr_hub_bond *b = &ctx->out[i];
+
+		if (b->pipe == (uint8_t)(key[0] - '0')) {
+			b->uid_known = read_cb(cb_arg, b->uid, len) == (ssize_t)len;
+		}
+	}
+	return 0;
+}
+
 int remappr_dongle_bonds_load(struct remappr_hub_bond *out, size_t cap)
 {
 	struct bonds_load_ctx ctx = { .out = out, .cap = cap };
@@ -112,6 +135,12 @@ int remappr_dongle_bonds_load(struct remappr_hub_bond *out, size_t cap)
 	if (err) {
 		LOG_ERR("Bond load failed (%d)", err);
 		return err;
+	}
+
+	/* After the bonds: a UID only counts for a pipe that is bonded. */
+	err = settings_load_subtree_direct(UID_KEY_PREFIX, uid_load_cb, &ctx);
+	if (err) {
+		LOG_WRN("Node UID load failed (%d)", err); /* re-read from the nodes */
 	}
 
 	LOG_INF("Loaded %u bond(s)", (unsigned)ctx.count);
@@ -143,10 +172,27 @@ int remappr_dongle_bonds_store(const struct remappr_hub_bond *bond)
 	return err;
 }
 
+int remappr_dongle_bonds_store_uid(uint8_t pipe, const uint8_t uid[REMAPPR_NODE_UID_LEN])
+{
+	char key[sizeof(UID_KEY_PREFIX) + 4];
+
+	(void)snprintf(key, sizeof(key), UID_KEY_PREFIX "/%u", pipe);
+	return settings_save_one(key, uid, REMAPPR_NODE_UID_LEN);
+}
+
+int remappr_dongle_bonds_delete_uid(uint8_t pipe)
+{
+	char key[sizeof(UID_KEY_PREFIX) + 4];
+
+	(void)snprintf(key, sizeof(key), UID_KEY_PREFIX "/%u", pipe);
+	return settings_delete(key);
+}
+
 int remappr_dongle_bonds_delete(uint8_t pipe)
 {
 	char key[sizeof(BOND_KEY_PREFIX) + 4];
 
+	(void)remappr_dongle_bonds_delete_uid(pipe);
 	bond_key(key, sizeof(key), pipe);
 	return settings_delete(key);
 }

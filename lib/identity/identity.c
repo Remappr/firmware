@@ -10,6 +10,11 @@
 #include <errno.h>
 #include <string.h>
 
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+_Static_assert(REMAPPR_WIRE_ID_NODE_LEN == REMAPPR_IDENTITY_UID_MAX + 2U,
+	       "node field = uid | personality | state");
+#endif
+
 struct writer {
 	uint8_t *buf;
 	size_t cap;
@@ -94,6 +99,19 @@ int remappr_identity_encode(const struct remappr_identity *id, uint8_t *out, siz
 		put_le(tmp, id->config_version, 4U);
 		put_field(&w, REMAPPR_WIRE_ID_CONFIG_VERSION, tmp, 4U);
 	}
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+	if (id->node_count > REMAPPR_IDENTITY_NODES_MAX) {
+		return -EINVAL;
+	}
+	for (size_t i = 0; i < id->node_count; i++) {
+		uint8_t node[REMAPPR_WIRE_ID_NODE_LEN];
+
+		memcpy(node, id->nodes[i].uid, REMAPPR_IDENTITY_UID_MAX);
+		node[REMAPPR_IDENTITY_UID_MAX] = id->nodes[i].personality;
+		node[REMAPPR_IDENTITY_UID_MAX + 1U] = id->nodes[i].state;
+		put_field(&w, REMAPPR_WIRE_ID_NODE, node, sizeof(node));
+	}
+#endif
 
 	const size_t fields = w.off - REMAPPR_WIRE_ID_HDR_LEN;
 
@@ -105,3 +123,35 @@ int remappr_identity_encode(const struct remappr_identity *id, uint8_t *out, siz
 	put_le(&out[w.off], remappr_crc16_ccitt(out, w.off), REMAPPR_WIRE_ID_CRC_LEN);
 	return (int)(w.off + REMAPPR_WIRE_ID_CRC_LEN);
 }
+
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+int remappr_identity_uid(const uint8_t *block, size_t len,
+			 uint8_t uid[REMAPPR_IDENTITY_UID_MAX])
+{
+	if (block == NULL || uid == NULL || len < REMAPPR_WIRE_ID_HDR_LEN + REMAPPR_WIRE_ID_CRC_LEN ||
+	    block[0] != REMAPPR_WIRE_ID_MAGIC_0 || block[1] != REMAPPR_WIRE_ID_MAGIC_1 ||
+	    block[2] != REMAPPR_WIRE_ID_MAGIC_2 || block[3] != REMAPPR_WIRE_ID_MAGIC_3) {
+		return -EINVAL;
+	}
+
+	const size_t end = REMAPPR_WIRE_ID_HDR_LEN + block[6];
+
+	if (end + REMAPPR_WIRE_ID_CRC_LEN > len ||
+	    remappr_crc16_ccitt(block, end) !=
+		    (uint16_t)(block[end] | ((uint16_t)block[end + 1U] << 8))) {
+		return -EINVAL;
+	}
+	for (size_t o = REMAPPR_WIRE_ID_HDR_LEN; o + 2U <= end; o += 2U + block[o + 1U]) {
+		const uint8_t n = block[o + 1U];
+
+		if (o + 2U + n > end) {
+			return -EINVAL;
+		}
+		if (block[o] == REMAPPR_WIRE_ID_UID && n > 0U && n <= REMAPPR_IDENTITY_UID_MAX) {
+			memcpy(uid, &block[o + 2U], n);
+			return n;
+		}
+	}
+	return -EINVAL;
+}
+#endif

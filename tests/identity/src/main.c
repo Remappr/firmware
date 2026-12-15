@@ -141,4 +141,67 @@ ZTEST(identity, test_limits)
 	zassert_equal(remappr_identity_encode(&id, buf, sizeof(buf)), -EINVAL);
 }
 
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+ZTEST(identity, test_nodes)
+{
+	struct remappr_identity id = {.personality = 4, .node_count = 2};
+
+	id.nodes[0] = (struct remappr_identity_node){
+		.uid = {1, 2, 3, 4, 5, 6, 7, 8}, .personality = 1,
+		.state = BIT(REMAPPR_WIRE_IDN_ONLINE) | BIT(REMAPPR_WIRE_IDN_SECURED)};
+	id.nodes[1] = (struct remappr_identity_node){.uid = {9}, .personality = 2};
+
+	const int len = remappr_identity_encode(&id, buf, sizeof(buf));
+
+	/* personality, then one 10-byte node field per node, in order. */
+	zassert_equal(len, 7 + 3 + 2 * (2 + 10) + 2, "len %d", len);
+	zassert_equal(buf[10], REMAPPR_WIRE_ID_NODE);
+	zassert_equal(buf[11], REMAPPR_WIRE_ID_NODE_LEN);
+	zassert_mem_equal(&buf[12], id.nodes[0].uid, 8);
+	zassert_equal(buf[20], 1, "personality");
+	zassert_equal(buf[21], 0x03, "online + secured");
+	zassert_equal(buf[22], REMAPPR_WIRE_ID_NODE);
+	zassert_equal(buf[24], 9);
+	zassert_equal(buf[33], 0, "offline");
+	assert_crc(buf, len);
+
+	/* Every node fits the declared report size. */
+	id.node_count = REMAPPR_IDENTITY_NODES_MAX;
+	id.uid_len = 8;
+	id.has_cluster = id.has_fw_version = id.has_config_version = true;
+	id.flags = UINT32_MAX;
+	id.hw_caps = UINT32_MAX;
+	zassert_true(remappr_identity_encode(&id, buf, sizeof(buf)) > 0);
+
+	id.node_count = REMAPPR_IDENTITY_NODES_MAX + 1U;
+	zassert_equal(remappr_identity_encode(&id, buf, sizeof(buf)), -EINVAL);
+}
+
+ZTEST(identity, test_uid_parse)
+{
+	const struct remappr_identity id = {
+		.personality = 1, .uid_len = 8, .uid = {8, 7, 6, 5, 4, 3, 2, 1},
+		.has_fw_version = true};
+	uint8_t uid[REMAPPR_IDENTITY_UID_MAX] = {0};
+	const int len = remappr_identity_encode(&id, buf, sizeof(buf));
+
+	zassert_equal(remappr_identity_uid(buf, (size_t)len, uid), 8);
+	zassert_mem_equal(uid, id.uid, 8);
+	/* Zero padding after the CRC (a fixed-size report) is ignored. */
+	zassert_equal(remappr_identity_uid(buf, sizeof(buf), uid), 8);
+
+	buf[len - 1] ^= 1U;
+	zassert_equal(remappr_identity_uid(buf, (size_t)len, uid), -EINVAL, "bad crc");
+	buf[len - 1] ^= 1U;
+	zassert_equal(remappr_identity_uid(buf, (size_t)len - 1U, uid), -EINVAL, "short");
+	buf[0] = 'X';
+	zassert_equal(remappr_identity_uid(buf, (size_t)len, uid), -EINVAL, "magic");
+
+	const struct remappr_identity none = {.personality = 1};
+	const int n = remappr_identity_encode(&none, buf, sizeof(buf));
+
+	zassert_equal(remappr_identity_uid(buf, (size_t)n, uid), -EINVAL, "no uid");
+}
+#endif
+
 ZTEST_SUITE(identity, NULL, NULL, NULL, NULL, NULL);

@@ -581,6 +581,104 @@ static void host_control_in(const uint8_t *req, int n)
 	}
 }
 
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+/* Node UIDs for the identity report (usb-ids plan 12.6): the dongle asks each
+ * secured node for its identity once, one node at a time, and keeps the UID
+ * beside the bond. A node that does not answer with one (older firmware) is
+ * asked again only after its link comes back. */
+/* shortcut: a host request to the same node reusing this request_id while the
+ * ask is out can take its reply (host retries; the dongle asks again on the next
+ * reconnect). Upgrade: an origin field the node echoes, if it ever matters. */
+#define SELF_REQUEST_ID 0xFEU
+
+static struct {
+	bool busy;          /* an ask is out */
+	uint8_t pipe;       /* ... to this pipe */
+	uint8_t asked;      /* bit n: pipe n asked since its link came up */
+	struct remappr_hub_uid_rx rx;
+} self_uid;
+
+static void self_uid_poll(uint32_t now)
+{
+	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST; p <= REMAPPR_RADIO_PIPE_LAST; p++) {
+		const bool secured = hub.pipe[p].session_up &&
+				     (hub.failsafe.roster & (uint8_t)BIT(p)) != 0U;
+
+		if (!secured) {
+			self_uid.asked &= (uint8_t)~BIT(p); /* ask again when back */
+		}
+	}
+	if (self_uid.busy) {
+		return;
+	}
+
+	const int pipe = remappr_hub_uid_wanted(&hub, self_uid.asked);
+
+	if (pipe < 0) {
+		return;
+	}
+	self_uid.asked |= (uint8_t)BIT(pipe);
+
+	const uint16_t node = hub.pipe[pipe].short_id;
+	const uint8_t req[1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_REQ_HDR_LEN] = {
+		REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION, REMAPPR_NS_COMMON, 0U,
+		SELF_REQUEST_ID, (uint8_t)node, (uint8_t)(node >> 8), 0U, 0U,
+		REMAPPR_CMD_GET_IDENTITY, 0U, 0U, 0U, /* cmd | seq | u16 arg_len = 0 */
+	};
+	struct remappr_hub_out out;
+
+	if (remappr_hub_tx_control(&hub, (uint8_t)pipe, req, sizeof(req), &out) !=
+	    REMAPPR_HUB_ACT_TX) {
+		return;
+	}
+	ctrl_dl_push((uint8_t)pipe, out.tx, out.tx_len);
+	if (remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_SELF, node, SELF_REQUEST_ID,
+				    REMAPPR_NS_COMMON, now) != REMAPPR_RP_OK) {
+		return; /* table full: the reply is dropped as unsolicited */
+	}
+	self_uid.busy = true;
+	self_uid.pipe = (uint8_t)pipe;
+	self_uid.rx.len = 0U;
+}
+
+void self_reply(const uint8_t *frame, size_t len, uint8_t pipe)
+{
+	uint8_t uid[REMAPPR_NODE_UID_LEN];
+
+	if (!self_uid.busy || pipe != self_uid.pipe) {
+		return;
+	}
+
+	const int r = remappr_hub_uid_reply(&self_uid.rx, frame, len, uid);
+
+	if (r == 0) {
+		return; /* more fragments */
+	}
+	self_uid.busy = false;
+	if (r == 1 && remappr_hub_set_node_uid(&hub, pipe, uid) == REMAPPR_RP_OK) {
+		if (remappr_dongle_bonds_store_uid(pipe, uid) != 0) {
+			LOG_WRN("Node UID on pipe %u not stored", pipe);
+		}
+		LOG_INF("Node on pipe %u identified", pipe);
+	}
+}
+
+/* The identity report's node fields (lib/identity), built on the USB thread:
+ * the hub's UID table is published with release/acquire, the other bits are
+ * single bytes. */
+size_t remappr_identity_nodes(struct remappr_identity_node *out, size_t cap)
+{
+	return remappr_hub_identity_nodes(&hub, out, cap);
+}
+#else
+void self_reply(const uint8_t *frame, size_t len, uint8_t pipe)
+{
+	ARG_UNUSED(frame);
+	ARG_UNUSED(len);
+	ARG_UNUSED(pipe);
+}
+#endif
+
 /* Drain all queued host control requests (called from the main loop). */
 void host_control_poll(void)
 {
@@ -590,6 +688,9 @@ void host_control_poll(void)
 	while ((n = remappr_control_usb_poll(req, sizeof(req))) > 0) {
 		host_control_in(req, n);
 	}
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+	self_uid_poll(k_uptime_get_32());
+#endif
 }
 
 /* Time out relayed requests whose node never answered: synthetic host ERR_STATE
@@ -600,6 +701,12 @@ void expire_pending(uint32_t now_ms)
 	size_t n = remappr_hub_pending_expire(&hub, now_ms, exp, ARRAY_SIZE(exp));
 
 	for (size_t i = 0; i < n; i++) {
+		if (exp[i].origin == REMAPPR_ORIGIN_SELF) {
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+			self_uid.busy = false; /* asked again after a reconnect */
+#endif
+			continue;
+		}
 		host_send_reply(exp[i].ns, exp[i].request_id, exp[i].target_node,
 				0, 0, REMAPPR_CTRL_ERR_STATE, NULL, 0);
 	}

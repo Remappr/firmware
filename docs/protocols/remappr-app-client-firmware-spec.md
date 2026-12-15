@@ -206,6 +206,7 @@ Reads + the handshake are **plaintext**; **every mutating verb** (and any unknow
 ### 4.4 Transport bindings
 - **USB vendor-HID:** usage pair `0xFF52:0x52`, 64B IN + 64B OUT report, no report id, report-id-0 prefix byte on write. Driverless (hidraw/WebHID). HW-PROVEN end-to-end on STM32U5A5 (memory hil-control-auth-stm32) on the earlier `0xFF00` page.
   - **Identity Feature report** (no report id, read only): `"RMPR"` | proto major | proto minor | fields length | type-length-value fields | CRC-16/Kermit (`lib/identity`, `wire_constants.h` `REMAPPR_WIRE_ID_*`). Hosts find a device by the usage pair plus a valid identity, on any VID, and write nothing before that.
+  - **Dongle nodes:** a dongle (`CONFIG_REMAPPR_IDENTITY_NODES`, 7 by default on dongle images, 0 elsewhere) repeats field `0x09` once per bonded node whose UID it knows: uid (8 B) | personality | state (bit 0 online, bit 1 secured). The dongle reads each node's UID itself with a relayed `GET_IDENTITY` once the node is secured, and keeps it beside the bond. A dongle's report is up to 140 B, so hosts read up to 256 B (usb-ids plan §12.6).
   - **VID/PID** belong to the board maker; `0x1209` with per-kind PIDs are dev defaults. Beta images on the legacy `0xFF00:0x01` interface are accepted on VID `0x1209` only, until beta exit.
 - **BLE GATT:** svc `52454d50-5200-4354-4c00-000000000001`; control char `…0002` (Write+WriteNoRsp+Notify, WRITE_ENCRYPT); event char `…0003` (Notify). Needs ATT MTU ≥ 67. Code-complete + hardened; **HIL pending**.
 
