@@ -5,11 +5,10 @@ from __future__ import annotations
 
 import struct
 
-import pytest
-from conftest import OK
-
 import control_auth_cli as cac
+import pytest
 import relay_auth_cli as rac
+from conftest import OK
 from remappr_proto import NODE_REC_LEN, NS_COMMON, NS_DONGLE, Timeout
 
 

@@ -27,7 +27,14 @@ Usage:
 import argparse
 import sys
 
-from remappr_link import WANT_DONGLE, Link, Session, load_host_key, open_link, status_name
+from remappr_link import (
+    WANT_DONGLE,
+    Link,
+    Session,
+    load_host_key,
+    open_link,
+    status_name,
+)
 from remappr_proto import (
     CMD_GET_DEVICE_INFO,
     CMD_UNPAIR_RADIO,

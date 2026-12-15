@@ -4,9 +4,8 @@
 
 from __future__ import annotations
 
-import pytest
-
 import control_cli as cc
+import pytest
 import remappr_link as rl
 from remappr_proto import ControlError
 

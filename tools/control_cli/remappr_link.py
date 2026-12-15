@@ -27,12 +27,12 @@ from dataclasses import dataclass
 from remappr_proto import (
     CLUSTER_RELAY,
     CLUSTER_RELAY_REQ_OVERHEAD,
-    NS_CLUSTER,
     CMD_GET_PERSONALITY_MAP,
     CONTROL_USAGE_PAGE,
     EVENT_TAG,
     FRAG_INTER_TIMEOUT_MS,
     FRAG_REASSEMBLY_CAP,
+    NS_CLUSTER,
     NS_COMMON,
     PERSONALITY_NAMES,
     RELAY_READ_RETRIES,
@@ -108,7 +108,7 @@ class ControlInterface:
 
 def _hidapi():
     try:
-        import hid  # noqa: PLC0415 — optional; Linux reads /dev/hidraw directly
+        import hid
     except ImportError:
         return None
     return hid
@@ -290,7 +290,7 @@ def pick_device(want: Want, vid: int = REMAPPR_VID, probe=probe_interface
 
 
 def open_link(want: Want, vid: int = REMAPPR_VID, pid: int | None = None,
-              hidraw: str | None = None) -> "Link":
+              hidraw: str | None = None) -> Link:
     """A Link to the forced --hidraw / --pid interface, else to the device
     pick_device() finds for @p want."""
     if hidraw or pid is not None:
@@ -350,12 +350,14 @@ def load_host_key(path: str | None = None) -> bytes:
 
 def _crypto():
     try:
-        from cryptography.exceptions import InvalidTag  # noqa: PLC0415
-        from cryptography.hazmat.primitives.asymmetric.x25519 import (  # noqa: PLC0415
-            X25519PrivateKey, X25519PublicKey)
-        from cryptography.hazmat.primitives.ciphers.aead import AESCCM  # noqa: PLC0415
-        from cryptography.hazmat.primitives.hashes import SHA256  # noqa: PLC0415
-        from cryptography.hazmat.primitives.kdf.hkdf import HKDF  # noqa: PLC0415
+        from cryptography.exceptions import InvalidTag
+        from cryptography.hazmat.primitives.asymmetric.x25519 import (
+            X25519PrivateKey,
+            X25519PublicKey,
+        )
+        from cryptography.hazmat.primitives.ciphers.aead import AESCCM
+        from cryptography.hazmat.primitives.hashes import SHA256
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
     except ImportError as e:
         raise ControlError("sealed (§19) verbs need `cryptography` "
                            "(pip install cryptography)") from e

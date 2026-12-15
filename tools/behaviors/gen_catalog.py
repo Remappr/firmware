@@ -21,8 +21,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import gen_behaviors as gb  # noqa: E402
-from gen_behaviors import ManifestError, _require  # noqa: E402
+import gen_behaviors as gb
+from gen_behaviors import ManifestError, _require
 
 SCHEMA = 1
 TABLES_FILE = "tables.yaml"

@@ -9,8 +9,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools" / "behaviors"))
 
-import gen_behaviors as gb  # noqa: E402
-import gen_catalog as gc  # noqa: E402
+import gen_behaviors as gb
+import gen_catalog as gc
 
 BEHAVIORS = ROOT / "behaviors"
 # Blob tables the editor does not list: the keymap's parts (the `keymap` entry stands for

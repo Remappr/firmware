@@ -19,8 +19,14 @@ from __future__ import annotations
 import argparse
 import struct
 
-from make_cluster_blob import (HEADER_LEN, TABLE_HDR_LEN, TBL_PERSONALITY,
-                               BlobBuilder, int_in, verify)
+from make_cluster_blob import (
+    HEADER_LEN,
+    TABLE_HDR_LEN,
+    TBL_PERSONALITY,
+    BlobBuilder,
+    int_in,
+    verify,
+)
 
 TBL_RADIO = 26
 

@@ -10,8 +10,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools" / "behaviors"))
 
-import check_keymap  # noqa: E402
-import gen_behaviors as gen  # noqa: E402
+import check_keymap
+import gen_behaviors as gen
 
 BASE = {
     "name": "sample",
@@ -422,8 +422,8 @@ def test_keymap_check_refuses_a_behavior_not_built():
                fake_action(fake_token("mousebtn", 128), param0=0),
                fake_action(fake_token("momentary", 5), param0=1)]
     errors = check_keymap.check_edt(fake_edt(actions), behaviors, repo_constants(), 2, built)
-    assert errors == ["layer_1 position 2: &momentary is not built in this image "
-                      "(set CONFIG_REMAPPR_BH_MOMENTARY=y)"]
+    assert errors == [("layer_1 position 2: &momentary is not built in this image "
+                      "(set CONFIG_REMAPPR_BH_MOMENTARY=y)")]
 
 
 def macro_graph(edges, types=()):

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import struct
 
+
 class ControlError(Exception):
     """A control round-trip failed: transport, framing or device status."""
 
@@ -701,7 +702,7 @@ def parse_joy_suggest(data: bytes) -> list:
     n = data[1]
     if len(data) < 2 + 2 * n:
         raise ControlError(f"calibrate payload too short ({len(data)} B)")
-    pct = lambda v: None if v == JOY_SUGGEST_NONE else v  # noqa: E731
+    pct = lambda v: None if v == JOY_SUGGEST_NONE else v
     return [(pct(data[2 + 2 * i]), pct(data[3 + 2 * i])) for i in range(n)]
 
 
