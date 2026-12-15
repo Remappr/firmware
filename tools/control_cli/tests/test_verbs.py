@@ -342,3 +342,22 @@ def test_fw_info_pages_and_enter_bootloader(node, link, capsys):
     node.handlers[(NS_COMMON, 0x0B)] = lambda a, t: (got.append(a), (OK, b""))[1]
     cc.cmd_enter_bootloader(link, 0)
     assert got == [b"\x00DFU!"]
+
+
+def test_identity_prints_the_parsed_block(node, link, capsys):
+    from remappr_proto import CMD_GET_IDENTITY, NS_COMMON, crc16_kermit
+    body = (b"RMPR" + bytes((2, 0, 9)) + bytes((0x01, 1, 2))   # mouse
+            + bytes((0x02, 1, 0x10)) + bytes((0x03, 1, 0x01)))  # factory-config, usb
+    block = body + crc16_kermit(body).to_bytes(2, "little")
+    node.handlers[(NS_COMMON, CMD_GET_IDENTITY)] = lambda a, _t: (OK, block)
+    cc.cmd_identity(link)
+    out = capsys.readouterr().out
+    assert "protocol           : 2.0" in out and "mouse" in out
+    assert "factory-config" in out and "usb" in out
+
+
+def test_identity_rejects_a_bad_block(node, link):
+    from remappr_proto import CMD_GET_IDENTITY, NS_COMMON
+    node.handlers[(NS_COMMON, CMD_GET_IDENTITY)] = lambda a, _t: (OK, b"RMPR\x02\x00\x00\x00\x00")
+    with pytest.raises(cc.ControlError, match="identity"):
+        cc.cmd_identity(link)

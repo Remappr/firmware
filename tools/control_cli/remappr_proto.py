@@ -112,6 +112,7 @@ CMD_GET_LIMITS = 0x06  # COMMON: chunk/frame limits + §7.4.1 feature bitmask
 CMD_GET_LINK_LIMITS = 0x09  # COMMON §8 (N6): link-profile knob min/max ranges
 # Firmware update plan, phase 1a (subsys/remappr/bootloader/include/remappr/bootloader.h).
 CMD_FW_GET_INFO = 0x0A       # COMMON open read: arg u16 offset -> u16 total + records
+CMD_GET_IDENTITY = 0x0C      # COMMON open read: the identity block (parse_identity)
 CMD_ENTER_BOOTLOADER = 0x0B  # COMMON sealed: arg u8 route + b"DFU!"
 # Guarded config writes + protected data (flat COMMON, behavior-editing plan v3 §5).
 CMD_GET_CONFIG_REVISION = 0x49  # open: u8 v | u8 flags | u32 ver | u32 view_crc | u32 len
