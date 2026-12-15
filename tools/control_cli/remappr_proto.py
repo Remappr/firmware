@@ -46,6 +46,7 @@ REMAPPR_VID = 0x1209
 # Beta images still on the legacy 0xFF00 page are accepted until beta exit
 # (docs/plans/usb-ids-plan.md Q5).
 CONTROL_USAGE_PAGE = 0xFF52
+CONTROL_USAGE = 0x52
 CONTROL_USAGE_PAGE_LEGACY = 0xFF00
 CONTROL_USAGE_PAGES = (CONTROL_USAGE_PAGE, CONTROL_USAGE_PAGE_LEGACY)
 

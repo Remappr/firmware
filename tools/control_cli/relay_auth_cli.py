@@ -43,7 +43,6 @@ from remappr_proto import (
     NODE_REC_LEN,
     NS_COMMON,
     NS_DONGLE,
-    REMAPPR_VID,
     STATUS_ERR_STATE,
     ControlError,
     StatusError,
@@ -188,7 +187,7 @@ def main() -> None:
     args = ap.parse_args()
     try:
         key = b"" if args.cmd == "list" else load_host_key(args.key)
-        with open_link(WANT_DONGLE, REMAPPR_VID, args.pid, args.hidraw) as link:
+        with open_link(WANT_DONGLE, None, args.pid, args.hidraw) as link:
             COMMANDS[args.cmd](link, key, args.target)
     except (ControlError, OSError) as e:
         sys.exit(f"error: {e}")
