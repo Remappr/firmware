@@ -82,7 +82,7 @@ MIRRORS = {
                         "identity:IdentityFlag.DEV_USB_IDS"),
 }
 
-_DEFINE = re.compile(r"^#define\s+REMAPPR_WIRE_(\w+)\s+(\w+)", re.M)
+_DEFINE = re.compile(r"^#define\s+REMAPPR_WIRE_(\w+)\s+(\w+)", re.MULTILINE)
 _INT_EXPR = re.compile(r"^[0-9a-fA-FxX\s<>|()+]+$")
 
 
@@ -100,7 +100,7 @@ def header_values(text: str) -> dict:
 def _int(expr: str):
     """An integer expression of literals, shifts and ors, or None."""
     expr = expr.strip().rstrip(",;").strip()
-    return eval(expr) if expr and _INT_EXPR.match(expr) else None  # noqa: S307 (filtered)
+    return eval(expr) if expr and _INT_EXPR.match(expr) else None  # filtered: ints only
 
 
 # ---- Python ----------------------------------------------------------------
@@ -164,7 +164,7 @@ def ts_lookup(text: str, path: str):
         body = _ts_block(text, name)
         if body is None:
             return None
-        row = re.search(r"^\s*" + re.escape(member) + r"\s*:\s*([^,\n]+)", body, re.M)
+        row = re.search(r"^\s*" + re.escape(member) + r"\s*:\s*([^,\n]+)", body, re.MULTILINE)
         if row:
             return _int(row.group(1))
         # Map rows: [value, (id, v) => (id.member = ...)]
