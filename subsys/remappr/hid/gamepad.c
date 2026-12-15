@@ -162,7 +162,7 @@ int remappr_hid_gamepad_submit(const uint8_t report[REMAPPR_JOY_REPORT_LEN])
 	return r == REMAPPR_HID_RQ_SEND ? gamepad_send() : r;
 }
 
-int remappr_hid_gamepad_init(void)
+int remappr_hid_gamepad_register(void)
 {
 	int err;
 
@@ -176,6 +176,15 @@ int remappr_hid_gamepad_init(void)
 				  sizeof(gamepad_report_desc), &gamepad_ops);
 	if (err) {
 		LOG_ERR("Failed to register HID gamepad device (%d)", err);
+	}
+	return err;
+}
+
+int remappr_hid_gamepad_init(void)
+{
+	int err = remappr_hid_gamepad_register();
+
+	if (err) {
 		return err;
 	}
 
