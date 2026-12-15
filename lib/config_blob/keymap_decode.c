@@ -159,6 +159,7 @@ static int validate_macro_refs(const uint8_t *recs, uint16_t n, uint16_t num_mac
  * NULL backing, so every bound and reference is checked and nothing written. */
 static int decode_keymap(const uint8_t *buf, size_t len,
 			 const struct remappr_config_pools *pools,
+			 const struct remappr_input_bounds *bounds,
 			 struct remappr_keymap *out_km)
 {
 	const uint8_t *data;
@@ -219,7 +220,9 @@ static int decode_keymap(const uint8_t *buf, size_t len,
 		matrix_poll_period_ms = rd_u16(&data[22]);
 	}
 
-	if (num_layers == 0U || num_positions == 0U) {
+	if (num_layers == 0U || num_positions == 0U ||
+	    (bounds != NULL && (num_layers > bounds->max_layers ||
+				num_positions > bounds->max_positions))) {
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
 	/* The keymap carries num_layers as a u8, and the engine tracks at most
@@ -324,7 +327,7 @@ static int decode_keymap(const uint8_t *buf, size_t len,
 
 #if REMAPPR_BEHAVIOR_HAS_COMBOS
 	rc = kmd_decode_combos(buf, len, pools, num_behaviors, num_positions,
-			   &num_combos);
+			      bounds != NULL ? bounds->direct : NULL, &num_combos);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
@@ -453,11 +456,18 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 				 const struct remappr_config_pools *pools,
 				 struct remappr_keymap *out_km)
 {
-	return decode_keymap(buf, len, pools, out_km);
+	return decode_keymap(buf, len, pools, NULL, out_km);
 }
 
 int remappr_config_check_keymap(const uint8_t *buf, size_t len,
 				const struct remappr_config_pools *pools)
+{
+	return remappr_config_check_input_keymap(buf, len, pools, NULL);
+}
+
+int remappr_config_check_input_keymap(const uint8_t *buf, size_t len,
+				      const struct remappr_config_pools *pools,
+				      const struct remappr_input_bounds *bounds)
 {
 	/* Same capacities, no backing: the decoders write only through these. */
 	struct remappr_config_pools caps = *pools;
@@ -477,5 +487,5 @@ int remappr_config_check_keymap(const uint8_t *buf, size_t len,
 	caps.leader_usages = NULL;
 	caps.encoders = NULL;
 	caps.sliders = NULL;
-	return decode_keymap(buf, len, &caps, NULL);
+	return decode_keymap(buf, len, &caps, bounds, NULL);
 }

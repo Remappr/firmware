@@ -283,6 +283,19 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 int remappr_config_check_keymap(const uint8_t *buf, size_t len,
 				const struct remappr_config_pools *pools);
 
+/** Optional geometry and combo exclusions for layered button maps. A non-NULL
+ * direct array has max_positions entries, set for direct-action buttons. */
+struct remappr_input_bounds {
+	uint16_t max_positions;
+	uint8_t max_layers;
+	const bool *direct;
+};
+
+/** Check a candidate without borrowing the running engine's decode storage. */
+int remappr_config_check_input_keymap(const uint8_t *buf, size_t len,
+				      const struct remappr_config_pools *pools,
+				      const struct remappr_input_bounds *bounds);
+
 /**
  * Encode a live keymap back into an RMBC blob (inverse of decode_keymap): emits
  * LAYER + BEHAVIOR + BINDING, plus SUBS / MACRO / POSHOLD when the keymap uses

@@ -467,4 +467,23 @@ ZTEST(blob_decode, test_check_refuses_more_combos_than_the_engine_runs)
 	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &big, &km), REMAPPR_CONFIG_OK);
 }
 
+ZTEST(blob_decode, test_input_bounds_and_direct_combo_members)
+{
+	struct bb b;
+	bool direct[] = {false, false, true, false};
+	struct remappr_input_bounds bounds = {
+		.max_positions = ARRAY_SIZE(direct), .max_layers = 1, .direct = direct,
+	};
+
+	build_combos(&b, 1);
+	zassert_equal(remappr_config_check_input_keymap(b.buf, b.len, &pools, &bounds),
+		      REMAPPR_CONFIG_OK);
+	direct[1] = true;
+	zassert_equal(remappr_config_check_input_keymap(b.buf, b.len, &pools, &bounds),
+		      REMAPPR_CONFIG_ERR_REFERENCE);
+	bounds.max_positions = 3;
+	zassert_equal(remappr_config_check_input_keymap(b.buf, b.len, &pools, &bounds),
+		      REMAPPR_CONFIG_ERR_BOUNDS);
+}
+
 ZTEST_SUITE(blob_decode, NULL, NULL, NULL, NULL, NULL);

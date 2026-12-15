@@ -32,7 +32,7 @@ int kmd_decode_macros(const uint8_t *buf, size_t len,
 int kmd_decode_combos(const uint8_t *buf, size_t len,
 		      const struct remappr_config_pools *pools,
 		      uint16_t num_behaviors, uint16_t num_positions,
-		      uint8_t *out_count);
+		      const bool *direct, uint8_t *out_count);
 int kmd_decode_conditionals(const uint8_t *buf, size_t len,
 			    const struct remappr_config_pools *pools,
 			    uint16_t num_layers, uint8_t *out_count);
