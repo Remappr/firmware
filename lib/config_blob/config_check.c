@@ -16,6 +16,7 @@
 #include <remappr/byte_order.h>
 #include <remappr/config_blob.h>
 #include <remappr/radio_settings.h>
+#include "keymap_decode_internal.h"
 
 int remappr_config_check_keyboard(const uint8_t *buf, size_t len)
 {
@@ -150,6 +151,22 @@ static const struct {
 
 int remappr_config_check_families(const uint8_t *buf, size_t len)
 {
+#if CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS > 0
+	int alt_rc = kmd_decode_alt_repeat(buf, len, NULL);
+
+	if (alt_rc != REMAPPR_CONFIG_OK) {
+		return alt_rc;
+	}
+#else
+	/* Empty overrides also change behavior, so reject even a zero count. */
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+
+	if (remappr_blob_find_table(buf, len, REMAPPR_TBL_ALT_REPEAT, &ver, &data, &dlen)) {
+		return REMAPPR_CONFIG_ERR_CAPABILITY;
+	}
+#endif
 	int rc = check_family_records(buf, len, REMAPPR_TBL_BEHAVIOR);
 
 	rc = (rc != REMAPPR_CONFIG_OK) ? rc : check_family_records(buf, len, REMAPPR_TBL_SUBS);

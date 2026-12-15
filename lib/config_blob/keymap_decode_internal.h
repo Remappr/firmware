@@ -24,6 +24,7 @@
 #define TBL_VERSION_SUPPORTED 1U
 
 /* ---- per-table decoders (decode_<table>.c) -------------------------------- */
+int kmd_decode_alt_repeat(const uint8_t *buf, size_t len, struct remappr_keymap *km);
 int kmd_decode_macros(const uint8_t *buf, size_t len,
 		      const struct remappr_config_pools *pools,
 		      uint16_t *out_count);

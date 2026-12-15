@@ -385,6 +385,12 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	}
 
 	memset(out_km, 0, sizeof(*out_km));
+#if CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS > 0
+	rc = kmd_decode_alt_repeat(buf, len, out_km);
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+#endif
 	out_km->cells = pools->cells;
 	out_km->num_layers = (uint8_t)num_layers;
 	out_km->num_positions = num_positions;

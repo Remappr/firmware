@@ -13,6 +13,15 @@ config REMAPPR_BEHAVIOR
 
 if REMAPPR_BEHAVIOR
 
+config REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS
+	int "Maximum configurable alternate-repeat pairs"
+	depends on REMAPPR_BH_ALTREPEAT
+	range 0 127
+	default 16
+	help
+	  Each pair uses two bytes per keymap. Zero keeps only the built-in
+	  opposites. Omitting the table also selects the built-in set.
+
 config REMAPPR_BEHAVIOR_EVENT_QUEUE
 	int "Raw input event queue depth"
 	default 64

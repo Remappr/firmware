@@ -84,6 +84,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_POWER = 30, /* idle / sleep / off timeouts (sleep-wake design) */
 	REMAPPR_TBL_DISPLAY = 31, /* what each display shows (display part design §3) */
 	REMAPPR_TBL_SLIDER = 32, /* what each slider does, per layer (slider part design §4b) */
+	REMAPPR_TBL_ALT_REPEAT = 33, /* v1: u16 count followed by count pairs of u8 usages */
 };
 
 /*
