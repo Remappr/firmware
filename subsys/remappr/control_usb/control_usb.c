@@ -1,9 +1,10 @@
 /*
  * Remappr control transport — vendor HID interface (see control_usb.h).
  *
- * Registers a second usbd HID device (vendor usage page 0xFF00) with one 64-byte
- * Output report (host -> device request) and one 64-byte Input report
- * (device -> host response). The OUTPUT callback runs in USB stack context, so
+ * Registers a second usbd HID device (vendor usage pair 0xFF52:0x52) with one
+ * 64-byte Output report (host -> device request), one 64-byte Input report
+ * (device -> host response) and one Feature report, the identity block a host
+ * reads to recognise the device without a VID/PID. The OUTPUT callback runs in USB stack context, so
  * it only copies the frame into a message queue; the application main loop pops
  * it with remappr_control_usb_poll(), dispatches it (where COMMIT can safely
  * activate a keymap in the engine's single thread), and replies with
@@ -14,6 +15,7 @@
 
 #include <remappr/control_inq.h>
 #include <remappr/control_usb.h>
+#include <remappr/identity.h>
 #include <remappr/usbd.h>
 
 #include <string.h>
@@ -28,15 +30,21 @@ LOG_MODULE_DECLARE(remappr_usbd, CONFIG_REMAPPR_HID_LOG_LEVEL);
 
 #define REPORT_LEN REMAPPR_CONTROL_USB_REPORT_LEN
 
+#define ID_LEN REMAPPR_IDENTITY_MAX_LEN
+BUILD_ASSERT(ID_LEN <= 255U, "identity Feature report count is one byte");
+
 /*
- * Vendor-defined HID report descriptor: a single application collection on
- * usage page 0xFF00 with one fixed-length Input report (responses) and one
- * fixed-length Output report (requests), no report ID. Raw item bytes (rather
- * than the HID_* macros) keep the 16-bit vendor usage page unambiguous.
+ * Vendor-defined HID report descriptor: a single application collection on the
+ * Remappr usage pair with one fixed-length Input report (responses), one
+ * fixed-length Output report (requests) and one Feature report (identity), no
+ * report ID — HID would then require one on every report, changing every frame.
+ * Raw item bytes (rather than the HID_* macros) keep the 16-bit vendor usage
+ * page unambiguous.
  */
 static const uint8_t ctrl_report_desc[] = {
-	0x06, 0x00, 0xFF,        /* Usage Page (Vendor-Defined 0xFF00)      */
-	0x09, 0x01,              /* Usage (0x01)                            */
+	0x06, (uint8_t)REMAPPR_WIRE_CTRL_USAGE_PAGE,
+	(uint8_t)(REMAPPR_WIRE_CTRL_USAGE_PAGE >> 8), /* Usage Page (Remappr)    */
+	0x09, REMAPPR_WIRE_CTRL_USAGE,                /* Usage (Remappr control) */
 	0xA1, 0x01,              /* Collection (Application)                */
 	0x09, 0x02,              /*   Usage (0x02) — device->host responses */
 	0x15, 0x00,              /*   Logical Minimum (0)                   */
@@ -47,6 +55,9 @@ static const uint8_t ctrl_report_desc[] = {
 	0x09, 0x03,              /*   Usage (0x03) — host->device requests  */
 	0x95, REPORT_LEN,        /*   Report Count (REPORT_LEN bytes)       */
 	0x91, 0x02,              /*   Output (Data,Var,Abs)                 */
+	0x09, 0x04,              /*   Usage (0x04) — identity block         */
+	0x95, ID_LEN,            /*   Report Count (ID_LEN bytes)           */
+	0xB1, 0x02,              /*   Feature (Data,Var,Abs)                */
 	0xC0,                    /* End Collection                          */
 };
 
@@ -65,6 +76,7 @@ REMAPPR_CTRL_INQ_DEFINE(ctrl_reqq);
 
 static const struct device *ctrl_dev;
 static atomic_t iface_ready;
+static remappr_control_usb_identity_fn identity_fn;
 
 /* Response send is FLOW-CONTROLLED: hid_device_submit_report() is async (a no-op
  * input_report_done keeps it from blocking the loop on the lossy EVENT endpoint),
@@ -91,6 +103,41 @@ static void ctrl_iface_ready(const struct device *dev, const bool ready)
 	ARG_UNUSED(dev);
 	LOG_INF("Control HID interface %s", ready ? "ready" : "not ready");
 	atomic_set(&iface_ready, ready ? 1 : 0);
+}
+
+/* GET_REPORT(Feature): the identity block, zero-padded to the declared size. A
+ * transport with no provider still answers as a Remappr device of unknown
+ * personality, so hosts can always find it. */
+static int ctrl_get_report(const struct device *dev, const uint8_t type,
+			   const uint8_t id, const uint16_t len, uint8_t *const buf)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(id);
+
+	if (type != HID_REPORT_TYPE_FEATURE) {
+		return 0;
+	}
+
+	uint8_t block[ID_LEN];
+	int n;
+
+	if (identity_fn != NULL) {
+		n = identity_fn(block, sizeof(block));
+	} else {
+		const struct remappr_identity none = {0};
+
+		n = remappr_identity_encode(&none, block, sizeof(block));
+	}
+	if (n < 0) {
+		LOG_WRN("Identity encode failed (%d)", n);
+		return n;
+	}
+
+	const size_t out = MIN((size_t)len, sizeof(block));
+
+	memset(&block[n], 0, sizeof(block) - (size_t)n);
+	memcpy(buf, block, out);
+	return (int)out;
 }
 
 static int ctrl_set_report(const struct device *dev, const uint8_t type,
@@ -159,7 +206,7 @@ static int submit_staged(uint8_t *buf, atomic_t *inflight, const uint8_t *src,
 
 static const struct hid_device_ops ctrl_ops = {
 	.iface_ready = ctrl_iface_ready,
-	.get_report = remappr_usbd_hid_get_report_nop,
+	.get_report = ctrl_get_report,
 	.set_report = ctrl_set_report,
 	.input_report_done = ctrl_input_report_done,
 	.output_report = ctrl_output_report,
@@ -182,8 +229,14 @@ int remappr_control_usb_init(void)
 		return err;
 	}
 
-	LOG_INF("Control HID interface registered (vendor 0xFF00)");
+	LOG_INF("Control HID interface registered (vendor 0x%04X:0x%02X)",
+		REMAPPR_WIRE_CTRL_USAGE_PAGE, REMAPPR_WIRE_CTRL_USAGE);
 	return 0;
+}
+
+void remappr_control_usb_set_identity(remappr_control_usb_identity_fn fn)
+{
+	identity_fn = fn;
 }
 
 int remappr_control_usb_poll(uint8_t *req, size_t cap)

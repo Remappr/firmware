@@ -42,7 +42,62 @@ class AuthError(ControlError):
 REMAPPR_VID = 0x1209
 # No PID here: it is a per-board CONFIG_REMAPPR_USBD_PID. A tool finds its
 # device by role and personality (GET_PERSONALITY_MAP), see remappr_link.
-CONTROL_USAGE_PAGE = 0xFF00
+# Control interface usage page (wire_constants.h REMAPPR_WIRE_CTRL_USAGE_PAGE).
+# Beta images still on the legacy 0xFF00 page are accepted until beta exit
+# (docs/plans/usb-ids-plan.md Q5).
+CONTROL_USAGE_PAGE = 0xFF52
+CONTROL_USAGE_PAGE_LEGACY = 0xFF00
+CONTROL_USAGE_PAGES = (CONTROL_USAGE_PAGE, CONTROL_USAGE_PAGE_LEGACY)
+
+# Identity block (wire_constants.h REMAPPR_WIRE_ID_*): the control interface's
+# Feature report. magic | proto major | proto minor | fields len | fields | crc16.
+ID_MAGIC = b"RMPR"
+ID_HDR_LEN = 7
+ID_FIELD_NAMES = {0x01: "personality", 0x02: "flags", 0x03: "hw_caps", 0x04: "uid",
+                  0x05: "cluster", 0x06: "fw_version", 0x07: "board",
+                  0x08: "config_version"}
+ID_FLAG_NAMES = {0: "auth-required", 1: "config-locked", 2: "bootloader",
+                 3: "safe-mode", 4: "factory-config", 5: "link-busy",
+                 6: "coordinator", 7: "relays", 8: "dev-usb-ids"}
+
+
+def crc16_kermit(data: bytes) -> int:
+    """CRC-16/CCITT (Kermit), = lib/crc remappr_crc16_ccitt."""
+    crc = 0
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0x8408 if crc & 1 else crc >> 1
+    return crc
+
+
+def parse_identity(block: bytes) -> dict | None:
+    """The identity block's fields by name ({"proto": (major, minor), ...}), or
+    None when @p block is not a valid Remappr identity (wrong magic, short, bad
+    CRC). Unknown field types are kept under their number."""
+    if len(block) < ID_HDR_LEN + 2 or block[:4] != ID_MAGIC:
+        return None
+    end = ID_HDR_LEN + block[6]
+    if end + 2 > len(block):
+        return None
+    if crc16_kermit(block[:end]) != int.from_bytes(block[end:end + 2], "little"):
+        return None
+    out: dict = {"proto": (block[4], block[5])}
+    o = ID_HDR_LEN
+    while o + 2 <= end:
+        t, n = block[o], block[o + 1]
+        if o + 2 + n > end:
+            return None
+        v = bytes(block[o + 2:o + 2 + n])
+        name = ID_FIELD_NAMES.get(t, t)
+        if name == "personality":
+            out[name] = v[0] if v else 0
+        elif name in ("flags", "hw_caps", "config_version", "cluster"):
+            out[name] = int.from_bytes(v, "little")
+        else:
+            out[name] = v
+        o += 2 + n
+    return out
 
 REPORT_LEN = 64
 REQ_HDR_LEN = 4

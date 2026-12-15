@@ -75,6 +75,7 @@ endchoice
 # symbol (Zephyr processes devicetree before Kconfig).
 
 rsource "lib/crc/Kconfig"
+rsource "lib/identity/Kconfig"
 rsource "lib/hid_report/Kconfig"
 rsource "lib/behavior/Kconfig"
 rsource "lib/keymap_parse/Kconfig"

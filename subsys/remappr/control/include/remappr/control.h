@@ -1747,6 +1747,17 @@ size_t remappr_control_dispatch_universal_cluster(struct remappr_control *c,
  */
 bool remappr_ctrl_frame_is_handshake(const uint8_t *req, size_t n);
 
+#ifdef CONFIG_REMAPPR_IDENTITY
+/**
+ * Encode this device's identity block (personality, flags, hw_caps, UID,
+ * cluster, firmware and config versions; remappr/identity.h) into @p out — what
+ * a host reads to recognise the device without a VID/PID.
+ *
+ * @return the block length, or a negative errno from remappr_identity_encode().
+ */
+int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

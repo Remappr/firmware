@@ -24,6 +24,9 @@
 #include <remappr/cluster.h>
 #endif
 #include <remappr/hid_report.h> /* REMAPPR_KBD_USAGE_MAX behind REMAPPR_FEAT_KBD_EXT */
+#if IS_ENABLED(CONFIG_REMAPPR_IDENTITY)
+#include <remappr/identity.h>
+#endif
 
 #include <string.h>
 
@@ -1572,6 +1575,46 @@ static uint8_t h_personality_map(struct remappr_control *c, uint8_t *data,
 	*dlen = (uint16_t)o;
 	return REMAPPR_CTRL_OK;
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_IDENTITY)
+/* The identity block (docs/plans/usb-ids-plan.md §8.2) from the same sources as
+ * GET_PERSONALITY_MAP and GET_SCHEMA_VERSION, so the two never disagree. Only
+ * what this build has is sent. */
+int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap)
+{
+	struct remappr_identity id = {
+		.personality = c->info.personality,
+		.hw_caps = c->info.hw_caps,
+		.has_fw_version = true,
+		.fw_version = {c->info.fw_major, c->info.fw_minor, c->info.fw_patch, 0U},
+	};
+
+	if (remappr_node_uid(id.uid) == 0) {
+		id.uid_len = REMAPPR_NODE_UID_LEN;
+	}
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	id.cluster_id = remappr_cluster_id_get();
+	id.has_cluster = (id.cluster_id != 0U);
+#endif
+	if (c->store != NULL && remappr_config_store_has_active(c->store)) {
+		const uint8_t *buf;
+		size_t len;
+
+		if (remappr_config_store_active(c->store, &buf, &len) == REMAPPR_STORE_OK &&
+		    len >= 12U) {
+			id.has_config_version = true;
+			id.config_version = rd_u32(&buf[8]); /* header config_version */
+		}
+	} else {
+		id.flags |= 1U << REMAPPR_WIRE_IDF_FACTORY_CONFIG;
+	}
+#if defined(CONFIG_REMAPPR_USBD_VID) && (CONFIG_REMAPPR_USBD_VID == 0x1209)
+	/* Still on the pid.codes development VID (usb-ids-plan §3 step 3). */
+	id.flags |= 1U << REMAPPR_WIRE_IDF_DEV_USB_IDS;
+#endif
+	return remappr_identity_encode(&id, out, cap);
+}
+#endif /* CONFIG_REMAPPR_IDENTITY */
 
 /* Append one verb record [u8 verb][u8 flags][u16 min_arg]; false on overflow. */
 static bool man_verb(uint8_t *buf, size_t cap, size_t *off, uint8_t verb,
