@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+# Rule tables and resources the editor shows that have no behavior ID of their own
+# (combos, conditional layers, key overrides, leader sequences, stored macros, ...).
+# tools/behaviors/gen_catalog.py reads this next to the behavior manifests and checks
+# every `table` here against lib/config_blob/include/remappr/config_blob.h.
+#
+#   key        collection name the client uses (KeyboardService.behaviorEditing)
+#   table      REMAPPR_TBL_<table> in config_blob.h; `id` must match its value
+#   family     build-out group (FAMILIES in gen_behaviors.py); core = always built
+#   editor     collection (ordered entries) | bindings (cells of a keymap-like
+#              table) | keymap (the key map itself)
+#   resources  limits GET_TABLE_LIMITS may report for it, by resource name
+#              (primary, aggregate, per_item, depth, recording_slots,
+#              recording_length, layer_stack, format_version)
+#   listed     false when GET_TABLE_LIMITS never lists the table (it has no pool of
+#              its own), so a missing record there proves nothing
+tables:
+  - { key: keymap, table: BINDING, id: 3, family: core, editor: keymap,
+      summary: "Layers, positions and the behavior in each cell",
+      resources: [primary] }
+  - { key: holdTaps, table: POSHOLD, id: 18, family: tap_hold, editor: collection,
+      summary: "Hold-tap definitions with timing, flavor and trigger positions",
+      resources: [primary, aggregate, per_item] }
+  - { key: tapDances, table: SUBS, id: 12, family: sequences, editor: collection,
+      summary: "Tap-dance definitions: a behavior per tap count",
+      resources: [primary, depth] }
+  - { key: modMorphs, table: SUBS, id: 12, family: core, editor: collection,
+      summary: "Mod-morph definitions: a behavior per held modifier set",
+      resources: [primary, depth] }
+  - { key: macros, table: MACRO, id: 6, family: macros, editor: collection,
+      summary: "Stored macros: steps, calls, timing and privacy",
+      resources: [primary, aggregate, per_item, depth, recording_slots, recording_length,
+                  format_version] }
+  - { key: combos, table: COMBO, id: 5, family: combos, editor: collection,
+      summary: "Chords: trigger positions, layers and an output",
+      resources: [primary, aggregate, per_item] }
+  - { key: keyOverrides, table: KEY_OVERRIDE, id: 14, family: key_overrides, editor: collection,
+      summary: "Replace a key with another while modifiers are held",
+      resources: [primary] }
+  - { key: leaderSequences, table: LEADER, id: 15, family: sequences, editor: collection,
+      summary: "Leader sequences and the behavior each runs",
+      resources: [primary, aggregate, per_item] }
+  - { key: conditionalLayers, table: CONDITIONAL, id: 13, family: conditionals, editor: collection,
+      summary: "Turn a layer on while a set of layers are on",
+      resources: [primary, aggregate, per_item] }
+  - { key: autocorrect, table: AUTOCORRECT, id: 24, family: core, editor: collection,
+      summary: "On-device autocorrect dictionary",
+      resources: [], listed: false }
+  - { key: altRepeat, table: ALT_REPEAT, id: 33, family: core, editor: collection,
+      summary: "Alternate-repeat pairs",
+      resources: [primary, format_version] }
+  - { key: encoders, table: ENCODER, id: 20, family: core, editor: bindings,
+      summary: "Rotary encoder detent and press bindings",
+      resources: [primary] }
+  - { key: sliders, table: SLIDER, id: 32, family: core, editor: bindings,
+      summary: "What each slider does, per layer",
+      resources: [primary] }
+  - { key: actions, table: ACTION_BINDING, id: 17, family: core, editor: bindings,
+      summary: "Direct action bindings for mouse and joystick buttons",
+      resources: [], listed: false }

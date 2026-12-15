@@ -101,7 +101,9 @@ REQUIRED_FIELDS = frozenset({
     "name", "id", "const", "family", "category", "summary", "params",
     "recommended_for", "requires",
 })
-OPTIONAL_FIELDS = frozenset({"token", "handlers", "latches"})
+OPTIONAL_FIELDS = frozenset({"token", "handlers", "latches", "editor", "table"})
+# How an editor treats a behavior: bind it (default), or manage reusable definitions.
+EDITOR_KINDS = frozenset({"binding", "definition"})
 ALIAS_REQUIRED_FIELDS = frozenset({"name", "id", "const", "uses", "summary", "params"})
 ALIAS_OPTIONAL_FIELDS = frozenset({"set", "token", "category", "recommended_for", "requires"})
 PARAM_FIELDS = frozenset({"name", "type", "slot"})
@@ -110,6 +112,7 @@ TIMER_FIELDS = frozenset({"tick", "deadline", "order"})
 ENGINE_HELPER_PREFIX = "eng_"  # a handler the engine provides, shared by packages
 CONST_RE = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 NAME_RE = re.compile(r"[a-z][a-z0-9_]*\Z")
+TABLE_KEY_RE = re.compile(r"[a-z][A-Za-z0-9]*\Z")  # tables.yaml key, as the client names it
 
 
 class ManifestError(Exception):
@@ -133,6 +136,8 @@ class Behavior:
     fixed: tuple[tuple[str, str], ...] = ()  # alias only: (slot, constant suffix)
     handlers: dict | None = None  # None until the package owns its engine code
     latches: bool = False  # stays active after release until cleared on purpose
+    editor: str = "binding"  # "definition": its entries are created and named apart from bindings
+    table: str | None = None  # key in tables.yaml of the rule table that stores its entries
 
 
 def _require(ok: bool, where: str, message: str) -> None:
@@ -267,12 +272,17 @@ def parse_manifest(raw: dict, folder: str, where: str) -> Behavior:
     _check_subset(raw["requires"], OUTPUTS, where, "requires")
     _check_handlers(raw.get("handlers"), where)
     _require(isinstance(raw.get("latches", False), bool), where, "latches must be true or false")
+    _require(raw.get("editor", "binding") in EDITOR_KINDS, where,
+             f"editor must be one of {', '.join(sorted(EDITOR_KINDS))}")
+    _require(raw.get("table") is None or bool(TABLE_KEY_RE.match(str(raw["table"]))), where,
+             "invalid table key")
     return Behavior(
         name=raw["name"], id=raw["id"], const=raw["const"], family=raw["family"],
         category=raw["category"], summary=raw["summary"], params=tuple(raw["params"]),
         recommended_for=tuple(raw["recommended_for"]), requires=tuple(raw["requires"]),
         token=raw.get("token", True), handlers=raw.get("handlers"),
-        latches=raw.get("latches", False),
+        latches=raw.get("latches", False), editor=raw.get("editor", "binding"),
+        table=raw.get("table"),
     )
 
 

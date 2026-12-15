@@ -9,4 +9,6 @@ params: []
 recommended_for: [keyboard]
 requires: []
 token: false
+editor: definition
+table: modMorphs
 handlers: { press: modswap_press }
