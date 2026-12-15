@@ -80,7 +80,7 @@ map as config.
   bootable image, puts MCUboot in DFU as `1209:0005` "Remappr Bootloader", and
   the app reports the `usb-dfu` route. For chips with no ROM USB bootloader
   and no vendor bootloader claiming the same button; it costs MCUboot about
-  25 KB. On Linux, dfu-util needs a udev rule giving the user `1209:0005`.
+  25 KB. On Linux, dfu-util needs the udev rules in `tools/udev/`.
 - A product JSON sets both: `sysbuild` options and the map file (`tools/recipe`).
 
 The maps belong to the controllers in the boards repo; a board-gen bundle

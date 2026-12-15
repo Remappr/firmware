@@ -105,7 +105,8 @@ dfu-util -l                                              # find the device and i
 dfu-util -d 1209:0005 -a <alt> -D builds/<name>/remappr/zephyr/zephyr.signed.bin
 ```
 
-On Linux, add a udev rule that gives your user access to `1209:0005`.
+On Linux, the udev rules in `tools/udev/` give your user access (they match
+MCUboot's DFU mode by its product name, whatever its USB IDs).
 
 ### Updating a running device
 
@@ -163,12 +164,9 @@ elsewhere.
 - Python 3.10 or newer.
 - Linux reads `/dev/hidraw*` directly; elsewhere `pip install hidapi`.
 - `pip install cryptography` for `--seal` (release builds).
-- On Linux, a udev rule for the Remappr USB vendor ID:
-
-  ```text
-  # /etc/udev/rules.d/99-remappr.rules
-  SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", MODE="0660", TAG+="uaccess"
-  ```
+- On Linux, the udev rules in `tools/udev/` (see its README). They find a
+  Remappr device by its control interface, not by USB vendor ID, so boards with
+  their own IDs work too.
 
 ### Everyday commands
 
