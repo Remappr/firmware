@@ -14,6 +14,8 @@
 #include <remappr/config_blob.h>
 #include <remappr/link_profile.h> /* N6: GET_LINK_LIMITS source-of-truth table */
 #include <remappr/behavior.h>
+#include <remappr/identity.h>
+#include <remappr/role.h>
 #include "blob_builder.h" /* from tests/config_blob/src (see CMakeLists) */
 #include <zephyr/ztest.h>
 #include <zephyr/sys/byteorder.h>
@@ -2443,6 +2445,66 @@ ZTEST(control, test_every_contributor_wires_the_core)
 	remappr_control_contributors_wire(&ctrl);
 	zassert_equal(contrib_a_calls, 2);
 	zassert_equal_ptr(contrib_b_core, &ctrl, "each walk wires the core it is given");
+}
+
+/* The value of identity field @p type, or NULL (sets *len). */
+static const uint8_t *id_field(const uint8_t *b, uint8_t type, uint8_t *len)
+{
+	for (size_t o = REMAPPR_WIRE_ID_HDR_LEN; o + 2U <= REMAPPR_WIRE_ID_HDR_LEN + b[6];
+	     o += 2U + b[o + 1U]) {
+		if (b[o] == type) {
+			*len = b[o + 1U];
+			return &b[o + 2U];
+		}
+	}
+	return NULL;
+}
+
+static uint32_t id_flags(const uint8_t *b)
+{
+	uint8_t n = 0;
+	const uint8_t *v = id_field(b, REMAPPR_WIRE_ID_FLAGS, &n);
+	uint32_t f = 0;
+
+	for (uint8_t i = 0; v != NULL && i < n && i < 4U; i++) {
+		f |= (uint32_t)v[i] << (8U * i);
+	}
+	return f;
+}
+
+ZTEST(control, test_identity_flags_and_versions)
+{
+	setup_all();
+	uint8_t b[REMAPPR_IDENTITY_MAX_LEN];
+	uint8_t n;
+	int len = remappr_control_identity(&ctrl, BIT(REMAPPR_WIRE_IDF_SAFE_MODE), b, sizeof(b));
+
+	zassert_true(len > 0, "len %d", len);
+	zassert_mem_equal(b, "RMPR", 4);
+	zassert_equal(id_flags(b),
+		      BIT(REMAPPR_WIRE_IDF_SAFE_MODE) | BIT(REMAPPR_WIRE_IDF_FACTORY_CONFIG),
+		      "no config yet + the image's own flag, flags 0x%x", id_flags(b));
+	zassert_is_null(id_field(b, REMAPPR_WIRE_ID_CONFIG_VERSION, &n), "no config version");
+	zassert_not_null(id_field(b, REMAPPR_WIRE_ID_UID, &n), "native_sim has a chip id");
+	zassert_equal(n, REMAPPR_NODE_UID_LEN);
+	const uint8_t *fw = id_field(b, REMAPPR_WIRE_ID_FW_VERSION, &n);
+
+	zassert_not_null(fw);
+	zassert_equal(fw[1], 1, "fw minor from device info");
+
+	zassert_equal(push_config(7), REMAPPR_CTRL_OK);
+	len = remappr_control_identity(&ctrl, 0U, b, sizeof(b));
+	zassert_true(len > 0);
+	zassert_equal(id_flags(b), 0U, "a stored config clears factory-config");
+	const uint8_t *cv = id_field(b, REMAPPR_WIRE_ID_CONFIG_VERSION, &n);
+
+	zassert_not_null(cv);
+	zassert_equal(sys_get_le32(cv), 7U, "config version");
+
+	ctrl.info.role = REMAPPR_ROLE_DONGLE;
+	len = remappr_control_identity(&ctrl, 0U, b, sizeof(b));
+	zassert_true(len > 0);
+	zassert_equal(id_flags(b), BIT(REMAPPR_WIRE_IDF_RELAYS), "a dongle relays");
 }
 
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);

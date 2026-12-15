@@ -1753,9 +1753,14 @@ bool remappr_ctrl_frame_is_handshake(const uint8_t *req, size_t n);
  * cluster, firmware and config versions; remappr/identity.h) into @p out — what
  * a host reads to recognise the device without a VID/PID.
  *
+ * The core sets the flags it knows (auth required, factory config, coordinator,
+ * relays, dev USB IDs); @p extra_flags (1 << REMAPPR_WIRE_IDF_*) adds what only
+ * the image knows, such as safe mode.
+ *
  * @return the block length, or a negative errno from remappr_identity_encode().
  */
-int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap);
+int remappr_control_identity(struct remappr_control *c, uint32_t extra_flags, uint8_t *out,
+			     size_t cap);
 #endif
 
 #ifdef __cplusplus
