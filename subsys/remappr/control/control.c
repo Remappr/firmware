@@ -26,6 +26,10 @@
 #include <remappr/hid_report.h> /* REMAPPR_KBD_USAGE_MAX behind REMAPPR_FEAT_KBD_EXT */
 #if IS_ENABLED(CONFIG_REMAPPR_IDENTITY)
 #include <remappr/identity.h>
+#include <remappr/role.h> /* identity RELAYS flag on a dongle */
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_IDENTITY) && IS_ENABLED(CONFIG_REMAPPR_NODE_BUS)
+#include <remappr/node_bus.h> /* identity COORDINATOR flag */
 #endif
 
 #include <string.h>
@@ -1580,10 +1584,12 @@ static uint8_t h_personality_map(struct remappr_control *c, uint8_t *data,
 /* The identity block (docs/plans/usb-ids-plan.md §8.2) from the same sources as
  * GET_PERSONALITY_MAP and GET_SCHEMA_VERSION, so the two never disagree. Only
  * what this build has is sent. */
-int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap)
+int remappr_control_identity(struct remappr_control *c, uint32_t extra_flags, uint8_t *out,
+			     size_t cap)
 {
 	struct remappr_identity id = {
 		.personality = c->info.personality,
+		.flags = extra_flags,
 		.hw_caps = c->info.hw_caps,
 		.has_fw_version = true,
 		.fw_version = {c->info.fw_major, c->info.fw_minor, c->info.fw_patch, 0U},
@@ -1595,6 +1601,22 @@ int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 	id.cluster_id = remappr_cluster_id_get();
 	id.has_cluster = (id.cluster_id != 0U);
+	/* Same test the cluster uses for its own coordinator claim. */
+	if (remappr_node_bus_is_main()) {
+		id.flags |= 1U << REMAPPR_WIRE_IDF_COORDINATOR;
+	}
+	if (remappr_cluster_member_count() > 0U) {
+		id.flags |= 1U << REMAPPR_WIRE_IDF_RELAYS;
+	}
+#endif
+	if (c->info.role == REMAPPR_ROLE_DONGLE) {
+		id.flags |= 1U << REMAPPR_WIRE_IDF_RELAYS;
+	}
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	/* Mutating verbs need a sealed session the host has not opened yet. */
+	if (c->auth != NULL && !remappr_control_auth_established(c->auth)) {
+		id.flags |= 1U << REMAPPR_WIRE_IDF_AUTH_REQUIRED;
+	}
 #endif
 	if (c->store != NULL && remappr_config_store_has_active(c->store)) {
 		const uint8_t *buf;

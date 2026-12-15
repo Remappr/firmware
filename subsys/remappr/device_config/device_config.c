@@ -353,10 +353,13 @@ int remappr_device_config_adopt(const uint8_t *blob, size_t len)
 }
 
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
+/* Identity flags only this glue knows: the image booted in recovery. */
+static uint32_t identity_flags;
+
 /* The USB control interface's identity Feature report, from this image's core. */
 static int usb_identity(uint8_t *out, size_t cap)
 {
-	return remappr_control_identity(&control, out, cap);
+	return remappr_control_identity(&control, identity_flags, out, cap);
 }
 #endif
 
@@ -382,6 +385,9 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 #endif
 
 	if (d->recovery) {
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+		identity_flags |= 1U << REMAPPR_WIRE_IDF_SAFE_MODE;
+#endif
 		LOG_WRN("Recovery: stored config not applied; using defaults");
 		apply_defaults();
 		return (rc == REMAPPR_STORE_OK || rc == REMAPPR_STORE_ERR_NO_ACTIVE) ? 0 : -EIO;
