@@ -73,6 +73,7 @@ from remappr_proto import (
     CMD_GET_DEVICE_INFO,
     CMD_GET_DIAGNOSTICS,
     CMD_GET_ERROR_COUNTERS,
+    CMD_GET_IDENTITY,
     CMD_GET_LIMITS,
     CMD_GET_LINK_LIMITS,
     CMD_GET_MANIFEST,
@@ -141,6 +142,8 @@ from remappr_proto import (
     HOST_SET_VALUE,
     HOST_TEXT,
     HOST_TIME,
+    HW_CAP_NAMES,
+    ID_FLAG_NAMES,
     INPUT_CLASS_NAMES,
     INPUT_FORM_NAMES,
     INPUT_GET_INPUT_LAYOUT,
@@ -269,6 +272,7 @@ from remappr_proto import (
     hw_cap_names,
     hw_caps_of,
     latency_percentile_us,
+    parse_identity,
     parse_input_layout_page,
     parse_joy_config,
     parse_joy_state,
@@ -348,6 +352,28 @@ def cmd_schema(ctrl: Control) -> None:
     data = ctrl.expect_ok(CMD_GET_SCHEMA_VERSION)
     (schema,) = struct.unpack("<H", data[:2])
     print(f"  schema version: {schema}")
+
+
+def cmd_identity(ctrl: Control, short_id: int = 0) -> None:
+    # COMMON GET_IDENTITY: the identity block the USB control interface also
+    # answers as its Feature report. Works over USB, BLE and relayed.
+    ident = parse_identity(ctrl.read(NS_COMMON, CMD_GET_IDENTITY, short_id))
+    if ident is None:
+        raise ControlError("GET_IDENTITY: not a valid identity block")
+    major, minor = ident.pop("proto")
+    print(f"  protocol           : {major}.{minor}")
+    pers = ident.pop("personality", None)
+    if pers is not None:
+        print(f"  personality        : {PERSONALITY_NAMES.get(pers, pers)}")
+    flags = ident.pop("flags", 0)
+    names = [n for b, n in sorted(ID_FLAG_NAMES.items()) if flags >> b & 1]
+    print(f"  flags              : {', '.join(names) if names else '(none)'}")
+    caps = ident.pop("hw_caps", 0)
+    cap_names = [n for b, n in sorted(HW_CAP_NAMES.items()) if caps >> b & 1]
+    print(f"  hw_caps            : {', '.join(cap_names) if cap_names else '(none)'}")
+    for key, val in ident.items():
+        shown = val.hex() if isinstance(val, bytes) else (hex(val) if isinstance(val, int) else val)
+        print(f"  {key!s:<19}: {shown}")
 
 
 def cmd_limits(ctrl: Control, short_id: int = 0) -> None:
@@ -1880,6 +1906,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("info", help="GET_DEVICE_INFO")
     sub.add_parser("schema", help="GET_SCHEMA_VERSION")
+    idp = sub.add_parser("identity", help="GET_IDENTITY (the identity block)")
+    idp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                     help="node short_id behind the dongle (0 = attached device)")
     lm = sub.add_parser("limits", help="GET_LIMITS (chunk/frame limits + feature bitmask)")
     lm.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached device)")
@@ -2171,6 +2200,7 @@ def _joy_map_arg(a: argparse.Namespace) -> bytes:
 COMMANDS = {
     "info": lambda c, a: cmd_info(c),
     "schema": lambda c, a: cmd_schema(c),
+    "identity": lambda c, a: cmd_identity(c, a.short_id),
     "limits": lambda c, a: cmd_limits(c, a.short_id),
     "link-limits": lambda c, a: cmd_link_limits(c),
     "monitor": lambda c, a: cmd_monitor(c),

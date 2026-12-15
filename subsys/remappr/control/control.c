@@ -1495,6 +1495,9 @@ static uint16_t ns_verb_mask(uint8_t ns)
 				  (1u << REMAPPR_CMD_SUBSCRIBE_EVENTS) |
 				  (1u << REMAPPR_CMD_UNSUBSCRIBE) |
 				  (1u << REMAPPR_CMD_GET_LINK_LIMITS) |
+				  (IS_ENABLED(CONFIG_REMAPPR_IDENTITY)
+					   ? (1u << REMAPPR_CMD_GET_IDENTITY)
+					   : 0u) |
 				  (IS_ENABLED(CONFIG_REMAPPR_BOOTLOADER)
 					   ? ((1u << REMAPPR_CMD_FW_GET_INFO) |
 					      (1u << REMAPPR_CMD_ENTER_BOOTLOADER))
@@ -1584,12 +1587,11 @@ static uint8_t h_personality_map(struct remappr_control *c, uint8_t *data,
 /* The identity block (docs/plans/usb-ids-plan.md §8.2) from the same sources as
  * GET_PERSONALITY_MAP and GET_SCHEMA_VERSION, so the two never disagree. Only
  * what this build has is sent. */
-int remappr_control_identity(struct remappr_control *c, uint32_t extra_flags, uint8_t *out,
-			     size_t cap)
+int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap)
 {
 	struct remappr_identity id = {
 		.personality = c->info.personality,
-		.flags = extra_flags,
+		.flags = c->identity_flags,
 		.hw_caps = c->info.hw_caps,
 		.has_fw_version = true,
 		.fw_version = {c->info.fw_major, c->info.fw_minor, c->info.fw_patch, 0U},
@@ -1635,6 +1637,23 @@ int remappr_control_identity(struct remappr_control *c, uint32_t extra_flags, ui
 	id.flags |= 1U << REMAPPR_WIRE_IDF_DEV_USB_IDS;
 #endif
 	return remappr_identity_encode(&id, out, cap);
+}
+
+void remappr_control_set_identity_flags(struct remappr_control *c, uint32_t flags)
+{
+	c->identity_flags = flags;
+}
+
+/* GET_IDENTITY: the identity block, as the USB Feature report carries it. */
+static uint8_t h_identity(struct remappr_control *c, uint8_t *data, size_t dcap, uint16_t *dlen)
+{
+	const int n = remappr_control_identity(c, data, dcap);
+
+	if (n < 0) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	*dlen = (uint16_t)n;
+	return REMAPPR_CTRL_OK;
 }
 #endif /* CONFIG_REMAPPR_IDENTITY */
 
@@ -1763,6 +1782,9 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		MV(REMAPPR_CMD_GET_MANIFEST, 0, 0);
 		MV(REMAPPR_CMD_GET_LIMITS, 0, 0);
 		MV(REMAPPR_CMD_GET_LINK_LIMITS, 0, 0);
+#if defined(CONFIG_REMAPPR_IDENTITY)
+		MV(REMAPPR_CMD_GET_IDENTITY, 0, 0);
+#endif
 #if defined(CONFIG_REMAPPR_BOOTLOADER)
 		MV(REMAPPR_CMD_FW_GET_INFO, 0, 2);
 		MV(REMAPPR_CMD_ENTER_BOOTLOADER, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
@@ -2533,6 +2555,9 @@ static bool uni_is_common_new_verb(uint8_t cmd)
 	case REMAPPR_CMD_UNSUBSCRIBE:
 	case REMAPPR_CMD_QUERY_STAGE_OFFSET:
 	case REMAPPR_CMD_GET_CONFIG_METADATA:
+#if defined(CONFIG_REMAPPR_IDENTITY)
+	case REMAPPR_CMD_GET_IDENTITY:
+#endif
 #if defined(CONFIG_REMAPPR_BOOTLOADER)
 	case REMAPPR_CMD_FW_GET_INFO:
 #endif
@@ -2652,6 +2677,11 @@ static size_t uni_dispatch_common_new(struct remappr_control *c,
 	case REMAPPR_CMD_GET_LINK_LIMITS:
 		status = h_link_limits(c, data, dcap, &dlen);
 		break;
+#if defined(CONFIG_REMAPPR_IDENTITY)
+	case REMAPPR_CMD_GET_IDENTITY:
+		status = h_identity(c, data, dcap, &dlen);
+		break;
+#endif
 	case REMAPPR_CMD_SUBSCRIBE_EVENTS:
 		status = h_subscribe_events(c, arg, arg_len, data, dcap, &dlen);
 		break;

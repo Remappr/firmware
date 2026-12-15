@@ -2477,7 +2477,8 @@ ZTEST(control, test_identity_flags_and_versions)
 	setup_all();
 	uint8_t b[REMAPPR_IDENTITY_MAX_LEN];
 	uint8_t n;
-	int len = remappr_control_identity(&ctrl, BIT(REMAPPR_WIRE_IDF_SAFE_MODE), b, sizeof(b));
+	remappr_control_set_identity_flags(&ctrl, BIT(REMAPPR_WIRE_IDF_SAFE_MODE));
+	int len = remappr_control_identity(&ctrl, b, sizeof(b));
 
 	zassert_true(len > 0, "len %d", len);
 	zassert_mem_equal(b, "RMPR", 4);
@@ -2493,7 +2494,8 @@ ZTEST(control, test_identity_flags_and_versions)
 	zassert_equal(fw[1], 1, "fw minor from device info");
 
 	zassert_equal(push_config(7), REMAPPR_CTRL_OK);
-	len = remappr_control_identity(&ctrl, 0U, b, sizeof(b));
+	remappr_control_set_identity_flags(&ctrl, 0U);
+	len = remappr_control_identity(&ctrl, b, sizeof(b));
 	zassert_true(len > 0);
 	zassert_equal(id_flags(b), 0U, "a stored config clears factory-config");
 	const uint8_t *cv = id_field(b, REMAPPR_WIRE_ID_CONFIG_VERSION, &n);
@@ -2502,9 +2504,37 @@ ZTEST(control, test_identity_flags_and_versions)
 	zassert_equal(sys_get_le32(cv), 7U, "config version");
 
 	ctrl.info.role = REMAPPR_ROLE_DONGLE;
-	len = remappr_control_identity(&ctrl, 0U, b, sizeof(b));
+	len = remappr_control_identity(&ctrl, b, sizeof(b));
 	zassert_true(len > 0);
 	zassert_equal(id_flags(b), BIT(REMAPPR_WIRE_IDF_RELAYS), "a dongle relays");
+}
+
+/* GET_IDENTITY answers the same bytes as the USB Feature report, on any
+ * transport, and is listed where hosts look for verbs. */
+ZTEST(control, test_get_identity_verb)
+{
+	setup_all();
+	remappr_control_set_identity_flags(&ctrl, BIT(REMAPPR_WIRE_IDF_SAFE_MODE));
+	uint8_t want[REMAPPR_IDENTITY_MAX_LEN];
+	const int n = remappr_control_identity(&ctrl, want, sizeof(want));
+	uint8_t resp[128];
+
+	zassert_true(n > 0);
+	req_uch(REMAPPR_NS_COMMON, 0x31, REMAPPR_CMD_GET_IDENTITY, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd16(&resp[URESP_INNER + 4]), (uint16_t)n, "length");
+	zassert_mem_equal(uni_data(resp), want, (size_t)n, "same block as the Feature report");
+
+	req_uch(REMAPPR_NS_COMMON, 0x32, REMAPPR_CMD_GET_PERSONALITY_MAP, NULL, 0, resp,
+		sizeof(resp));
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(d[4], REMAPPR_NS_COMMON);
+	zassert_true(rd16(&d[5]) & BIT(REMAPPR_CMD_GET_IDENTITY), "in the COMMON verb mask");
+
+	/* Universal-only: the legacy flat path refuses it. */
+	req(REMAPPR_CMD_GET_IDENTITY, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD);
 }
 
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);

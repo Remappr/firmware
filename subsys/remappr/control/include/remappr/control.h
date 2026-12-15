@@ -83,6 +83,10 @@ enum remappr_control_cmd {
 	 * reboots into that route ~200 ms later. ERR_CMD without CONFIG_REMAPPR_BOOTLOADER. */
 	REMAPPR_CMD_FW_GET_INFO         = 0x0A,
 	REMAPPR_CMD_ENTER_BOOTLOADER    = 0x0B,
+	/* The identity block (remappr/identity.h): the same bytes the USB control
+	 * interface answers as its Feature report, for every other transport (BLE,
+	 * the dongle relay, the node bus). COMMON, 0xE2/UCH-only, open read. */
+	REMAPPR_CMD_GET_IDENTITY        = 0x0C,
 
 	REMAPPR_CMD_WRITE_CONFIG_BEGIN = 0x10,
 	REMAPPR_CMD_WRITE_CONFIG_CHUNK = 0x11,
@@ -1175,6 +1179,9 @@ struct remappr_control {
 	struct remappr_config_store *store;
 	remappr_control_activate_fn  activate;
 	void                        *activate_user;
+	/* Identity flags only the image knows (1 << REMAPPR_WIRE_IDF_*), set with
+	 * remappr_control_set_identity_flags(); the core adds its own. */
+	uint32_t                     identity_flags;
 
 	/* Optional BLE profile-slot manager (§13). NULL until wired via
 	 * remappr_control_set_profiles(); profile commands then report ERR_CMD. */
@@ -1751,16 +1758,18 @@ bool remappr_ctrl_frame_is_handshake(const uint8_t *req, size_t n);
 /**
  * Encode this device's identity block (personality, flags, hw_caps, UID,
  * cluster, firmware and config versions; remappr/identity.h) into @p out — what
- * a host reads to recognise the device without a VID/PID.
+ * a host reads to recognise the device without a VID/PID. Served as the USB
+ * control interface's Feature report and as GET_IDENTITY.
  *
  * The core sets the flags it knows (auth required, factory config, coordinator,
- * relays, dev USB IDs); @p extra_flags (1 << REMAPPR_WIRE_IDF_*) adds what only
- * the image knows, such as safe mode.
+ * relays, dev USB IDs) plus those set with remappr_control_set_identity_flags().
  *
  * @return the block length, or a negative errno from remappr_identity_encode().
  */
-int remappr_control_identity(struct remappr_control *c, uint32_t extra_flags, uint8_t *out,
-			     size_t cap);
+int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap);
+
+/** Identity flags only the image knows, e.g. safe mode (1 << REMAPPR_WIRE_IDF_*). */
+void remappr_control_set_identity_flags(struct remappr_control *c, uint32_t flags);
 #endif
 
 #ifdef __cplusplus
