@@ -4,7 +4,7 @@
 One copy of what control_cli.py, control_auth_cli.py and relay_auth_cli.py
 each carried before:
 
-- finding the vendor (usage page 0xFF00) control interface of a device,
+- finding the vendor (usage page 0xFF52, legacy 0xFF00) control interface of a device,
 - the legacy and universal (0xE2/UCH) request-response round-trips, with
   request-id matching, stale-frame skipping and §9.2 FRAG reassembly,
 - the §19 control-auth session: X25519 + HKDF-SHA256 + AES-128-CCM, byte for
@@ -27,12 +27,13 @@ from dataclasses import dataclass
 from remappr_proto import (
     CLUSTER_RELAY,
     CLUSTER_RELAY_REQ_OVERHEAD,
-    NS_CLUSTER,
     CMD_GET_PERSONALITY_MAP,
     CONTROL_USAGE_PAGE,
+    CONTROL_USAGE_PAGES,
     EVENT_TAG,
     FRAG_INTER_TIMEOUT_MS,
     FRAG_REASSEMBLY_CAP,
+    NS_CLUSTER,
     NS_COMMON,
     PERSONALITY_NAMES,
     RELAY_READ_RETRIES,
@@ -88,7 +89,8 @@ FRAME_SCAN = 64
 LEGACY_TIMEOUT_MS = 1000
 UNIVERSAL_TIMEOUT_MS = 1500
 
-VENDOR_PAGE_DESC = b"\x06\x00\xff"  # report descriptor: Usage Page (0xFF00)
+# Report descriptor opening item: Usage Page (one of CONTROL_USAGE_PAGES).
+VENDOR_PAGE_DESCS = tuple(bytes((0x06, p & 0xFF, p >> 8)) for p in CONTROL_USAGE_PAGES)
 _HID_ID = re.compile(r"HID_ID=([0-9A-F]+):([0-9A-F]{8}):([0-9A-F]{8})")
 
 # Where the persistent host identity lived before (world-readable, RAM tmpfs).
@@ -108,7 +110,7 @@ class ControlInterface:
 
 def _hidapi():
     try:
-        import hid  # noqa: PLC0415 — optional; Linux reads /dev/hidraw directly
+        import hid
     except ImportError:
         return None
     return hid
@@ -132,7 +134,7 @@ def _sysfs_hidraw_interfaces(vid: int) -> list[ControlInterface]:
             continue
         if m is None or int(m.group(2), 16) != vid:
             continue
-        if desc[:3] == VENDOR_PAGE_DESC:
+        if desc[:3] in VENDOR_PAGE_DESCS:
             found.append(ControlInterface(f"/dev/{name}", vid, int(m.group(3), 16),
                                           "hidraw"))
     return found
@@ -144,7 +146,7 @@ def _hidapi_interfaces(vid: int) -> list[ControlInterface]:
         return []
     return [ControlInterface(d["path"], vid, d["product_id"], "hidapi")
             for d in hid.enumerate(vid, 0)
-            if d.get("usage_page") == CONTROL_USAGE_PAGE]
+            if d.get("usage_page") in CONTROL_USAGE_PAGES]
 
 
 def list_control_interfaces(vid: int = REMAPPR_VID) -> list[ControlInterface]:
@@ -290,7 +292,7 @@ def pick_device(want: Want, vid: int = REMAPPR_VID, probe=probe_interface
 
 
 def open_link(want: Want, vid: int = REMAPPR_VID, pid: int | None = None,
-              hidraw: str | None = None) -> "Link":
+              hidraw: str | None = None) -> Link:
     """A Link to the forced --hidraw / --pid interface, else to the device
     pick_device() finds for @p want."""
     if hidraw or pid is not None:
@@ -350,12 +352,14 @@ def load_host_key(path: str | None = None) -> bytes:
 
 def _crypto():
     try:
-        from cryptography.exceptions import InvalidTag  # noqa: PLC0415
-        from cryptography.hazmat.primitives.asymmetric.x25519 import (  # noqa: PLC0415
-            X25519PrivateKey, X25519PublicKey)
-        from cryptography.hazmat.primitives.ciphers.aead import AESCCM  # noqa: PLC0415
-        from cryptography.hazmat.primitives.hashes import SHA256  # noqa: PLC0415
-        from cryptography.hazmat.primitives.kdf.hkdf import HKDF  # noqa: PLC0415
+        from cryptography.exceptions import InvalidTag
+        from cryptography.hazmat.primitives.asymmetric.x25519 import (
+            X25519PrivateKey,
+            X25519PublicKey,
+        )
+        from cryptography.hazmat.primitives.ciphers.aead import AESCCM
+        from cryptography.hazmat.primitives.hashes import SHA256
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
     except ImportError as e:
         raise ControlError("sealed (§19) verbs need `cryptography` "
                            "(pip install cryptography)") from e

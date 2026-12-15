@@ -240,6 +240,12 @@ struct remappr_pos_state {
 	/* §28 defer-release debounce: a release is held back until
 	 * release_deadline_us. */
 	bool     release_pending;
+
+#if defined(CONFIG_REMAPPR_BEHAVIOR_NATIVE_FALLBACK)
+	/* This press fell through to the node's native control (a transparent
+	 * cell at the base), so its release goes to the native sink too. */
+	bool     out_native;
+#endif
 };
 
 /* Consumer and System Control reports carry one usage, so the last press owns the
@@ -361,6 +367,13 @@ struct remappr_engine {
 	/* Optional peripheral sink (REMAPPR_BH_PERIPHERAL, §5.2-J). */
 	remappr_peripheral_cb        peripheral_cb;
 	void                        *peripheral_user;
+
+#if defined(CONFIG_REMAPPR_BEHAVIOR_NATIVE_FALLBACK)
+	/* Optional native-control sink: a press that resolves to a transparent
+	 * cell at the base runs the input's own control instead of nothing. */
+	remappr_native_cb            native_cb;
+	void                        *native_user;
+#endif
 
 #if REMAPPR_BEHAVIOR_HAS_CONSUMER_CHANNEL
 	/* Optional consumer-control (media key) sink (REMAPPR_BH_CONSUMER). */
@@ -772,6 +785,15 @@ static inline void remappr_engine_pointer_active(struct remappr_engine *e, uint3
 /** Register the peripheral sink for REMAPPR_BH_PERIPHERAL behaviors. Optional. */
 void remappr_engine_set_peripheral_cb(struct remappr_engine *e,
 				      remappr_peripheral_cb cb, void *user);
+
+#if defined(CONFIG_REMAPPR_BEHAVIOR_NATIVE_FALLBACK)
+/** Register the native-control sink (behavior-editing plan §1 button
+ *  contract): a press whose cell is transparent down to the base layer calls
+ *  @p cb with pressed = true, and that position's release (or a config flush)
+ *  calls it with pressed = false, exactly once each. Set after every
+ *  remappr_engine_init(), which clears it. */
+void remappr_engine_set_native_cb(struct remappr_engine *e, remappr_native_cb cb, void *user);
+#endif
 
 #if REMAPPR_BEHAVIOR_HAS_CONSUMER_CHANNEL
 /** Register the consumer-control sink for REMAPPR_BH_CONSUMER behaviors and

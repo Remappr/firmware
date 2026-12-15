@@ -63,7 +63,8 @@ int kmd_decode_conditionals(const uint8_t *buf, size_t len,
 			return REMAPPR_CONFIG_ERR_BOUNDS;
 		}
 
-		uint8_t *iflist = &pools->conditional_if[if_used];
+		uint8_t *iflist = pools->conditionals != NULL ? &pools->conditional_if[if_used]
+							      : NULL;
 
 		for (uint8_t k = 0; k < num_if; k++) {
 			uint8_t l = data[off + k];
@@ -71,10 +72,15 @@ int kmd_decode_conditionals(const uint8_t *buf, size_t len,
 			if (l >= num_layers) {
 				return REMAPPR_CONFIG_ERR_REFERENCE;
 			}
-			iflist[k] = l;
+			if (iflist != NULL) {
+				iflist[k] = l;
+			}
 		}
 		off += num_if;
 		if_used = (uint16_t)(if_used + num_if);
+		if (iflist == NULL) { /* check only */
+			continue;
+		}
 
 		struct remappr_conditional *c = &pools->conditionals[i];
 

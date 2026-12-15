@@ -5,18 +5,26 @@ gaps refused with the count, APPLY's refusal reason, a reboot into a test
 image, FW_CONFIRM, and the config check after."""
 
 import struct
-
 import subprocess
-
-import pytest
+from pathlib import Path
 
 import fw_update
+import pytest
 import remappr_link as rl
 from conftest import ERR_STATE, OK, FakeNode
 from remappr_proto import (
-    CMD_ENTER_BOOTLOADER, CMD_FW_APPLY, CMD_FW_BEGIN, CMD_FW_CONFIRM, CMD_FW_GET_INFO,
-    CMD_FW_STATUS, CMD_FW_WRITE,
-    CMD_GET_CONFIG_METADATA, CMD_GET_LIMITS, CMD_READ_CONFIG_CHUNK, NS_COMMON, ControlError,
+    CMD_ENTER_BOOTLOADER,
+    CMD_FW_APPLY,
+    CMD_FW_BEGIN,
+    CMD_FW_CONFIRM,
+    CMD_FW_GET_INFO,
+    CMD_FW_STATUS,
+    CMD_FW_WRITE,
+    CMD_GET_CONFIG_METADATA,
+    CMD_GET_LIMITS,
+    CMD_READ_CONFIG_CHUNK,
+    NS_COMMON,
+    ControlError,
 )
 
 UNIT = bytes(range(12))
@@ -276,8 +284,8 @@ def test_bootloader_route_found_by_serial(node, boot, tmp_path, capsys):
 def test_last_good_and_previous_are_kept(node, boot, tmp_path):
     boot_update(node, tmp_path, "a")
     boot_update(node, tmp_path, "b")
-    assert open(fw_update.last_good_package(UNIT.hex()), "rb").read() == b"b"
-    assert open(fw_update.previous_package(UNIT.hex()), "rb").read() == b"a"
+    assert Path(fw_update.last_good_package(UNIT.hex())).read_bytes() == b"b"
+    assert Path(fw_update.previous_package(UNIT.hex())).read_bytes() == b"a"
 
 
 def test_no_serial_and_two_new_bootloaders_is_refused(node, boot, tmp_path):

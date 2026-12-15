@@ -5,11 +5,10 @@ from __future__ import annotations
 
 import struct
 
-import pytest
-from conftest import ERR_CMD, ERR_STATE, OK
-
 import control_cli as cc
+import pytest
 import remappr_link as rl
+from conftest import ERR_CMD, ERR_STATE, OK
 from remappr_proto import (
     NS_COMMON,
     NS_DONGLE,

@@ -5,11 +5,13 @@ config REMAPPR_CONTROL_USB
 	bool "Remappr control protocol over a vendor HID interface"
 	depends on REMAPPR_USBD
 	select REMAPPR_NODE_PROTO
+	select REMAPPR_IDENTITY
 	help
 	  Carry control-protocol frames over a second usbd HID device (vendor usage
-	  page 0xFF00, 64-byte in/out reports). Driverless on every host (hidraw /
-	  WebHID), so the Remappr app talks to the device with no kernel driver. The
-	  transport only queues requests; the owning main loop drains them with
+	  pair 0xFF52:0x52, 64-byte in/out reports, identity Feature report).
+	  Driverless on every host (hidraw / WebHID), so the Remappr app talks
+	  to the device with no kernel driver. The transport only queues
+	  requests; the owning main loop drains them with
 	  remappr_control_usb_poll() and replies with remappr_control_usb_send().
 
 	  On a NODE this feeds remappr_control (so also enable REMAPPR_CONTROL +

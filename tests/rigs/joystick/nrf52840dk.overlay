@@ -35,6 +35,35 @@
 		in-polling-period-us = <1000>;
 	};
 
+	/*
+	 * Keyboard, media and system-control interfaces: the outputs the Standard
+	 * behavior preset binds (&key, &mods, &consumer; &syscontrol in All).
+	 * Same reports as remappr/keyboard-hid.dtsi. Every declared interface
+	 * must be registered, so they enumerate in every preset (idle in
+	 * Minimal, whose buttons stay native).
+	 */
+	hid_kbd: hid_kbd {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Joystick Keys";
+		protocol-code = "keyboard";
+		in-report-size = <8>;
+		in-polling-period-us = <1000>;
+	};
+
+	hid_consumer: hid_consumer {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Joystick Consumer";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
+
+	hid_sysctrl: hid_sysctrl {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Joystick System Control";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
+
 	/* Control interface (vendor 0xFF00, 64-byte in/out): config push and the
 	 * JOYSTICK verbs from the app (subsys/remappr/control_usb). */
 	hid_ctrl: hid_ctrl {

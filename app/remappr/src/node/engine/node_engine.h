@@ -1,0 +1,88 @@
+/*
+ * The shared input runtime of a mouse or joystick node (behavior-editing plan
+ * §1): one behavior engine over the node's button positions, its keymap from
+ * the active config, and the output routes it drives.
+ *
+ * Button contract. A direct action (TBL_ACTION_BINDING) wins and never enters
+ * the engine. Otherwise, while the config carries a keymap, a button edge goes
+ * to the engine: layers, tap-hold and macros apply, a transparent cell down to
+ * the base runs the button's native control (the node's native callback), a
+ * &block cell consumes it. The engine keeps each press's owner, so a release
+ * goes where its press went across layer and config changes. A config with no
+ * keymap leaves the engine idle and every button native, as 0.1.0 did.
+ *
+ * The store gate checks limits and references without writing the live map.
+ * Apply releases held outputs before reusing the decode pools.
+ *
+ * Everything runs on the node's loop thread (its control poll carries COMMIT).
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */
+
+#ifndef REMAPPR_NODE_ENGINE_H_
+#define REMAPPR_NODE_ENGINE_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <remappr/action.h>
+#include <remappr/behavior.h>
+
+struct remappr_action_binding;
+struct remappr_config_pools;
+struct remappr_control;
+
+/** What the node gives the runtime. */
+struct node_engine_desc {
+	/** Button positions the node has (keymap positions 0..positions-1). */
+	uint16_t positions;
+	/** Run position @p pos's native control (required). */
+	void (*native)(uint16_t pos, bool pressed);
+	/** &mouse sink (pointer ops); NULL = this node has no pointer route. */
+	remappr_mouse_cb mouse;
+};
+
+/** Bring the runtime up on the node's positions (boot, before the config). */
+void node_engine_init(const struct node_engine_desc *desc);
+
+/** The store gate: the keymap tables of @p blob, if any, decode against this
+ *  node's pools and positions, and no combo names a position that @p direct
+ *  (@p direct_count decoded TBL_ACTION_BINDING records) binds directly.
+ *  @return REMAPPR_CONFIG_OK or a negative remappr_config_result. */
+int node_engine_check(const uint8_t *blob, size_t len,
+		      const struct remappr_action_binding *direct, uint16_t direct_count);
+
+/** A host's new config: only behaviors, families and outputs this build has
+ *  (remappr_config_check_families) and only macro calls the player makes. */
+int node_engine_check_push(const uint8_t *blob, size_t len);
+
+/** Activate @p blob's keymap (NULL or no keymap: the engine goes idle). Held
+ *  outputs are released first. @return REMAPPR_CONFIG_OK or the decode error,
+ *  in which case the engine is idle (every button native). */
+int node_engine_apply(const uint8_t *blob, size_t len);
+
+/** Does a keymap own button @p pos (not native-only)? */
+bool node_engine_owns(uint16_t pos);
+
+/** One physical edge of button @p pos (call only when node_engine_owns()). */
+void node_engine_edge(uint16_t pos, bool pressed);
+
+/** Fire due deadlines (tap-hold, macros, ...). Call once per loop pass.
+ *  @return true when it ran the engine (outputs may have changed). */
+bool node_engine_poll(void);
+
+/** @p wait_us shortened to the engine's next deadline. */
+uint32_t node_engine_wait_us(uint32_t wait_us);
+
+/** Release everything the engine holds (a link loss, a reset). */
+void node_engine_quiesce(void);
+
+/** The active decode pools (capacities = what a config may use). */
+const struct remappr_config_pools *node_engine_pools(void);
+
+/** Wire the KEYBOARD-namespace layer and keymap verbs (GET_KEYMAP_BOUNDS,
+ *  GET_BEHAVIORS, GET_TABLE_LIMITS, layer state) into @p c. */
+void node_engine_control_wire(struct remappr_control *c);
+
+#endif /* REMAPPR_NODE_ENGINE_H_ */

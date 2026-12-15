@@ -8,4 +8,5 @@ summary: Press the directional opposite of the last key
 params: []
 recommended_for: [keyboard]
 requires: [keyboard]
+table: altRepeat
 handlers: { press: altrepeat_press }

@@ -14,9 +14,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import make_cluster_blob as mcb  # noqa: E402
+import make_cluster_blob as mcb
 
-KEYS = [mcb.usage(k) for k in "1 2 3 q w e a s d f z x c v".split()]
+KEYS = [mcb.usage(k) for k in ["1", "2", "3", "q", "w", "e", "a", "s", "d", "f", "z", "x", "c", "v"]]
 WITH_B1 = KEYS + [mcb.usage("0")]
 UID1 = bytes.fromhex("0100aa55")
 

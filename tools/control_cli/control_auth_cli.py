@@ -23,8 +23,8 @@ import sys
 
 from make_cluster_blob import BH_KEY, HEADER_LEN, TABLE_HDR_LEN, BlobBuilder
 from remappr_link import (
-    CMD_CONTROL_AUTH_BEGIN,
     AUTH_PUB_LEN,
+    CMD_CONTROL_AUTH_BEGIN,
     WANT_NODE,
     Link,
     Session,

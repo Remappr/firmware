@@ -27,7 +27,9 @@ int kmd_resolve_output(const struct remappr_config_pools *pools,
 	if (idx >= num_behaviors) {
 		return REMAPPR_CONFIG_ERR_REFERENCE;
 	}
-	*out = pools->behaviors[idx];
+	if (pools->behaviors != NULL) { /* NULL: check only */
+		*out = pools->behaviors[idx];
+	}
 	return REMAPPR_CONFIG_OK;
 }
 
@@ -66,7 +68,9 @@ int kmd_decode_encoders(const uint8_t *buf, size_t len,
 			return REMAPPR_CONFIG_ERR_TABLE_FRAME;
 		}
 
-		struct remappr_encoder *enc = &pools->encoders[i];
+		struct remappr_encoder tmp; /* check only: no pool */
+		struct remappr_encoder *enc =
+			pools->encoders != NULL ? &pools->encoders[i] : &tmp;
 		int rc;
 
 		enc->encoder_index = data[off];

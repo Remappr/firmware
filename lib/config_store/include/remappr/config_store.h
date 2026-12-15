@@ -78,6 +78,15 @@ struct remappr_flash_backend {
 typedef int (*remappr_config_accept_fn)(void *user, const uint8_t *blob,
 					size_t len, bool staged);
 
+/**
+ * Optional check of the staged blob only (VALIDATE and COMMIT), run after the
+ * structural checks and before the content gate: the control core uses it for
+ * guarded writes (revision conflicts, protected data). Return 0 to accept. A
+ * rejected staged blob never becomes active. Stored slots never reach it.
+ */
+typedef int (*remappr_config_stage_check_fn)(void *user, const uint8_t *blob,
+					     size_t len);
+
 /** Caller-allocated; treat fields as private. */
 struct remappr_config_store {
 	const struct remappr_flash_backend *be;
@@ -86,6 +95,9 @@ struct remappr_config_store {
 
 	remappr_config_accept_fn accept; /* NULL = structural checks only */
 	void                    *accept_user;
+
+	remappr_config_stage_check_fn stage_check; /* NULL = none */
+	void                         *stage_check_user;
 
 	int8_t   active_slot;   /* -1 = none valid                         */
 	uint32_t active_version;
@@ -128,6 +140,23 @@ int remappr_config_store_init_ex(struct remappr_config_store *s,
 				 const struct remappr_flash_backend *be,
 				 uint8_t *scratch, size_t scratch_cap,
 				 remappr_config_accept_fn accept, void *accept_user);
+
+/** Set (or clear, with NULL) the staged-blob check. Survives until replaced;
+ *  init clears it. */
+static inline void
+remappr_config_store_set_stage_check(struct remappr_config_store *s,
+				     remappr_config_stage_check_fn fn, void *user)
+{
+	s->stage_check = fn;
+	s->stage_check_user = user;
+}
+
+/** Config version of the active blob (0 when none). */
+static inline uint32_t
+remappr_config_store_active_version(const struct remappr_config_store *s)
+{
+	return s->active_slot >= 0 ? s->active_version : 0U;
+}
 
 /** True if a valid active config is loaded. */
 static inline bool

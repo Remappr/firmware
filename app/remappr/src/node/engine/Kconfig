@@ -1,0 +1,202 @@
+# The behavior engine on a mouse or joystick node (behavior-editing plan §1),
+# sourced by ../Kconfig before the function's own options.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+
+choice REMAPPR_NODE_ENGINE_PRESET
+	prompt "Behavior preset for the node's buttons"
+	default REMAPPR_NODE_ENGINE_STANDARD
+	help
+	  What a fresh build of this node may run on its buttons. Every preset
+	  keeps the native controls (button map, wheel, motion, DPI, joystick
+	  buttons, hat and axes) and the direct button actions; a config with no
+	  keymap runs exactly those. Custom: start from any preset and set
+	  single behaviors (CONFIG_REMAPPR_BH_*), families
+	  (CONFIG_REMAPPR_BEHAVIOR_*) and capacities (CONFIG_REMAPPR_NODE_ENGINE_*).
+
+config REMAPPR_NODE_ENGINE_STANDARD
+	bool "Standard: remap, layers, keys, media keys, tap-hold, macros"
+	help
+	  Button remapping, block and pass, basic layer controls, key and
+	  modifier bindings, media keys, tap-hold and stored macros, with the
+	  output routes they need. Combos, conditional layers, key overrides,
+	  sequences, Unicode and macro recording are left out.
+
+config REMAPPR_NODE_ENGINE_MINIMAL
+	bool "Minimal: native controls and direct actions only (engine off)"
+
+config REMAPPR_NODE_ENGINE_ALL
+	bool "All supported: every behavior and rule table"
+	help
+	  Everything the engine implements. A behavior whose output this node
+	  has no route for stays refused at push and GET_BEHAVIORS reports the
+	  output missing. Need not fit every MCU.
+
+endchoice
+
+config REMAPPR_NODE_ENGINE
+	bool
+	# The config slots, not REMAPPR_DEVICE_CONFIG: the keyboard's default for
+	# that one reads REMAPPR_BEHAVIOR, which this selects.
+	default y if !REMAPPR_NODE_ENGINE_MINIMAL && $(DT_CONFIG_SLOTS) && \
+		     (REMAPPR_HID_MOUSE || REMAPPR_HID_GAMEPAD)
+	select REMAPPR_BEHAVIOR
+	select REMAPPR_BEHAVIOR_NATIVE_FALLBACK
+	select REMAPPR_BEHAVIOR_FOR_MOUSE if REMAPPR_NODE_MOUSE
+	select REMAPPR_BEHAVIOR_FOR_JOYSTICK if REMAPPR_NODE_JOYSTICK
+	help
+	  The shared input runtime (src/node/engine): the behavior engine runs
+	  the buttons a config's keymap binds; a transparent cell at the base,
+	  or no keymap, keeps the native control.
+
+if REMAPPR_NODE_ENGINE
+
+config REMAPPR_NODE_ENGINE_LAYERS
+	int "Layers a config keymap may have"
+	default 4
+	range 1 32
+
+config REMAPPR_NODE_ENGINE_CFG_BEHAVIORS
+	int "Config BEHAVIOR records"
+	default 48
+	range 1 1024
+
+config REMAPPR_NODE_ENGINE_CFG_SUBS
+	int "Config sub-behaviors (composites)"
+	default 16
+	range 1 1024
+
+config REMAPPR_NODE_ENGINE_CFG_TRIGGER_POSITIONS
+	int "Config positional hold-trigger positions"
+	depends on REMAPPR_BEHAVIOR_TAP_HOLD
+	default 16
+	range 1 1024
+
+config REMAPPR_NODE_ENGINE_CFG_MACROS
+	int "Config stored macros"
+	depends on REMAPPR_BEHAVIOR_MACROS
+	default 8
+	range 1 255
+
+config REMAPPR_NODE_ENGINE_CFG_MACRO_STEPS
+	int "Config macro steps (all macros together)"
+	depends on REMAPPR_BEHAVIOR_MACROS
+	default 128
+	range 1 4096
+
+config REMAPPR_NODE_ENGINE_CFG_COMBOS
+	int "Config combos"
+	depends on REMAPPR_BEHAVIOR_COMBOS
+	default 8
+	range 1 255
+
+config REMAPPR_NODE_ENGINE_CFG_COMBO_POSITIONS
+	int "Config combo key positions (all combos together)"
+	depends on REMAPPR_BEHAVIOR_COMBOS
+	default 24
+	range 1 1024
+
+config REMAPPR_NODE_ENGINE_CFG_CONDITIONALS
+	int "Config conditional layers"
+	depends on REMAPPR_BEHAVIOR_CONDITIONALS
+	default 4
+	range 1 32
+
+config REMAPPR_NODE_ENGINE_CFG_CONDITIONAL_IFS
+	int "Config conditional if-layers (all rules together)"
+	depends on REMAPPR_BEHAVIOR_CONDITIONALS
+	default 8
+	range 1 255
+
+config REMAPPR_NODE_ENGINE_CFG_KEY_OVERRIDES
+	int "Config key overrides"
+	depends on REMAPPR_BEHAVIOR_KEY_OVERRIDES
+	default 4
+	range 1 255
+
+config REMAPPR_NODE_ENGINE_CFG_LEADERS
+	int "Config leader sequences"
+	depends on REMAPPR_BEHAVIOR_SEQUENCES
+	default 4
+	range 1 255
+
+config REMAPPR_NODE_ENGINE_CFG_LEADER_USAGES
+	int "Config leader usages (all sequences together)"
+	depends on REMAPPR_BEHAVIOR_SEQUENCES
+	default 16
+	range 1 1024
+
+# Keyboard keys, media keys and system control reach a host only through a
+# route this image builds: the USB keyboard interface (a hid_kbd node), the
+# 2.4 GHz dongle link, or the cluster coordinator. Never from the Kconfig
+# default alone (plan §1 item 5): without a route GET_BEHAVIORS reports the
+# output missing and a push that uses it is refused.
+config REMAPPR_CLUSTER_FWD_KBD
+	default y if REMAPPR_CLUSTER
+
+config REMAPPR_BEHAVIOR_OUTPUT_KEYBOARD
+	default y if REMAPPR_HID || REMAPPR_RADIO_LINK_SVC || REMAPPR_CLUSTER_FWD_KBD
+	default n
+
+config REMAPPR_BEHAVIOR_OUTPUT_CONSUMER
+	default y if (REMAPPR_HID && $(dt_nodelabel_enabled,hid_consumer)) || REMAPPR_RADIO_LINK_SVC || REMAPPR_CLUSTER_FWD_KBD
+	default n
+
+config REMAPPR_BEHAVIOR_OUTPUT_SYSCTRL
+	default y if (REMAPPR_HID && $(dt_nodelabel_enabled,hid_sysctrl)) || REMAPPR_RADIO_LINK_SVC || REMAPPR_CLUSTER_FWD_KBD
+	default n
+
+# A mouse's own buttons: &mouse KEY presses one of them.
+config REMAPPR_BEHAVIOR_OUTPUT_POINTER
+	default y if REMAPPR_NODE_MOUSE
+	default n
+
+endif # REMAPPR_NODE_ENGINE
+
+# Standard (plan §1): the behaviors named, nothing recommended beyond them, and
+# no rule-table family it does not name, so their pools are not allocated.
+if REMAPPR_NODE_ENGINE_STANDARD
+
+choice REMAPPR_BEHAVIORS_START
+	default REMAPPR_BEHAVIORS_NONE
+endchoice
+
+config REMAPPR_BH_KEY
+	default y
+config REMAPPR_BH_MODS
+	default y
+config REMAPPR_BH_CONSUMER
+	default y
+config REMAPPR_BH_BLOCK
+	default y
+config REMAPPR_BH_PASS
+	default y
+config REMAPPR_BH_MOMENTARY
+	default y
+config REMAPPR_BH_TOGGLELAYER
+	default y
+config REMAPPR_BH_SETBASE
+	default y
+config REMAPPR_BH_MODTAP
+	default y
+config REMAPPR_BH_LAYERTAP
+	default y
+config REMAPPR_BH_MACRO
+	default y
+config REMAPPR_BH_MOUSE
+	default y if REMAPPR_NODE_MOUSE
+
+config REMAPPR_BEHAVIOR_COMBOS
+	default n
+config REMAPPR_BEHAVIOR_CONDITIONALS
+	default n
+config REMAPPR_BEHAVIOR_KEY_OVERRIDES
+	default n
+
+endif # REMAPPR_NODE_ENGINE_STANDARD
+
+if REMAPPR_NODE_ENGINE_ALL
+choice REMAPPR_BEHAVIORS_START
+	default REMAPPR_BEHAVIORS_ALL
+endchoice
+endif

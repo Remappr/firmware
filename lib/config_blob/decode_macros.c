@@ -73,6 +73,12 @@ int kmd_decode_macros(const uint8_t *buf, size_t len,
 			return REMAPPR_CONFIG_ERR_BOUNDS;
 		}
 
+		if (pools->macros == NULL) { /* check only */
+			off += (uint32_t)ns * 4U;
+			steps_used = (uint16_t)(steps_used + ns);
+			continue;
+		}
+
 		struct remappr_macro_step *steps =
 			&pools->macro_steps[steps_used];
 

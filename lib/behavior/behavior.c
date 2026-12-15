@@ -435,6 +435,14 @@ void eng_release_pos_output(struct remappr_engine *e, uint16_t pos)
 		ps->morph_suppress = 0U;
 	}
 #include <remappr/behavior_release.gen.inc>
+#if defined(CONFIG_REMAPPR_BEHAVIOR_NATIVE_FALLBACK)
+	if (ps->out_native) {
+		ps->out_native = false;
+		if (e->native_cb != NULL) {
+			e->native_cb(e->native_user, pos, false);
+		}
+	}
+#endif
 	ps->has_output = false;
 
 	/* One-shot modifier/key: clear once the key that consumed it releases. */
@@ -492,6 +500,17 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		.ev = ev, .ps = &e->pos[pos], .prev_input = prev_input,
 		.have_prev = have_prev,
 	};
+
+#if defined(CONFIG_REMAPPR_BEHAVIOR_NATIVE_FALLBACK)
+	/* Transparent down to the base: the input's own control (plan §1). */
+	if (bh->type == REMAPPR_BH_TRANS && e->native_cb != NULL && !ctx.ps->out_native) {
+		eng_consume_sticky_layer(e);
+		ctx.ps->out_native = true;
+		ctx.ps->has_output = true;
+		e->native_cb(e->native_user, pos, true);
+		return;
+	}
+#endif
 
 	switch (bh->type) {
 #include <remappr/behavior_press.gen.inc>
@@ -885,6 +904,14 @@ void remappr_engine_set_peripheral_cb(struct remappr_engine *e,
 	e->peripheral_cb = cb;
 	e->peripheral_user = user;
 }
+
+#if defined(CONFIG_REMAPPR_BEHAVIOR_NATIVE_FALLBACK)
+void remappr_engine_set_native_cb(struct remappr_engine *e, remappr_native_cb cb, void *user)
+{
+	e->native_cb = cb;
+	e->native_user = user;
+}
+#endif
 
 #if REMAPPR_BEHAVIOR_HAS_CONSUMER_CHANNEL
 void remappr_engine_set_consumer_cb(struct remappr_engine *e,

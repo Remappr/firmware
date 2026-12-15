@@ -315,9 +315,14 @@ Every current verb keeps its **exact opcode**, now reachable under COMMON:
 | 0x12   | VALIDATE_CONFIG          | unchanged                               |
 | 0x13   | COMMIT_CONFIG            | unchanged (monotonic activation)        |
 | 0x14   | ROLLBACK_CONFIG          | unchanged                               |
-| 0x15   | READ_CONFIG_CHUNK        | unchanged (private-macro redaction)     |
+| 0x15   | READ_CONFIG_CHUNK        | private-macro + cluster-key redaction; with them present the header CRC is the redacted view's (§7.6.1) |
 | **0x16** | **QUERY_STAGE_OFFSET** | **NEW** — resume support; returns u32 stage_off |
 | **0x17** | **GET_CONFIG_METADATA**| **NEW** — 20-byte RMBC header, active/staged (§7.6) |
+| **0x49** | **GET_CONFIG_REVISION**| **NEW** — open read: revision + guarded-write support (§7.6.1) |
+| **0x4A** | **WRITE_CONFIG_BEGIN_GUARDED** | **NEW** — sealed: BEGIN bound to a base revision (§7.6.1) |
+| **0x4B** | **PRESERVE_ADD**       | **NEW** — sealed: carry one secret into the new blob (§7.6.1) |
+| **0x4C** | **PRESERVE_MAP**       | **NEW** — sealed: old -> new macro index for carried CALL steps (§7.6.1) |
+| **0x4D** | **GET_PRIVATE_CALLS**  | **NEW** — sealed read: macros a private macro calls (§7.6.1) |
 | 0x50   | GET_DIAGNOSTICS          | unchanged 49-byte frame (gated build)   |
 | 0x51   | GET_ERROR_COUNTERS       | §20 error counters — the v2 diagnostics frame has no payload headroom left (56 of 58 B), so these take their own verb: `u8 version(=1) | u8 flags(bit0 radio valid, bit1 relay tail) | u32 mic_fail | u16 tx_chan_fail | u16 link_resync` (LE, free-running since boot). With flags bit1 a relay tail follows (no version bump; a reader that stops at byte 10 is unaffected): 16 × u16 LE counting what became of each control frame the dongle relayed to the node and of each reply, in `include/remappr/relay_stats.h` enum order — rx_ok, rx_not_linked, rx_replay, rx_auth, rx_bad, rx_abuse, rx_evt_full, rx_q_full, tx_q_full, tx_stage_fail, tx_staged, tx_acked, tx_retry, tx_gave_up, tx_superseded, tx_link_lost. Answered by the keyboard and, since the relay counters, the mouse; the tail is left out where it does not fit (a sealed single-frame reply) and on the split-tier keyboard (the relay runs on the coprocessor). Manifest-listed only when a source is wired |
 | 0x60   | CONTROL_AUTH_BEGIN       | unchanged (32-byte device pubkey)       |
@@ -349,7 +354,9 @@ legacy byte stream unchanged. The same rule applies to every namespaced verb in
 | 0x44   | GET_UNICODE_MODE | `u8 mode | u8 supported` (&unicode input method) |
 | 0x45   | SET_UNICODE_MODE | arg `u8 mode` (sealed, mutating) |
 | **0x46** | **GET_BEHAVIORS** | **NEW** — built and inert behaviors (paged; see below) |
-| 0x47-0x7F | reserved     | per-key/macro live verbs      |
+| **0x47** | **GET_TABLE_LIMITS** | **NEW** — limits of every config table (paged; see below) |
+| **0x48** | **GET_OP_SUPPORT** | **NEW** — which concrete operations the image runs (paged; see below) |
+| 0x49-0x7F | reserved     | per-key/macro live verbs      |
 
 (The flat values 0x40/0x41 remain valid v1 verbs on the legacy path; v2 hosts
 reach them via KEYBOARD ns, per the §3 "no dual mapping" decision — the legacy path
@@ -416,6 +423,74 @@ the image lacks and for all of them in an image built without
 `CONFIG_REMAPPR_BEHAVIOR_NAMES`. The host re-issues with `start += count` until
 `start >= total`. Served only when keymap ops wire `behaviors`; `ERR_CMD`
 otherwise.
+
+**GET_TABLE_LIMITS (0x47, NEW).** A read (plaintext-open, `0xE2`-only, paged) that
+reports what each config table can hold, so a host can fit an edit before it
+pushes it. The values are the decode pools and engine bounds the config decoder
+and VALIDATE enforce, not Kconfig defaults. Served only when keymap ops wire
+`table_limits`; `ERR_CMD` means the limits are **unknown** (older firmware), never
+zero.
+
+```
+arg : u16 start                          (first record; absent/short => 0)
+data: u8 version(=1) | u16 total | u16 start | u16 count |
+      count x { u8 length(=8) | u8 table | u8 resource | u8 unit | u8 kind | u32 max }
+```
+
+`length` counts the bytes after it, so a reader skips a record it does not know,
+or a longer future one, by length. Records are ordered by `(table, resource)`.
+The host re-issues with `start += count` until `start >= total`; a page must start
+where asked and make progress, and `total` must not change between pages (else
+discard the listing). `start` past the end returns `count = 0`. A table is listed
+only when the image can store it; only a complete listing proves absence.
+Zero is a real limit (macro call depth 0 = calls built out).
+
+`table` is the config-blob table id (`config_blob.h`; 33 = alt-repeat pairs, 34 =
+definition directory), or 0 for a limit that spans tables. `unit`: 0 count,
+1 bytes, 2 depth. `kind`: 0 pool (shared by every record), 1 per-item (one record),
+2 constraint. `resource`: 0 primary capacity, 1 aggregate children (macro steps,
+combo positions, leader usages, conditional ifs, trigger positions), 2 per-item
+child count, 3 depth, 4 recording slots, 5 recording length, 6 layer stack,
+7 newest table format version decoded.
+
+| table | records |
+|---|---|
+| 0 global | depth = composite hops; layer stack = momentary layers held at once |
+| 3 BINDING | primary = cells (layers × positions) |
+| 4 BEHAVIOR | primary = behavior records |
+| 5 COMBO | primary = min(pool, engine `COMBO_MAX`); children = positions; per-item = keys per chord |
+| 6 MACRO | primary = macros; children = steps; per-item = steps per macro; depth = nested calls; recording slots and length; version = 2 |
+| 12 SUBS | primary = sub-behaviors; depth = composite hops |
+| 13 CONDITIONAL | primary = min(pool, 32) (u32 active mask); children = ifs; per-item = ifs per rule |
+| 14 KEY_OVERRIDE | primary = overrides |
+| 15 LEADER | primary = sequences; children = usages; per-item = usages per sequence |
+| 18 POSHOLD | primary = lists (one per behavior record); children = trigger positions; per-item = positions per list |
+| 20 ENCODER / 32 SLIDER | primary = bindings (only where the table decodes) |
+| 33 ALT_REPEAT | primary = pairs (`CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS`, listed only when > 0); version = 1 |
+| 34 definition directory | primary = 65535 (the u16 wire ceiling; config bytes bound it in practice); version = 1. The firmware keeps the table's bytes verbatim and never reads them. |
+
+Byte capacity and geometry stay in `GET_LIMITS` and `GET_KEYMAP_BOUNDS`.
+
+**GET_OP_SUPPORT (0x48, NEW).** Same framing and availability rule as
+`GET_TABLE_LIMITS`, for the operations the output flags of `GET_BEHAVIORS` cannot
+tell apart. A generic behavior such as `&peripheral` exists on every image, but
+whether it can run a joystick, haptic or MIDI action depends on the driver:
+
+```
+arg : u16 start                          (first record; absent/short => 0)
+data: u8 version(=1) | u16 total | u16 start | u16 count |
+      count x { u8 length(=8) | u8 domain | u8 op | u8 flags | u8 missing |
+                u16 arg_min | u16 arg_max }
+```
+
+`domain` 1 is a peripheral action: `op` is the peripheral kind (the behavior's
+`tap`: 0 encoder, 1 dipswitch, 2 haptic, 3 audio, 4 joystick, 5 midi, 6 steno,
+7 sequencer, 8 wpm, 9 rawhid) and the argument is the behavior's `hold` (u16). Every
+kind is listed, available or not. `flags` bit 0 = available (a driver in this
+build handles it — the same mask VALIDATE refuses a push against). `missing` bit 0 =
+driver absent. `arg_min`/`arg_max` are the argument's encoding bounds, 0..65535;
+per-driver ranges are not reported. A reader skips an unknown domain or op by
+`length`.
 
 **Per-key behaviors are config-blob content, NOT KEYBOARD opcodes.** The full
 per-key behavior catalog — the keymap-dsl §5.2 actions, **all 37
@@ -998,6 +1073,49 @@ RESPONSE data: 20-byte RMBC header of the selected slot
 This resolves the active-vs-staged ambiguity (the survey flagged that "20-byte RMBC
 header only" never said *which* header) and pins the `has_active == 0` behavior to a
 defined error rather than an ambiguous zero frame.
+
+### 7.6.1 Guarded writes and protected data (COMMON 0x49-0x4D, behavior-editing plan v3 §5)
+
+Flat COMMON verbs like the `0x10`-`0x15` pipeline (legacy framing or `0xE2`), built
+with `CONFIG_REMAPPR_CONTROL_PRESERVE` (default y). Older firmware answers `ERR_CMD`:
+the host keeps the legacy write and its refusal to save a redacted secret.
+Statuses: `ERR_CONFLICT = 9` (active config is not the base), `ERR_PROTECTED = 10`
+(the config would store a blanked secret).
+
+```
+0x49 GET_CONFIG_REVISION (open)  data: u8 v=1 | u8 flags | u32 config_version |
+                                       u32 view_crc | u32 blob_len          (14 B)
+     flags bit0 active, bit1 guarded writes, bit2 active holds a secret
+0x4A BEGIN_GUARDED (sealed)      arg: u32 base_version | u32 base_view_crc (0,0 = none)
+0x4B PRESERVE_ADD (sealed)       arg: u8 kind (1 private macro, 2 cluster key) | u8 0 |
+                                      u16 source | u32 dst_off | u16 len
+0x4C PRESERVE_MAP (sealed)       arg: u16 start | k x u16 new index (0xFFFF deleted)
+0x4D GET_PRIVATE_CALLS (sealed)  arg: u16 macro index; data: u8 n | n x u16
+```
+- **Secrets** are the step bytes of every PRIVATE macro in a TBL_MACRO v2 and every
+  TBL_CLUSTER_SEC payload. READ_CONFIG_CHUNK zeroes them; since CRC32 is linear in
+  the secret bits, it also replaces the header CRC with `view_crc`, the CRC of the
+  body as returned. A read-back blob is therefore self-consistent and names its
+  revision as (config_version, crc32 of its body).
+- **Guarded write:** BEGIN_GUARDED (refused `ERR_CONFLICT` unless the base is the
+  active revision; otherwise BEGIN plus a session) → PRESERVE_ADD per carried secret
+  and PRESERVE_MAP, all before the first chunk, entries ascending by `dst_off` →
+  chunks → VALIDATE → COMMIT. `source` is the private macro's index in the active
+  config's first TBL_MACRO (0 for the key); `len` must equal its byte length. The
+  host writes zeros at each `[dst_off, dst_off+len)` and a header CRC over those
+  zeros. The device copies each secret from the active blob into place while the
+  chunks stream into the inactive slot (CALL targets renumbered through the map; a
+  deleted target becomes `WAIT 0`, keeping the length), and fixes the header CRC
+  before writing it (chunks shorter than the header are held until it is whole).
+  Nothing is written twice and no second blob buffer exists.
+- **COMMIT** of a guarded write checks the base is still active (`ERR_CONFLICT`)
+  and that each carried secret sits exactly on a PRIVATE macro body / cluster key of
+  the new blob (`ERR_INVALID`), then erases a refused stage.
+- **Every write**, guarded or not, is refused `ERR_PROTECTED` when the staged blob
+  holds an all-zero private macro body or cluster key: a redacted read-back replayed
+  by a writer that cannot preserve it.
+- **GET_PRIVATE_CALLS** returns only the distinct macro indices a private macro
+  calls (no op, usage, delay or position), for a delete preview.
 
 ### 7.7 Discovery state machine (host side)
 ```

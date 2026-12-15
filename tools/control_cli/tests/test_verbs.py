@@ -3,16 +3,25 @@
 
 from __future__ import annotations
 
+import functools
 import pathlib
 import re
 import struct
 import zlib
 
-from conftest import ERR_CMD, OK
-
 import control_cli as cc
-from remappr_proto import (INPUT_KIND_NAMES, LIMITS_FEATURE_BITS, NODE_CAP_NAMES,
-                           NS_COMMON, NS_KEYBOARD, NS_LIGHTING, NS_PROFILES, NS_SENSOR)
+import pytest
+from conftest import ERR_CMD, OK
+from remappr_proto import (
+    INPUT_KIND_NAMES,
+    LIMITS_FEATURE_BITS,
+    NODE_CAP_NAMES,
+    NS_COMMON,
+    NS_KEYBOARD,
+    NS_LIGHTING,
+    NS_PROFILES,
+    NS_SENSOR,
+)
 
 
 def rmbc(body: bytes, version=7) -> bytes:
@@ -160,6 +169,50 @@ def test_behaviors_paged(node, link, capsys):
     assert " 12  ?" in out
 
 
+def _limit_rec(table, res, unit, kind, mx, extra=b""):
+    return bytes([8 + len(extra)]) + struct.pack("<BBBBI", table, res, unit, kind, mx) + extra
+
+
+def test_limits_paged_skips_longer_records(node, link, capsys):
+    from remappr_proto import KBD_GET_TABLE_LIMITS
+    recs = [_limit_rec(6, 0, 0, 0, 32), _limit_rec(6, 3, 2, 2, 0, b"\xaa\xbb"),
+            _limit_rec(34, 7, 0, 2, 1)]
+
+    def page(a, _t):
+        first = struct.unpack("<H", a)[0]
+        chunk = recs[first:first + 2]
+        return OK, struct.pack("<BHHH", 1, len(recs), first, len(chunk)) + b"".join(chunk)
+    node.handlers[(NS_KEYBOARD, KBD_GET_TABLE_LIMITS)] = page
+    cc.cmd_table_limits(link)
+    out = capsys.readouterr().out
+    assert "3 limits" in out and "macro" in out and "definition-directory" in out
+    assert "depth" in out and "format-version" in out
+
+
+def test_limits_rejects_a_stalled_or_truncated_page(node, link):
+    from remappr_proto import KBD_GET_TABLE_LIMITS
+    stalled = struct.pack("<BHHH", 1, 2, 0, 0)
+    node.handlers[(NS_KEYBOARD, KBD_GET_TABLE_LIMITS)] = lambda a, _t: (OK, stalled)
+    with pytest.raises(cc.ControlError, match="no progress"):
+        cc.cmd_table_limits(link)
+    cut = struct.pack("<BHHH", 1, 1, 0, 1) + _limit_rec(6, 0, 0, 0, 32)[:-1]
+    node.handlers[(NS_KEYBOARD, KBD_GET_TABLE_LIMITS)] = lambda a, _t: (OK, cut)
+    with pytest.raises(cc.ControlError, match="truncated"):
+        cc.cmd_table_limits(link)
+
+
+def test_ops_lists_peripheral_kinds(node, link, capsys):
+    from remappr_proto import KBD_GET_OP_SUPPORT
+    recs = [bytes([8]) + struct.pack("<BBBBHH", 1, 2, 1, 0, 0, 65535),
+            bytes([8]) + struct.pack("<BBBBHH", 1, 4, 0, 1, 0, 65535)]
+    body = struct.pack("<BHHH", 1, 2, 0, 2) + b"".join(recs)
+    node.handlers[(NS_KEYBOARD, KBD_GET_OP_SUPPORT)] = lambda a, _t: (OK, body)
+    cc.cmd_ops(link)
+    out = capsys.readouterr().out
+    assert "peripheral haptic" in out and "available" in out
+    assert "peripheral joystick" in out and "missing 0x01" in out
+
+
 def test_part_io_paged(node, link, capsys):
     entries = [struct.pack("<BBBBHH", 0x02, i, 1, 0x80, 8, 30) for i in range(7)]
 
@@ -210,11 +263,16 @@ def test_cluster_members_pages(node, link, capsys):
     assert "side unknown" in out and "battery ?" in out and "fw 1.2.3" in out
 
 
+def _record_arg(got, cmd, args, _timeout):
+    got[cmd] = args
+    return OK, b""
+
+
 def test_cluster_identity_verbs_send_bytes(node, link, capsys):
     from remappr_proto import NS_CLUSTER
     got = {}
     for cmd in (0x03, 0x04, 0x05):
-        node.handlers[(NS_CLUSTER, cmd)] = (lambda c: lambda a, t: (got.__setitem__(c, a), (OK, b""))[1])(cmd)
+        node.handlers[(NS_CLUSTER, cmd)] = functools.partial(_record_arg, got, cmd)
     cc.cmd_cluster_set_id(link, 0x0102030405060708)
     cc.cmd_cluster_set_side(link, "right")
     cc.cmd_cluster_split(link)
@@ -232,7 +290,7 @@ def test_via_member_nests_and_unwraps(node, link, capsys):
     """§7.3: the member's frame rides as the CLUSTER.RELAY arg; its reply comes
     back as the RELAY reply's data and is unwrapped (a fragmented member reply
     arrives as several RELAY replies)."""
-    from remappr_proto import NS_CLUSTER, UNIVERSAL_TAG, UCH_VERSION
+    from remappr_proto import NS_CLUSTER, UCH_VERSION, UNIVERSAL_TAG
     info = struct.pack("<QBBBHBBBB", 0x55, 1, 0, 0, 0, 2, 2, 1, 0)
     seen = {}
 
@@ -258,7 +316,7 @@ def test_via_member_relay_refusal(node, link):
     from remappr_proto import NS_CLUSTER
     node.handlers[(NS_CLUSTER, 0x07)] = lambda a, t: (0x06, b"")  # ERR_STATE: timed out
     link.via_member = 2
-    with pytest.raises(Exception):
+    with pytest.raises(cc.ControlError):
         cc.cmd_cluster_info(link)
 
 

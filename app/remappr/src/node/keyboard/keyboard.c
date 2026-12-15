@@ -19,6 +19,8 @@
  * On boards without the HID path (e.g. native_sim, which has no USB controller
  * and no shield), the node logs its boot only — keeping the CI smoke build/run
  * green.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

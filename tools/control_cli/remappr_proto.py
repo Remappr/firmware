@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import struct
 
+
 class ControlError(Exception):
     """A control round-trip failed: transport, framing or device status."""
 
@@ -41,7 +42,62 @@ class AuthError(ControlError):
 REMAPPR_VID = 0x1209
 # No PID here: it is a per-board CONFIG_REMAPPR_USBD_PID. A tool finds its
 # device by role and personality (GET_PERSONALITY_MAP), see remappr_link.
-CONTROL_USAGE_PAGE = 0xFF00
+# Control interface usage page (wire_constants.h REMAPPR_WIRE_CTRL_USAGE_PAGE).
+# Beta images still on the legacy 0xFF00 page are accepted until beta exit
+# (docs/plans/usb-ids-plan.md Q5).
+CONTROL_USAGE_PAGE = 0xFF52
+CONTROL_USAGE_PAGE_LEGACY = 0xFF00
+CONTROL_USAGE_PAGES = (CONTROL_USAGE_PAGE, CONTROL_USAGE_PAGE_LEGACY)
+
+# Identity block (wire_constants.h REMAPPR_WIRE_ID_*): the control interface's
+# Feature report. magic | proto major | proto minor | fields len | fields | crc16.
+ID_MAGIC = b"RMPR"
+ID_HDR_LEN = 7
+ID_FIELD_NAMES = {0x01: "personality", 0x02: "flags", 0x03: "hw_caps", 0x04: "uid",
+                  0x05: "cluster", 0x06: "fw_version", 0x07: "board",
+                  0x08: "config_version"}
+ID_FLAG_NAMES = {0: "auth-required", 1: "config-locked", 2: "bootloader",
+                 3: "safe-mode", 4: "factory-config", 5: "link-busy",
+                 6: "coordinator", 7: "relays", 8: "dev-usb-ids"}
+
+
+def crc16_kermit(data: bytes) -> int:
+    """CRC-16/CCITT (Kermit), = lib/crc remappr_crc16_ccitt."""
+    crc = 0
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0x8408 if crc & 1 else crc >> 1
+    return crc
+
+
+def parse_identity(block: bytes) -> dict | None:
+    """The identity block's fields by name ({"proto": (major, minor), ...}), or
+    None when @p block is not a valid Remappr identity (wrong magic, short, bad
+    CRC). Unknown field types are kept under their number."""
+    if len(block) < ID_HDR_LEN + 2 or block[:4] != ID_MAGIC:
+        return None
+    end = ID_HDR_LEN + block[6]
+    if end + 2 > len(block):
+        return None
+    if crc16_kermit(block[:end]) != int.from_bytes(block[end:end + 2], "little"):
+        return None
+    out: dict = {"proto": (block[4], block[5])}
+    o = ID_HDR_LEN
+    while o + 2 <= end:
+        t, n = block[o], block[o + 1]
+        if o + 2 + n > end:
+            return None
+        v = bytes(block[o + 2:o + 2 + n])
+        name = ID_FIELD_NAMES.get(t, t)
+        if name == "personality":
+            out[name] = v[0] if v else 0
+        elif name in ("flags", "hw_caps", "config_version", "cluster"):
+            out[name] = int.from_bytes(v, "little")
+        else:
+            out[name] = v
+        o += 2 + n
+    return out
 
 REPORT_LEN = 64
 REQ_HDR_LEN = 4
@@ -56,6 +112,13 @@ CMD_GET_LINK_LIMITS = 0x09  # COMMON §8 (N6): link-profile knob min/max ranges
 # Firmware update plan, phase 1a (subsys/remappr/bootloader/include/remappr/bootloader.h).
 CMD_FW_GET_INFO = 0x0A       # COMMON open read: arg u16 offset -> u16 total + records
 CMD_ENTER_BOOTLOADER = 0x0B  # COMMON sealed: arg u8 route + b"DFU!"
+# Guarded config writes + protected data (flat COMMON, behavior-editing plan v3 §5).
+CMD_GET_CONFIG_REVISION = 0x49  # open: u8 v | u8 flags | u32 ver | u32 view_crc | u32 len
+CMD_WRITE_CONFIG_BEGIN_GUARDED = 0x4A  # sealed: u32 base_version | u32 base_view_crc
+CMD_PRESERVE_ADD = 0x4B  # sealed: u8 kind | u8 0 | u16 source | u32 dst_off | u16 len
+CMD_PRESERVE_MAP = 0x4C  # sealed: u16 start | k x u16 new macro index (0xFFFF deleted)
+CMD_GET_PRIVATE_CALLS = 0x4D  # sealed read: u16 macro -> u8 n | n x u16
+CONFIG_REV_ACTIVE, CONFIG_REV_GUARDED, CONFIG_REV_PROTECTED = 0x01, 0x02, 0x04
 FW_ENTER_GUARD = b"DFU!"
 FW_INFO_CLASS, FW_INFO_UNIT_ID, FW_INFO_BOARD, FW_INFO_VERSION, FW_INFO_ROUTE = 1, 2, 3, 4, 5
 FW_INFO_HW_HASH, FW_INFO_SOURCE = 6, 7
@@ -347,6 +410,61 @@ KBD_GET_KEY_LAYOUT = 0x43
 KBD_GET_UNICODE_MODE = 0x44     # §5.2-E: -> u8 mode | u8 supported bitmask
 KBD_SET_UNICODE_MODE = 0x45     # §5.2-E: arg u8 mode (sealed/mutating, persisted)
 KBD_GET_BEHAVIORS = 0x46        # arg u8 start -> paged behavior list (behavior_info.h)
+KBD_GET_TABLE_LIMITS = 0x47     # arg u16 start -> paged table limits (table_limits.h)
+KBD_GET_OP_SUPPORT = 0x48       # arg u16 start -> paged operation support (table_limits.h)
+
+# GET_TABLE_LIMITS / GET_OP_SUPPORT share one paged frame (lib/config_blob/include/
+# remappr/table_limits.h): u8 version | u16 total | u16 start | u16 count, then
+# count records, each u8 length (bytes after it) + body. Index = id for the names.
+TLIM_RESOURCE_NAMES = ("primary", "children", "per-item", "depth", "rec-slots",
+                       "rec-length", "layer-stack", "format-version")
+TLIM_UNIT_NAMES = ("count", "bytes", "depth")
+TLIM_KIND_NAMES = ("pool", "per-item", "constraint")
+OP_DOMAIN_PERIPHERAL = 1
+OP_FLAG_AVAILABLE = 1
+# enum remappr_peripheral_kind (behavior_table.h); index = op id.
+PERIPHERAL_KIND_NAMES = ("encoder", "dipswitch", "haptic", "audio", "joystick", "midi",
+                         "steno", "sequencer", "wpm", "rawhid")
+# Config table ids that carry limits (lib/config_blob/include/remappr/config_blob.h
+# plus the table_limits.h additions); 0 is the global scope.
+TLIM_TABLE_NAMES = {0: "global", 3: "binding", 4: "behavior", 5: "combo", 6: "macro",
+                    12: "subs", 13: "conditional", 14: "key-override", 15: "leader",
+                    18: "poshold", 20: "encoder", 32: "slider", 33: "alt-repeat",
+                    34: "definition-directory"}
+
+
+def decode_paged(data: bytes, body_min: int, fmt: str) -> tuple[int, int, int, list[tuple]]:
+    """Decode one GET_TABLE_LIMITS / GET_OP_SUPPORT page into (total, start,
+    count, records). `fmt` unpacks the first `body_min` body bytes; a longer
+    (newer) record is skipped by its length. Raises ValueError on a page that is
+    short, truncated, of an unknown version, or whose records are too short."""
+    if len(data) < 7:
+        raise ValueError(f"page too short ({len(data)} B)")
+    version, total, start, count = struct.unpack_from("<BHHH", data)
+    if version != 1:
+        raise ValueError(f"unknown page version {version}")
+    off, recs = 7, []
+    for _ in range(count):
+        if off >= len(data) or off + 1 + data[off] > len(data):
+            raise ValueError("page truncated")
+        n = data[off]
+        if n < body_min:
+            raise ValueError(f"record too short ({n} B)")
+        recs.append(struct.unpack_from(fmt, data, off + 1))
+        off += 1 + n
+    if off != len(data):
+        raise ValueError("trailing bytes after the last record")
+    return total, start, count, recs
+
+
+def decode_table_limits(data: bytes):
+    """-> (total, start, count, [(table, resource, unit, kind, max)])."""
+    return decode_paged(data, 8, "<BBBBI")
+
+
+def decode_op_support(data: bytes):
+    """-> (total, start, count, [(domain, op, flags, missing, arg_min, arg_max)])."""
+    return decode_paged(data, 8, "<BBBBHH")
 
 # GET_BEHAVIORS entry flags and the host outputs a behavior may need, by bit
 # (lib/behavior/include/remappr/behavior_info.h, REMAPPR_BEHAVIOR_OUT_*).
@@ -537,6 +655,8 @@ STATUS_NAMES = {
     6: "ERR_VERSION",
     7: "ERR_ACTIVATE",
     8: "ERR_AUTH",
+    9: "ERR_CONFLICT",
+    10: "ERR_PROTECTED",
 }
 
 
@@ -637,7 +757,7 @@ def parse_joy_suggest(data: bytes) -> list:
     n = data[1]
     if len(data) < 2 + 2 * n:
         raise ControlError(f"calibrate payload too short ({len(data)} B)")
-    pct = lambda v: None if v == JOY_SUGGEST_NONE else v  # noqa: E731
+    pct = lambda v: None if v == JOY_SUGGEST_NONE else v
     return [(pct(data[2 + 2 * i]), pct(data[3 + 2 * i])) for i in range(n)]
 
 

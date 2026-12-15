@@ -68,13 +68,15 @@
  */
 static int decode_record_table(const uint8_t *buf, size_t len, uint16_t table_id,
 			       bool required, struct remappr_behavior *dst,
-			       uint16_t cap, uint16_t *out_count)
+			       uint16_t cap, uint16_t *out_count,
+			       const uint8_t **out_records)
 {
 	const uint8_t *data;
 	uint32_t dlen;
 	uint16_t ver;
 
 	*out_count = 0U;
+	*out_records = NULL;
 
 	if (!remappr_blob_find_table(buf, len, table_id, &ver, &data, &dlen)) {
 		return required ? REMAPPR_CONFIG_ERR_MISSING : REMAPPR_CONFIG_OK;
@@ -95,7 +97,8 @@ static int decode_record_table(const uint8_t *buf, size_t len, uint16_t table_id
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
 
-	for (uint16_t i = 0; i < count; i++) {
+	*out_records = &data[2];
+	for (uint16_t i = 0; dst != NULL && i < count; i++) {
 		const uint8_t *r = &data[2U + (uint32_t)i * BEHAVIOR_RECORD_LEN];
 		struct remappr_behavior *b = &dst[i];
 
@@ -119,17 +122,18 @@ static int decode_record_table(const uint8_t *buf, size_t len, uint16_t table_id
 	return REMAPPR_CONFIG_OK;
 }
 
-/* Every composite record's sub range must land inside the subs pool (§21). */
-static int validate_composite_refs(const struct remappr_behavior *recs,
-				   uint16_t n, uint16_t num_subs)
+/* Every composite record's sub range must land inside the subs pool (§21).
+ * Reads the wire records, so a check-only decode needs no pool. */
+static int validate_composite_refs(const uint8_t *recs, uint16_t n, uint16_t num_subs)
 {
 	for (uint16_t i = 0; i < n; i++) {
-		const struct remappr_behavior *b = &recs[i];
+		const uint8_t *r = &recs[(uint32_t)i * BEHAVIOR_RECORD_LEN];
+		const uint8_t sub_count = r[3];
 
-		if (b->sub_count == 0U) {
+		if (sub_count == 0U) {
 			continue;
 		}
-		if ((uint32_t)b->sub_index + b->sub_count > num_subs) {
+		if ((uint32_t)rd_u16(&r[14]) + sub_count > num_subs) {
 			return REMAPPR_CONFIG_ERR_REFERENCE;
 		}
 	}
@@ -138,12 +142,12 @@ static int validate_composite_refs(const struct remappr_behavior *recs,
 
 #if REMAPPR_BEHAVIOR_HAS_MACROS
 /* Every REMAPPR_BH_MACRO record's `tap` must index a decoded macro (§21). */
-static int validate_macro_refs(const struct remappr_behavior *recs,
-			       uint16_t n, uint16_t num_macros)
+static int validate_macro_refs(const uint8_t *recs, uint16_t n, uint16_t num_macros)
 {
 	for (uint16_t i = 0; i < n; i++) {
-		if (recs[i].type == REMAPPR_BH_MACRO &&
-		    recs[i].tap >= num_macros) {
+		const uint8_t *r = &recs[(uint32_t)i * BEHAVIOR_RECORD_LEN];
+
+		if (r[0] == REMAPPR_BH_MACRO && rd_u16(&r[4]) >= num_macros) {
 			return REMAPPR_CONFIG_ERR_REFERENCE;
 		}
 	}
@@ -151,9 +155,12 @@ static int validate_macro_refs(const struct remappr_behavior *recs,
 }
 #endif
 
-int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
-				 const struct remappr_config_pools *pools,
-				 struct remappr_keymap *out_km)
+/* The decode. @p out_km NULL = check only: @p pools carries capacities with
+ * NULL backing, so every bound and reference is checked and nothing written. */
+static int decode_keymap(const uint8_t *buf, size_t len,
+			 const struct remappr_config_pools *pools,
+			 const struct remappr_input_bounds *bounds,
+			 struct remappr_keymap *out_km)
 {
 	const uint8_t *data;
 	uint32_t dlen;
@@ -213,7 +220,9 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 		matrix_poll_period_ms = rd_u16(&data[22]);
 	}
 
-	if (num_layers == 0U || num_positions == 0U) {
+	if (num_layers == 0U || num_positions == 0U ||
+	    (bounds != NULL && (num_layers > bounds->max_layers ||
+				num_positions > bounds->max_positions))) {
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
 	/* The keymap carries num_layers as a u8, and the engine tracks at most
@@ -231,29 +240,31 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 
 	/* BEHAVIOR: the record pool the bindings index into. */
 	uint16_t num_behaviors;
+	const uint8_t *behavior_recs;
 
 	rc = decode_record_table(buf, len, REMAPPR_TBL_BEHAVIOR, true,
 				 pools->behaviors, pools->behaviors_cap,
-				 &num_behaviors);
+				 &num_behaviors, &behavior_recs);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
 
 	/* SUBS: optional pool of sub-behaviors for composite cells (§43.3). */
 	uint16_t num_subs;
+	const uint8_t *sub_recs;
 
 	rc = decode_record_table(buf, len, REMAPPR_TBL_SUBS, false,
-				 pools->subs, pools->subs_cap, &num_subs);
+				 pools->subs, pools->subs_cap, &num_subs, &sub_recs);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
 
 	/* Composite refs (mod-morph etc.) in both pools must stay in subs[]. */
-	rc = validate_composite_refs(pools->behaviors, num_behaviors, num_subs);
+	rc = validate_composite_refs(behavior_recs, num_behaviors, num_subs);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
-	rc = validate_composite_refs(pools->subs, num_subs, num_subs);
+	rc = validate_composite_refs(sub_recs, num_subs, num_subs);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
@@ -266,11 +277,11 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
-	rc = validate_macro_refs(pools->behaviors, num_behaviors, num_macros);
+	rc = validate_macro_refs(behavior_recs, num_behaviors, num_macros);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
-	rc = validate_macro_refs(pools->subs, num_subs, num_macros);
+	rc = validate_macro_refs(sub_recs, num_subs, num_macros);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
@@ -305,7 +316,9 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 		if (idx >= num_behaviors) {
 			return REMAPPR_CONFIG_ERR_REFERENCE;
 		}
-		pools->cells[i] = pools->behaviors[idx];
+		if (pools->cells != NULL) {
+			pools->cells[i] = pools->behaviors[idx];
+		}
 	}
 
 	/* COMBO: optional. A built-out family's table is absent or empty (the
@@ -314,7 +327,7 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 
 #if REMAPPR_BEHAVIOR_HAS_COMBOS
 	rc = kmd_decode_combos(buf, len, pools, num_behaviors, num_positions,
-			   &num_combos);
+			      bounds != NULL ? bounds->direct : NULL, &num_combos);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
@@ -384,7 +397,26 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 		return rc;
 	}
 
+	if (out_km == NULL) {
+		/* A host push must also fit what the engine runs: it tracks at
+		 * most COMBO_MAX combos and 32 conditionals (u32 active mask) and
+		 * silently ignores the rest. A stored config keeps loading. */
+		if (num_combos > REMAPPR_BEHAVIOR_COMBO_MAX || num_conditionals > 32U) {
+			return REMAPPR_CONFIG_ERR_BOUNDS;
+		}
+#if CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS > 0
+		return kmd_decode_alt_repeat(buf, len, NULL);
+#else
+		return REMAPPR_CONFIG_OK;
+#endif
+	}
 	memset(out_km, 0, sizeof(*out_km));
+#if CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS > 0
+	rc = kmd_decode_alt_repeat(buf, len, out_km);
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+#endif
 	out_km->cells = pools->cells;
 	out_km->num_layers = (uint8_t)num_layers;
 	out_km->num_positions = num_positions;
@@ -418,4 +450,42 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	out_km->matrix_poll_period_ms = matrix_poll_period_ms;
 
 	return REMAPPR_CONFIG_OK;
+}
+
+int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
+				 const struct remappr_config_pools *pools,
+				 struct remappr_keymap *out_km)
+{
+	return decode_keymap(buf, len, pools, NULL, out_km);
+}
+
+int remappr_config_check_keymap(const uint8_t *buf, size_t len,
+				const struct remappr_config_pools *pools)
+{
+	return remappr_config_check_input_keymap(buf, len, pools, NULL);
+}
+
+int remappr_config_check_input_keymap(const uint8_t *buf, size_t len,
+				      const struct remappr_config_pools *pools,
+				      const struct remappr_input_bounds *bounds)
+{
+	/* Same capacities, no backing: the decoders write only through these. */
+	struct remappr_config_pools caps = *pools;
+
+	caps.behaviors = NULL;
+	caps.cells = NULL;
+	caps.combos = NULL;
+	caps.combo_positions = NULL;
+	caps.trigger_positions = NULL;
+	caps.subs = NULL;
+	caps.macros = NULL;
+	caps.macro_steps = NULL;
+	caps.conditionals = NULL;
+	caps.conditional_if = NULL;
+	caps.key_overrides = NULL;
+	caps.leaders = NULL;
+	caps.leader_usages = NULL;
+	caps.encoders = NULL;
+	caps.sliders = NULL;
+	return decode_keymap(buf, len, &caps, bounds, NULL);
 }

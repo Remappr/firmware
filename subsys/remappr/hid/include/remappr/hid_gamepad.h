@@ -36,6 +36,13 @@ extern "C" {
  */
 int remappr_hid_gamepad_init(void);
 
+/**
+ * Register the gamepad interface only. For an image whose keyboard interface
+ * also enumerates (a joystick that types keys): register this first, then
+ * remappr_hid_init() registers the keyboard and enables the stack once.
+ */
+int remappr_hid_gamepad_register(void);
+
 /** @return true once the host has configured the interface and the bus is not
  *  suspended — the submit blocks until the host reads the report. */
 bool remappr_hid_gamepad_ready(void);

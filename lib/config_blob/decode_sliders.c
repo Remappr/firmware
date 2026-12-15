@@ -107,8 +107,10 @@ int kmd_decode_sliders(const uint8_t *buf, size_t len, const struct remappr_conf
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
 	for (uint16_t i = 0; i < count; i++) {
+		struct remappr_slider_binding tmp; /* check only: no pool */
+
 		rc = decode_entry(&entries[(size_t)i * ENTRY_LEN], pools, num_behaviors,
-				  &pools->sliders[i]);
+				  pools->sliders != NULL ? &pools->sliders[i] : &tmp);
 		if (rc != REMAPPR_CONFIG_OK) {
 			return rc;
 		}

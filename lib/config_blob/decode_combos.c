@@ -18,7 +18,7 @@
 int kmd_decode_combos(const uint8_t *buf, size_t len,
 		      const struct remappr_config_pools *pools,
 		      uint16_t num_behaviors, uint16_t num_positions,
-		      uint8_t *out_count)
+		      const bool *direct, uint8_t *out_count)
 {
 	const uint8_t *data;
 	uint32_t dlen, off;
@@ -70,18 +70,23 @@ int kmd_decode_combos(const uint8_t *buf, size_t len,
 			return REMAPPR_CONFIG_ERR_BOUNDS;
 		}
 
-		uint16_t *plist = &pools->combo_positions[pos_used];
+		uint16_t *plist = pools->combos != NULL ? &pools->combo_positions[pos_used] : NULL;
 
 		for (uint16_t k = 0; k < np; k++) {
 			uint16_t p = rd_u16(&data[off + (uint32_t)k * 2U]);
 
-			if (p >= num_positions) {
+			if (p >= num_positions || (direct != NULL && direct[p])) {
 				return REMAPPR_CONFIG_ERR_REFERENCE;
 			}
-			plist[k] = p;
+			if (plist != NULL) {
+				plist[k] = p;
+			}
 		}
 		off += (uint32_t)np * 2U;
 		pos_used = (uint16_t)(pos_used + np);
+		if (plist == NULL) { /* check only */
+			continue;
+		}
 
 		struct remappr_combo *c = &pools->combos[i];
 

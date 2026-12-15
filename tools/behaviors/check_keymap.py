@@ -21,9 +21,9 @@ from pathlib import Path
 import yaml
 from gen_behaviors import FAMILIES, PARAM_MAX, Behavior, ManifestError, load_behaviors
 
-COMMENT_RE = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
-ENUM_RE = re.compile(r"\benum\s+\w+\s*\{(.*?)\}", re.S)
-DEFINE_RE = re.compile(r"^\s*#define\s+(REMAPPR_\w+)\s+(\w+)\s*$", re.M)
+COMMENT_RE = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
+ENUM_RE = re.compile(r"\benum\s+\w+\s*\{(.*?)\}", re.DOTALL)
+DEFINE_RE = re.compile(r"^\s*#define\s+(REMAPPR_\w+)\s+(\w+)\s*$", re.MULTILINE)
 NUMBER_RE = re.compile(r"(0[xX][0-9a-fA-F]+|\d+)[uU]?\Z")
 MACRO_SLOTS = "REMAPPR_BEHAVIOR_DYNMACRO_SLOTS"
 
@@ -115,7 +115,7 @@ def _composite_actions(edt):
 
 def built_behaviors(dotconfig: str, behaviors: list[Behavior]) -> set[str]:
     """The engine behaviors an image's .config builds: chosen, and family on."""
-    on = set(re.findall(r"^CONFIG_(\w+)=y$", dotconfig, re.M))
+    on = set(re.findall(r"^CONFIG_(\w+)=y$", dotconfig, re.MULTILINE))
     return {b.name for b in behaviors if b.target is None
             and f"REMAPPR_BH_{b.name.upper()}" in on
             and (FAMILIES[b.family] is None or f"REMAPPR_BEHAVIOR_{FAMILIES[b.family]}" in on)}
@@ -129,8 +129,8 @@ def _check_entry(entry, where: str, by_id: dict, limits: Limits,
         return [f"{where}: &{token.name} has unknown behavior id {token.props['bh-type'].val}"]
     engine = behavior.target or behavior.name
     if built is not None and engine not in built:
-        return [f"{where}: &{token.name} is not built in this image "
-                f"(set CONFIG_REMAPPR_BH_{engine.upper()}=y)"]
+        return [(f"{where}: &{token.name} is not built in this image "
+                f"(set CONFIG_REMAPPR_BH_{engine.upper()}=y)")]
     return check_action(behavior, token.name, where, entry.data, limits)
 
 
@@ -189,8 +189,8 @@ def check_macro_calls(edt, depth: int) -> list[str]:
         try:
             nested = _nested_calls(node, [], memo)
         except _Cycle as cycle:
-            return [f"{node.name}: macro calls form a cycle "
-                    f"({' -> '.join(link.name for link in cycle.chain)})"]
+            return [(f"{node.name}: macro calls form a cycle "
+                    f"({' -> '.join(link.name for link in cycle.chain)})")]
         if nested > depth:
             errors.append(f"{node.name}: macro nests {nested} calls, the image plays {depth} "
                           f"(CONFIG_REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH)")

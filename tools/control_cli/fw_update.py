@@ -31,16 +31,42 @@ import sys
 import tempfile
 import time
 
+from remappr_link import STATUS_OK, status_name
 from remappr_proto import (
-    CMD_ENTER_BOOTLOADER, CMD_FW_APPLY, CMD_FW_BEGIN, CMD_FW_CONFIRM, CMD_FW_GET_INFO,
-    CMD_FW_STATUS, CMD_FW_WRITE, CMD_GET_CONFIG_METADATA, CMD_GET_LIMITS, CMD_READ_CONFIG_CHUNK,
-    FW_APPLY_REASONS, FW_CLASSES, FW_ENTER_GUARD, FW_INFO_BOARD, FW_INFO_BOOT_SERIAL,
-    FW_INFO_CLASS, FW_INFO_HW_ID, FW_INFO_HW_HASH, FW_INFO_ROUTE, FW_INFO_SLOT, FW_INFO_UNIT_ID,
-    FW_INFO_VERSION, FW_MANUAL_ENTRY, FW_ROUTE_F_SOFTWARE, FW_ROUTE_F_USB_ID, FW_ROUTE_KINDS,
-    FW_SLOT_F_TEST, NS_COMMON, RMBC_HEADER_LEN, ControlError, StatusError, parse_limits,
+    CMD_ENTER_BOOTLOADER,
+    CMD_FW_APPLY,
+    CMD_FW_BEGIN,
+    CMD_FW_CONFIRM,
+    CMD_FW_GET_INFO,
+    CMD_FW_STATUS,
+    CMD_FW_WRITE,
+    CMD_GET_CONFIG_METADATA,
+    CMD_GET_LIMITS,
+    CMD_READ_CONFIG_CHUNK,
+    FW_APPLY_REASONS,
+    FW_CLASSES,
+    FW_ENTER_GUARD,
+    FW_INFO_BOARD,
+    FW_INFO_BOOT_SERIAL,
+    FW_INFO_CLASS,
+    FW_INFO_HW_HASH,
+    FW_INFO_HW_ID,
+    FW_INFO_ROUTE,
+    FW_INFO_SLOT,
+    FW_INFO_UNIT_ID,
+    FW_INFO_VERSION,
+    FW_MANUAL_ENTRY,
+    FW_ROUTE_F_SOFTWARE,
+    FW_ROUTE_F_USB_ID,
+    FW_ROUTE_KINDS,
+    FW_SLOT_F_TEST,
+    NS_COMMON,
+    RMBC_HEADER_LEN,
+    ControlError,
+    StatusError,
+    parse_limits,
     parse_rmbc_header,
 )
-from remappr_link import STATUS_OK, status_name
 
 STATE_FILE = "state.json"
 IMAGE_FILE = "image.bin"
@@ -103,7 +129,7 @@ def read_info(ctrl) -> dict:
         elif t == FW_INFO_BOOT_SERIAL:
             serials[v[0]] = v[1:].decode(errors="replace")
         elif t == FW_INFO_SLOT:
-            info["slot"] = {"running": "%d.%d.%d" % struct.unpack("<BBH", v[1:5]),
+            info["slot"] = {"running": "{}.{}.{}".format(*struct.unpack("<BBH", v[1:5])),
                             "flags": v[9], "max": struct.unpack("<I", v[10:14])[0]}
     for r in info["routes"]:
         r["serial"] = serials.get(r["index"])
@@ -115,7 +141,7 @@ def read_info(ctrl) -> dict:
 
 def image_version(image: bytes) -> str:
     """An MCUboot image's header version, as FW_GET_INFO's SLOT record gives it."""
-    return "%d.%d.%d" % struct.unpack_from("<BBH", image, 20)
+    return "{}.{}.{}".format(*struct.unpack_from("<BBH", image, 20))
 
 
 # ---- units this host has seen (recover matches bootloaders against them) -------
@@ -172,7 +198,7 @@ def read_config(ctrl, h: dict) -> bytes:
 
 def _fwpkg():
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "fwpkg"))
-    import fwpkg  # noqa: E402 — needs cryptography/intelhex only when used
+    import fwpkg
     return fwpkg
 
 

@@ -2,7 +2,7 @@
 """Remappr control protocol host CLI (vendor HID transport, architecture §18/§29).
 
 Talks to a keyboard_node over its vendor-defined HID interface (usage page
-0xFF00) — the driverless control channel the Remappr app uses. This is the M12
+0xFF52, legacy 0xFF00) — the driverless control channel the Remappr app uses. This is the M12
 milestone-1 bring-up tool: prove GET_DEVICE_INFO round-trips, then exercise the
 config push/commit path.
 
@@ -31,52 +31,58 @@ import zlib
 
 import fw_update
 from remappr_link import (  # noqa: F401 — bench scripts use cc.find_control_hidraw
-    SEAL_PLAIN_DIRECT, SEAL_PLAIN_RELAY, STATUS_ERR_AUTH, WANT_DONGLE, WANT_NODE, Link,
-    Session, Want, find_control_hidraw, list_control_interfaces, load_host_key, open_interface,
-    open_link)
+    SEAL_PLAIN_DIRECT,
+    SEAL_PLAIN_RELAY,
+    STATUS_ERR_AUTH,
+    WANT_DONGLE,
+    WANT_NODE,
+    Link,
+    Session,
+    Want,
+    find_control_hidraw,
+    list_control_interfaces,
+    load_host_key,
+    open_interface,
+    open_link,
+)
 from remappr_proto import (
+    BEHAVIOR_FLAG_NAMES,
+    BEHAVIOR_OUTPUT_NAMES,
     CAPABILITY_NAMES,
-    CMD_GET_CAPABILITIES,
-    CMD_GET_CONFIG_METADATA,
-    CMD_GET_MANIFEST,
-    CMD_QUERY_STAGE_OFFSET,
-    CMD_READ_CONFIG_CHUNK,
-    CMD_ROLLBACK_CONFIG,
-    KBD_GET_LAYER_STATE,
-    KBD_SET_BASE_LAYER,
-    LIGHT_SET_RGB,
-    NS_NAMES,
-    NS_PROFILES,
-    PART_IO_F_WAKE,
-    PART_IO_KIND_NAMES,
-    PART_IO_OUTPUT,
-    PROFILE_CLEAR,
-    PROFILE_GET_STATUS,
-    PROFILE_SELECT,
-    RMBC_HEADER_LEN,
-    SENSOR_GET_IO,
-    VFLAG_MUT,
-    VFLAG_SEAL,
-    bit_names,
-    parse_layer_state,
-    parse_manifest,
-    parse_part_io_page,
-    parse_profile_status,
-    parse_rmbc_header,
-    LIMITS_CAPACITY_SATURATED,
-    STATUS_ERR_STATE,
+    CLUSTER_EVENT_CONFIG_REFUSED,
+    CLUSTER_EVENT_NAMES,
+    CLUSTER_GET_INFO,
+    CLUSTER_GET_LATENCY,
+    CLUSTER_GET_MEMBERS,
+    CLUSTER_ID_SOURCES,
+    CLUSTER_LATENCY_FLAG_CLEAR,
+    CLUSTER_LINKS,
+    CLUSTER_PEER_PAIR,
+    CLUSTER_REFUSE_NAMES,
+    CLUSTER_SELF,
+    CLUSTER_SET_ID,
+    CLUSTER_SET_SIDE,
+    CLUSTER_SPLIT,
     CMD_COMMIT_CONFIG,
+    CMD_ENTER_BOOTLOADER,
+    CMD_FW_GET_INFO,
+    CMD_GET_CAPABILITIES,
     CMD_GET_CLUSTER_DIAG,
+    CMD_GET_CONFIG_METADATA,
+    CMD_GET_CONFIG_REVISION,
     CMD_GET_DEVICE_INFO,
     CMD_GET_DIAGNOSTICS,
     CMD_GET_ERROR_COUNTERS,
-    CMD_GET_RELAY_TIMING,
-    RELAY_LEG_NAMES,
     CMD_GET_LIMITS,
     CMD_GET_LINK_LIMITS,
+    CMD_GET_MANIFEST,
     CMD_GET_PERSONALITY_MAP,
     CMD_GET_RATE_LIMITS,
+    CMD_GET_RELAY_TIMING,
     CMD_GET_SCHEMA_VERSION,
+    CMD_QUERY_STAGE_OFFSET,
+    CMD_READ_CONFIG_CHUNK,
+    CMD_ROLLBACK_CONFIG,
     CMD_SET_REPORT_RATE,
     CMD_SUBSCRIBE_EVENTS,
     CMD_UNPAIR_RADIO,
@@ -84,6 +90,7 @@ from remappr_proto import (
     CMD_VALIDATE_CONFIG,
     CMD_WRITE_CONFIG_BEGIN,
     CMD_WRITE_CONFIG_CHUNK,
+    CONFIG_REV_PROTECTED,
     DIAG_LINK_NAMES,
     DIAG_POOL_NAMES,
     DONGLE_CHANGE_CHANNELS,
@@ -99,9 +106,33 @@ from remappr_proto import (
     ERR_F_RELAY_VALID,
     EVENT_HDR_LEN,
     EVENT_TAG,
+    EVT_CLASS_CLUSTER,
     EVT_CLASS_ROLE,
     EVT_INPUT,
     EVT_ROLE,
+    FW_CLASSES,
+    FW_ENTER_GUARD,
+    FW_INFO_BOARD,
+    FW_INFO_BOOT_SERIAL,
+    FW_INFO_CLASS,
+    FW_INFO_HW_HASH,
+    FW_INFO_HW_ID,
+    FW_INFO_ROUTE,
+    FW_INFO_SLOT,
+    FW_INFO_SOURCE,
+    FW_INFO_UNIT_ID,
+    FW_INFO_UPDATE,
+    FW_INFO_VERSION,
+    FW_MANUAL_ENTRY,
+    FW_ROUTE_F_MANUAL,
+    FW_ROUTE_F_SOFTWARE,
+    FW_ROUTE_F_USB_ID,
+    FW_ROUTE_KINDS,
+    FW_SLOT_F_CONFIRMED,
+    FW_SLOT_F_PENDING,
+    FW_SLOT_F_SLOT1,
+    FW_SLOT_F_TEST,
+    FW_XFER_STATES,
     HOST_CLEAR,
     HOST_DATA_MAX,
     HOST_GET_KEYS,
@@ -118,10 +149,10 @@ from remappr_proto import (
     INPUT_SHAPE_NAMES,
     JOY_AXIS_IDS,
     JOY_AXIS_NAMES,
-    JOY_CALIBRATE,
     JOY_CAL_ALL,
     JOY_CAL_FLAG_UNDO,
     JOY_CAL_STEPS,
+    JOY_CALIBRATE,
     JOY_CURVE_NAMES,
     JOY_FLAG_INVERT,
     JOY_FLAG_RADIAL,
@@ -130,49 +161,27 @@ from remappr_proto import (
     JOY_HAT_NAMES,
     JOY_SET_AXIS_MAP,
     JOY_SET_DEADZONE,
-    BEHAVIOR_FLAG_NAMES,
-    BEHAVIOR_OUTPUT_NAMES,
     KBD_GET_BEHAVIORS,
-    KBD_GET_KEYMAP_BOUNDS,
     KBD_GET_KEY_LAYOUT,
+    KBD_GET_KEYMAP_BOUNDS,
+    KBD_GET_LAYER_STATE,
+    KBD_GET_OP_SUPPORT,
+    KBD_GET_TABLE_LIMITS,
     KBD_GET_UNICODE_MODE,
+    KBD_SET_BASE_LAYER,
     KBD_SET_UNICODE_MODE,
     LIGHT_HAPTIC_PULSE,
     LIGHT_SET_DISPLAY,
+    LIGHT_SET_RGB,
+    LIMITS_CAPACITY_SATURATED,
     LIMITS_FEATURE_BITS,
     LINK_PROFILE_KNOBS,
-    CMD_FW_GET_INFO,
-    CMD_ENTER_BOOTLOADER,
-    FW_ENTER_GUARD,
-    FW_INFO_CLASS,
-    FW_INFO_UNIT_ID,
-    FW_INFO_BOARD,
-    FW_INFO_VERSION,
-    FW_INFO_ROUTE,
-    FW_INFO_HW_HASH,
-    FW_INFO_SOURCE,
-    FW_INFO_SLOT,
-    FW_INFO_BOOT_SERIAL,
-    FW_INFO_HW_ID,
-    FW_XFER_STATES,
-    FW_INFO_UPDATE,
-    FW_SLOT_F_CONFIRMED,
-    FW_SLOT_F_TEST,
-    FW_SLOT_F_PENDING,
-    FW_SLOT_F_SLOT1,
-    UPDATE_CHECK_USB,
-    UPDATE_CHECK_APP,
-    FW_CLASSES,
-    FW_ROUTE_KINDS,
-    FW_MANUAL_ENTRY,
-    FW_ROUTE_F_SOFTWARE,
-    FW_ROUTE_F_MANUAL,
-    FW_ROUTE_F_USB_ID,
     MOUSE_GET_MOTION_CONFIG,
     MOUSE_SET_ACCEL_PROFILE,
     MOUSE_SET_DPI,
     MOUSE_SET_SCROLL_MODE,
     NODE_REC_LEN,
+    NS_CLUSTER,
     NS_COMMON,
     NS_DONGLE,
     NS_HOST,
@@ -181,23 +190,37 @@ from remappr_proto import (
     NS_KEYBOARD,
     NS_LIGHTING,
     NS_MOUSE,
+    NS_NAMES,
+    NS_PROFILES,
     NS_SENSOR,
+    OP_DOMAIN_PERIPHERAL,
+    OP_FLAG_AVAILABLE,
+    PART_IO_F_WAKE,
+    PART_IO_KIND_NAMES,
+    PART_IO_OUTPUT,
+    PERIPHERAL_KIND_NAMES,
     PERSONALITY_JOYSTICK,
     PERSONALITY_KEYBOARD,
     PERSONALITY_MOUSE,
     PERSONALITY_NAMES,
+    PROFILE_CLEAR,
+    PROFILE_GET_STATUS,
+    PROFILE_SELECT,
     RADIO_DEVICE_TYPE_NAMES,
+    RELAY_LEG_NAMES,
     RELAY_READ_RETRIES,
     RELAY_STAT_NAMES,
     REMAPPR_VID,
     REPORT_LEN,
     REQ_HDR_LEN,
+    RMBC_HEADER_LEN,
     ROLE_NAMES,
     SENSOR_CH_ALL,
     SENSOR_CLASS_NAMES,
     SENSOR_FLAG_ADVANCED,
-    SENSOR_FLAG_PERSONALITY,
     SENSOR_FLAG_PER_CHANNEL,
+    SENSOR_FLAG_PERSONALITY,
+    SENSOR_GET_IO,
     SENSOR_GET_METRICS,
     SENSOR_GET_PROCEDURE,
     SENSOR_GET_PROCEDURE_RESULT,
@@ -207,60 +230,60 @@ from remappr_proto import (
     SENSOR_METRIC_NAMES,
     SENSOR_PROC_IDS,
     SENSOR_RUN_PROCEDURE,
+    SENSOR_SET_SETTING,
     SENSOR_SETTING_IDS,
     SENSOR_SETTING_NAMES,
-    SENSOR_SET_SETTING,
     SENSOR_STATE_NAMES,
     SENSOR_STEPS,
     SENSOR_TYPE_NAMES,
     SENSOR_UNIT_NAMES,
+    SIDE_SOURCES,
+    STATUS_ERR_STATE,
+    TLIM_KIND_NAMES,
+    TLIM_RESOURCE_NAMES,
+    TLIM_TABLE_NAMES,
+    TLIM_UNIT_NAMES,
     UCH_FLAG_EVENT,
     UCH_LEN,
     UNICODE_MODE_NAMES,
     UNIVERSAL_TAG,
+    UPDATE_CHECK_APP,
+    UPDATE_CHECK_USB,
+    VFLAG_MUT,
+    VFLAG_SEAL,
     ControlError,
     FragmentLost,
-    decode_input_event,
-    decode_node_record,
-    enum_name,
-    function_bits_of,
+    StatusError,
+    bit_names,
     cluster_identity_of,
-    CLUSTER_EVENT_CONFIG_REFUSED,
-    CLUSTER_EVENT_NAMES,
-    CLUSTER_REFUSE_NAMES,
-    CLUSTER_GET_INFO,
-    CLUSTER_GET_LATENCY,
-    CLUSTER_GET_MEMBERS,
-    CLUSTER_ID_SOURCES,
-    CLUSTER_LATENCY_FLAG_CLEAR,
-    CLUSTER_LINKS,
-    CLUSTER_PEER_PAIR,
-    CLUSTER_SELF,
-    CLUSTER_SET_ID,
-    CLUSTER_SET_SIDE,
-    CLUSTER_SPLIT,
-    EVT_CLASS_CLUSTER,
-    NS_CLUSTER,
     decode_cluster_info,
     decode_cluster_latency,
     decode_cluster_members,
-    latency_percentile_us,
-    side_name,
-    SIDE_SOURCES,
+    decode_input_event,
+    decode_node_record,
+    decode_op_support,
+    decode_table_limits,
+    enum_name,
+    function_bits_of,
     function_names,
     hw_cap_names,
     hw_caps_of,
+    latency_percentile_us,
     parse_input_layout_page,
-    StatusError,
     parse_joy_config,
-    parse_limits,
     parse_joy_state,
     parse_joy_suggest,
+    parse_layer_state,
+    parse_limits,
+    parse_manifest,
+    parse_part_io_page,
+    parse_profile_status,
+    parse_rmbc_header,
     parse_sensor_status,
     parse_sensors,
     parse_setting,
     sensor_name,
-    UCH_VERSION as UCH_VERSION,
+    side_name,
 )
 
 # The bench scripts and older callers open a device as control_cli.Control.
@@ -287,6 +310,15 @@ def cmd_info(ctrl: Control) -> None:
     print(f"  firmware      : {fw_major}.{fw_minor}.{fw_patch}")
     print(f"  hw revision   : {hw_rev}")
     print(f"  active config : {'yes' if has_active else 'no'} (version {cfg_ver})")
+    # Guarded writes (behavior-editing plan v3 §5); ERR_CMD on older firmware.
+    try:
+        rev = ctrl.expect_ok(CMD_GET_CONFIG_REVISION)
+    except ControlError:
+        rev = b""
+    if len(rev) >= 14:
+        flags, _ver, view_crc = rev[1], *struct.unpack("<II", rev[2:10])
+        print(f"  revision      : view crc 0x{view_crc:08x}, guarded writes, "
+              f"{'protected data' if flags & CONFIG_REV_PROTECTED else 'no protected data'}")
     # On a proto-v2 device, surface role/personality (§7.2) so a dongle is
     # recognizable from `info` alone. Optional — absent on older firmware.
     if proto_max >= 2:
@@ -480,8 +512,8 @@ def cmd_fw_info(ctrl: Control, short_id: int = 0) -> None:
             flags, cap = v[9], struct.unpack("<I", v[10:14])[0]
             state = [n for b, n in ((FW_SLOT_F_CONFIRMED, "confirmed"), (FW_SLOT_F_TEST, "TEST"),
                                     (FW_SLOT_F_PENDING, "swap pending")) if flags & b]
-            other = "%d.%d.%d" % s1 if flags & FW_SLOT_F_SLOT1 else "empty"
-            print(f"  slots       : running {'%d.%d.%d' % s0} ({', '.join(state) or '-'}),"
+            other = "{}.{}.{}".format(*s1) if flags & FW_SLOT_F_SLOT1 else "empty"
+            print(f"  slots       : running {'.'.join(map(str, s0))} ({', '.join(state) or '-'}),"
                   f" slot 1 {other}, max {cap} B")
         elif t == FW_INFO_BOOT_SERIAL:
             print(f"  route {v[0]} usb  : bootloader serial {v[1:].decode(errors='replace')}")
@@ -761,7 +793,7 @@ def cmd_joy_cal(ctrl: Control, which: int, step: str, short_id: int = 0) -> None
     name = "all" if which == JOY_CAL_ALL else str(which)
     print(f"  calibrate {name}: {step}")
     for i, (inner, outer) in enumerate(parse_joy_suggest(data)):
-        show = lambda v: "-" if v is None else f"{v}%"  # noqa: E731
+        show = lambda v: "-" if v is None else f"{v}%"
         print(f"  input {i}: suggested deadzone inner {show(inner)}, "
               f"outer {show(outer)}")
 
@@ -1368,6 +1400,52 @@ def cmd_behaviors(ctrl: Control, short_id: int = 0) -> None:
     for bid, flags, missing, name in rows:
         need = f"  needs {_bit_names(missing, BEHAVIOR_OUTPUT_NAMES)}" if missing else ""
         print(f"    {bid:>3}  {name or '?':<12} {_bit_names(flags, BEHAVIOR_FLAG_NAMES)}{need}")
+
+
+def _read_paged(ctrl: Control, verb: int, decode, short_id: int) -> list[tuple]:
+    """Read every page of a u16-cursor paged KEYBOARD verb. A page must start where
+    asked and move forward, and the total must not change, else ControlError."""
+    start, total, recs = 0, None, []
+    while True:
+        data = ctrl.read(NS_KEYBOARD, verb, short_id, struct.pack("<H", start))
+        try:
+            t, first, count, page = decode(data)
+        except ValueError as e:
+            raise ControlError(str(e)) from e
+        if first != start or (total is not None and t != total):
+            raise ControlError("page does not continue the listing")
+        total = t
+        recs += page
+        start += count
+        if start >= total:
+            return recs
+        if count == 0:
+            raise ControlError("page made no progress")
+
+
+def cmd_table_limits(ctrl: Control, short_id: int = 0) -> None:
+    """The limits of every config table (KEYBOARD GET_TABLE_LIMITS)."""
+    recs = _read_paged(ctrl, KBD_GET_TABLE_LIMITS, decode_table_limits, short_id)
+    print(f"  {len(recs)} limits:")
+    for table, res, unit, kind, mx in recs:
+        name = TLIM_TABLE_NAMES.get(table, f"table {table}")
+        rname = TLIM_RESOURCE_NAMES[res] if res < len(TLIM_RESOURCE_NAMES) else f"res {res}"
+        uname = TLIM_UNIT_NAMES[unit] if unit < len(TLIM_UNIT_NAMES) else f"unit {unit}"
+        kname = TLIM_KIND_NAMES[kind] if kind < len(TLIM_KIND_NAMES) else f"kind {kind}"
+        print(f"    {name:<22} {rname:<15} {mx:>6} {uname:<6} {kname}")
+
+
+def cmd_ops(ctrl: Control, short_id: int = 0) -> None:
+    """Which concrete operations the device runs (KEYBOARD GET_OP_SUPPORT)."""
+    recs = _read_paged(ctrl, KBD_GET_OP_SUPPORT, decode_op_support, short_id)
+    print(f"  {len(recs)} operations:")
+    for domain, op, flags, missing, amin, amax in recs:
+        if domain == OP_DOMAIN_PERIPHERAL and op < len(PERIPHERAL_KIND_NAMES):
+            name = f"peripheral {PERIPHERAL_KIND_NAMES[op]}"
+        else:
+            name = f"domain {domain} op {op}"
+        state = "available" if flags & OP_FLAG_AVAILABLE else f"missing 0x{missing:02x}"
+        print(f"    {name:<24} {state:<14} arg {amin}..{amax}")
 
 
 def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
@@ -1989,6 +2067,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="KEYBOARD.GET_BEHAVIORS (built and inert behaviors)")
     gb.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
+    for name, text in (("table-limits", "KEYBOARD.GET_TABLE_LIMITS (limits of every config table)"),
+                       ("op-support", "KEYBOARD.GET_OP_SUPPORT (concrete operations the device runs)")):
+        gp = sub.add_parser(name, help=text)
+        gp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                        help="node short_id behind the dongle (0 = attached node)")
     gi = sub.add_parser("get-inputs",
                         help="INPUT.GET_INPUT_LAYOUT (every input of any device)")
     gi.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
@@ -2049,7 +2132,7 @@ def build_parser() -> argparse.ArgumentParser:
     sr.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
     # Verbs added by the 2026-11 later audit (L2.5).
-    num = lambda x: int(x, 0)  # noqa: E731
+    num = lambda x: int(x, 0)
     new = [sub.add_parser("caps", help="COMMON.GET_CAPABILITIES (verb families served)"),
            sub.add_parser("manifest", help="COMMON.GET_MANIFEST (namespaces, verbs, limits)")]
     cm = sub.add_parser("config-meta", help="COMMON.GET_CONFIG_METADATA (config header)")
@@ -2139,6 +2222,8 @@ COMMANDS = {
     "display": lambda c, a: cmd_display(c, a.slot, a.text, a.clear, a.invert, a.short_id),
     "get-layout": lambda c, a: cmd_get_layout(c, a.short_id),
     "behaviors": lambda c, a: cmd_behaviors(c, a.short_id),
+    "table-limits": lambda c, a: cmd_table_limits(c, a.short_id),
+    "op-support": lambda c, a: cmd_ops(c, a.short_id),
     "get-inputs": lambda c, a: cmd_get_inputs(c, a.short_id),
     "get-bounds": lambda c, a: cmd_get_bounds(c, a.short_id),
     "unicode-mode": lambda c, a: cmd_unicode_mode(c, a.short_id),

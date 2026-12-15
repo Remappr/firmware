@@ -5,7 +5,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import build_from_json as b  # noqa: E402
+import build_from_json as b
 
 
 def test_one_image_with_the_known_traps():

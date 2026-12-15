@@ -97,6 +97,12 @@ typedef void (*remappr_consumer_cb)(void *user, uint16_t usage);
  *  until set. */
 typedef void (*remappr_sysctrl_cb)(void *user, uint16_t usage);
 
+/** Native-control callback: a press at @p position resolved to a transparent
+ *  cell at the base layer, so the node runs the input's own (native) control;
+ *  the matching release comes with pressed = false. Optional (no-op until set;
+ *  CONFIG_REMAPPR_BEHAVIOR_NATIVE_FALLBACK). */
+typedef void (*remappr_native_cb)(void *user, uint16_t position, bool pressed);
+
 #ifdef __cplusplus
 }
 #endif

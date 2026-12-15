@@ -174,6 +174,21 @@ int remappr_config_encode_keymap(const struct remappr_keymap *km, uint8_t *buf,
 	}
 	table_end(&e, lo);
 
+#if CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS > 0
+	if (km->custom_alt_repeat) {
+		if (km->num_alt_pairs > CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS) {
+			return REMAPPR_CONFIG_ERR_BOUNDS;
+		}
+		lo = table_begin(&e, REMAPPR_TBL_ALT_REPEAT, 1U);
+		e_u16(&e, km->num_alt_pairs);
+		for (uint8_t i = 0; i < km->num_alt_pairs; i++) {
+			e_u8(&e, km->alt_pairs[i][0]);
+			e_u8(&e, km->alt_pairs[i][1]);
+		}
+		table_end(&e, lo);
+	}
+#endif
+
 	/* SUBS: composite sub-behaviors (mod-morph / tap-dance), if any. */
 	if (km->num_subs > 0U && km->subs != NULL) {
 		lo = table_begin(&e, REMAPPR_TBL_SUBS, 1U);

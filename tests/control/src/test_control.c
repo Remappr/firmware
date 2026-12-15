@@ -1802,6 +1802,93 @@ ZTEST(control, test_get_behaviors_disabled_when_unwired)
 				  REMAPPR_CMD_GET_BEHAVIORS));
 }
 
+/* ---- GET_TABLE_LIMITS / GET_OP_SUPPORT (KEYBOARD) ---------------------- */
+
+static uint16_t test_page_start;
+static size_t test_page_cap;
+
+static int km_limits(void *user, uint16_t start, uint8_t *buf, size_t cap)
+{
+	static const uint8_t page[] = {1, 1, 0, 0, 0, 1, 0, /* v, total, start, count */
+				       8, 6, 3, 2, 2, 4, 0, 0, 0};
+
+	ARG_UNUSED(user);
+	test_page_start = start;
+	test_page_cap = cap;
+	if (cap < sizeof(page)) {
+		return -1;
+	}
+	memcpy(buf, page, sizeof(page));
+	return (int)sizeof(page);
+}
+
+static const struct remappr_control_keymap_ops test_keymap_ops_limits = {
+	.count = km_count, .get = km_get, .bounds = km_bounds,
+	.table_limits = km_limits, .op_support = km_limits,
+};
+
+ZTEST(control, test_table_limits_and_op_support_reach_their_callbacks)
+{
+	setup_keymap(2);
+	remappr_control_set_keymap_ops(&ctrl, &test_keymap_ops_limits, NULL);
+	uint8_t resp[128];
+	const uint8_t start[] = {0x34, 0x12};
+	const uint8_t verbs[] = {REMAPPR_CMD_GET_TABLE_LIMITS, REMAPPR_CMD_GET_OP_SUPPORT};
+
+	for (size_t i = 0; i < ARRAY_SIZE(verbs); i++) {
+		test_page_start = 0xFFFF;
+		size_t n = req_uch(REMAPPR_NS_KEYBOARD, (uint8_t)(0x30 + i), verbs[i], start,
+				   sizeof(start), resp, sizeof(resp));
+
+		zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+		zassert_equal(n, URESP_DATA + 16U, "the callback's page, whole");
+		zassert_equal(test_page_start, 0x1234U, "arg u16 start reaches the op");
+		zassert_equal(uni_data(resp)[0], 1U);
+
+		req_uch(REMAPPR_NS_KEYBOARD, (uint8_t)(0x38 + i), verbs[i], NULL, 0, resp,
+			sizeof(resp));
+		zassert_equal(test_page_start, 0U, "no arg: from the first record");
+		req_uch(REMAPPR_NS_KEYBOARD, (uint8_t)(0x3A + i), verbs[i], start, 1, resp,
+			sizeof(resp));
+		zassert_equal(test_page_start, 0U, "a one-byte arg is short: from the first");
+	}
+}
+
+ZTEST(control, test_table_limits_page_too_small_reports_arg)
+{
+	setup_keymap(2);
+	remappr_control_set_keymap_ops(&ctrl, &test_keymap_ops_limits, NULL);
+	uint8_t resp[URESP_DATA + 8U]; /* 8 B of data room: not the callback's 16-byte page */
+
+	memset(resp, 0xFF, sizeof(resp));
+	req_uch(REMAPPR_NS_KEYBOARD, 0x3C, REMAPPR_CMD_GET_TABLE_LIMITS, NULL, 0, resp,
+		sizeof(resp));
+	zassert_not_equal(uni_status(resp), REMAPPR_CTRL_OK);
+}
+
+ZTEST(control, test_table_limits_and_op_support_disabled_when_unwired)
+{
+	setup_keymap(2); /* keymap ops without the two callbacks */
+	uint8_t resp[64];
+	uint8_t man[320];
+	const uint8_t verbs[] = {REMAPPR_CMD_GET_TABLE_LIMITS, REMAPPR_CMD_GET_OP_SUPPORT};
+
+	for (size_t i = 0; i < ARRAY_SIZE(verbs); i++) {
+		req_uch(REMAPPR_NS_KEYBOARD, (uint8_t)(0x3D + i), verbs[i], NULL, 0, resp,
+			sizeof(resp));
+		zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+		size_t n = manifest(man, sizeof(man));
+
+		zassert_false(manifest_has(uni_data(man), n, REMAPPR_NS_KEYBOARD, verbs[i]));
+	}
+	remappr_control_set_keymap_ops(&ctrl, &test_keymap_ops_limits, NULL);
+	size_t n = manifest(man, sizeof(man));
+
+	for (size_t i = 0; i < ARRAY_SIZE(verbs); i++) {
+		zassert_true(manifest_has(uni_data(man), n, REMAPPR_NS_KEYBOARD, verbs[i]));
+	}
+}
+
 ZTEST(control, test_keymap_cap_set_when_wired)
 {
 	setup_keymap(2);
@@ -3645,7 +3732,9 @@ static size_t req_cluster(uint8_t ns, uint8_t cmd, const uint8_t *arg, uint16_t 
 	uint8_t buf[64] = {REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION, ns, 0, 0x51,
 			   0x02, 0x00, 0, 0, cmd, 0x42, (uint8_t)arg_len, 0};
 
-	memcpy(&buf[13], arg, arg_len);
+	if (arg_len) {
+		memcpy(&buf[13], arg, arg_len);
+	}
 	return remappr_control_dispatch_universal_cluster(&ctrl, buf, 13U + arg_len, resp, cap);
 }
 

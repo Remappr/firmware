@@ -1,0 +1,17 @@
+tests:
+  remappr.control_preserve:
+    # Guarded config writes + protected data (behavior-editing plan v3 §5).
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr control
+  remappr.control_preserve.off:
+    # Built out: the verbs answer ERR_CMD and legacy writes behave as before.
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr control
+    extra_configs:
+      - CONFIG_REMAPPR_CONTROL_PRESERVE=n
