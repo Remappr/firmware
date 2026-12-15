@@ -26,14 +26,9 @@ client mirrors it.
 - `pip install pytest` to run the tests.
 
 The firmware must be built with `CONFIG_REMAPPR_CONTROL_USB=y`. On Linux,
-hidraw access may need a udev rule. For the dev VID `0x1209`:
-
-```
-# /etc/udev/rules.d/99-remappr.rules
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", MODE="0660", TAG+="uaccess"
-```
-
-A board with its own VID needs the same line with its VID.
+hidraw access needs the udev rules in `tools/udev/` (see its README). They
+find the control interface by its report descriptor, so a board with its own
+VID needs no rule of its own.
 
 ## Which device a command talks to
 
