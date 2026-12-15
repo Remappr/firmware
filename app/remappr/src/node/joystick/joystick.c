@@ -42,6 +42,9 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #include <remappr/boot.h>
 #include <remappr/device_runtime.h>
 #include <remappr/hid_gamepad.h>
+#if defined(CONFIG_REMAPPR_HID)
+#include <remappr/hid.h> /* keyboard interface beside the gamepad */
+#endif
 #include <remappr/joystick.h>
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 #include <remappr/control_usb.h>
@@ -57,6 +60,9 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #endif
 
 #include "joystick_app.h"
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+#include "engine/node_engine.h"
+#endif
 
 /* One input event handed from the input callback to the report loop. */
 struct joy_evt {
@@ -202,8 +208,21 @@ static bool emit(const struct remappr_action *a, bool pressed)
 	return true;
 }
 
-/* A button edge: its bound action, else (none, or one a joystick cannot do)
- * its default. */
+/* Button @p pos's native control: a d-pad direction moves the hat, any other
+ * button reports position + 1. The joystick state counts holds, so a native
+ * press and a direct or engine one on the same output merge. */
+static void native_edge(uint16_t pos, bool pressed)
+{
+	const struct remappr_action fallback =
+		remappr_joy_default_action(pos, joystick_dpad_dir(joystick_key_code(pos)));
+
+	(void)emit(&fallback, pressed);
+	dirty = true;
+}
+
+/* A button edge (behavior-editing plan §1 button contract): its direct action,
+ * else (none, or one a joystick cannot do) the engine when the keymap binds
+ * the button, else its native control. */
 static void key_edge(uint16_t code, bool pressed)
 {
 	int pos = joystick_key_position(code);
@@ -213,13 +232,19 @@ static void key_edge(uint16_t code, bool pressed)
 	}
 
 	const struct remappr_action *bound = joystick_binding((uint16_t)pos);
-	struct remappr_action fallback =
-		remappr_joy_default_action((uint16_t)pos, joystick_dpad_dir(code));
 
-	if (bound == NULL || !emit(bound, pressed)) {
-		(void)emit(&fallback, pressed);
+	if (bound != NULL && emit(bound, pressed)) {
+		dirty = true;
+		return;
 	}
-	dirty = true;
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	if (node_engine_owns((uint16_t)pos)) {
+		node_engine_edge((uint16_t)pos, pressed);
+		dirty = true;
+		return;
+	}
+#endif
+	native_edge((uint16_t)pos, pressed);
 }
 
 /* ---- the report ------------------------------------------------------------- */
@@ -345,10 +370,14 @@ static bool awake(void)
 static void wait_events(void)
 {
 	const bool busy = (dirty && awake()) || remappr_axes_calibrating();
+	uint32_t wait_us = busy ? CONFIG_REMAPPR_JOYSTICK_BUSY_TICK_MS * 1000U
+				: REMAPPR_APP_LOOP_FOREVER_US;
 	struct joy_evt je;
 
-	remappr_app_loop_wait(&joy_msgq, busy ? CONFIG_REMAPPR_JOYSTICK_BUSY_TICK_MS * 1000U
-					      : REMAPPR_APP_LOOP_FOREVER_US);
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	wait_us = node_engine_wait_us(wait_us); /* tap-hold, macro steps */
+#endif
+	remappr_app_loop_wait(&joy_msgq, wait_us);
 	for (uint32_t i = 0; i < CONFIG_REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH &&
 			     k_msgq_get(&joy_msgq, &je, K_NO_WAIT) == 0; i++) {
 		apply_event(&je);
@@ -375,7 +404,15 @@ static int boot_hal(void)
 	}
 #endif
 
+#if defined(CONFIG_REMAPPR_HID)
+	/* The board also declares the keyboard interface (keys, media keys and
+	 * system control from the engine): the gamepad registers first, then
+	 * the keyboard init enables the device once. */
+	err = remappr_hid_gamepad_register();
+	err = (err != 0) ? err : remappr_hid_init();
+#else
 	err = remappr_hid_gamepad_init();
+#endif
 	if (err) {
 		LOG_ERR("HID gamepad init failed (%d)", err);
 	}
@@ -394,6 +431,13 @@ static int boot_pipelines(const struct remappr_role_output *role)
 {
 	ARG_UNUSED(role);
 
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	/* Before the config: applying it loads the keymap. */
+	node_engine_init(&(const struct node_engine_desc){
+		.positions = (uint16_t)JOYSTICK_KEY_COUNT,
+		.native = native_edge,
+	});
+#endif
 	int err = joystick_config_init();
 
 	if (err) {
@@ -443,6 +487,11 @@ static const struct remappr_boot_ops boot_ops = {
 static void step(void)
 {
 	wait_events();
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	if (node_engine_poll()) {
+		dirty = true; /* a decision or macro step that fell due */
+	}
+#endif
 	remappr_axes_tick();
 	remappr_device_runtime_control_poll();
 	follow_settings();

@@ -1,0 +1,66 @@
+# The node options node_engine.c reads (app/remappr/src/node/engine/Kconfig),
+# fixed for this suite: a mouse with the Standard pools.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+
+config REMAPPR_NODE_MOUSE
+	def_bool y
+
+config REMAPPR_NODE_ENGINE
+	def_bool y
+	select REMAPPR_BEHAVIOR
+	select REMAPPR_BEHAVIOR_NATIVE_FALLBACK
+
+config REMAPPR_NODE_ENGINE_LAYERS
+	int
+	default 4
+
+config REMAPPR_NODE_ENGINE_CFG_BEHAVIORS
+	int
+	default 48
+
+config REMAPPR_NODE_ENGINE_CFG_SUBS
+	int
+	default 16
+
+config REMAPPR_NODE_ENGINE_CFG_TRIGGER_POSITIONS
+	int
+	default 16
+
+config REMAPPR_NODE_ENGINE_CFG_MACROS
+	int
+	default 8
+
+config REMAPPR_NODE_ENGINE_CFG_MACRO_STEPS
+	int
+	default 128
+
+config REMAPPR_NODE_ENGINE_CFG_COMBOS
+	int
+	default 8
+
+config REMAPPR_NODE_ENGINE_CFG_COMBO_POSITIONS
+	int
+	default 24
+
+config REMAPPR_NODE_ENGINE_CFG_CONDITIONALS
+	int
+	default 4
+
+config REMAPPR_NODE_ENGINE_CFG_CONDITIONAL_IFS
+	int
+	default 8
+
+config REMAPPR_NODE_ENGINE_CFG_KEY_OVERRIDES
+	int
+	default 4
+
+config REMAPPR_NODE_ENGINE_CFG_LEADERS
+	int
+	default 4
+
+config REMAPPR_NODE_ENGINE_CFG_LEADER_USAGES
+	int
+	default 16
+
+source "Kconfig.zephyr"
