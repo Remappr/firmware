@@ -199,6 +199,37 @@ enum remappr_control_cmd {
 	 *         u16 arg_min | u16 arg_max */
 	REMAPPR_CMD_GET_OP_SUPPORT     = 0x48,
 
+	/* Guarded config writes and protected data (COMMON, flat like the
+	 * WRITE_CONFIG verbs; behavior-editing plan v3 §5). ERR_CMD without
+	 * CONFIG_REMAPPR_CONTROL_PRESERVE (old firmware: legacy writes only).
+	 * GET_CONFIG_REVISION is an open read:
+	 *   data: u8 version(=1) | u8 flags (REMAPPR_CONFIG_REV_*) |
+	 *         u32 config_version | u32 view_crc | u32 blob_len
+	 * view_crc is the body CRC32 of the blob as READ_CONFIG_CHUNK returns it
+	 * (secrets zeroed). The others are sealed + mutating, except the sealed
+	 * read GET_PRIVATE_CALLS:
+	 *   BEGIN_GUARDED arg: u32 base_version | u32 base_view_crc (0,0 = no
+	 *     active config). ERR_CONFLICT when the active config differs; else
+	 *     WRITE_CONFIG_BEGIN plus a preserve session.
+	 *   PRESERVE_ADD arg: u8 kind (1 private macro, 2 cluster key) | u8 0 |
+	 *     u16 source (active macro index; 0 for the key) | u32 dst_off (new
+	 *     blob offset of the first secret byte) | u16 len. Before the first
+	 *     chunk, ascending dst_off. The host sends zeros there and a header
+	 *     CRC over those zeros; the device fills them and fixes the CRC.
+	 *   PRESERVE_MAP arg: u16 start | k x u16 new index (old -> new macro
+	 *     index for carried CALL steps; 0xFFFF deleted: the call becomes
+	 *     WAIT 0). Before the first chunk.
+	 *   GET_PRIVATE_CALLS arg: u16 private macro index; data: u8 n | n x u16
+	 *     macro indices it calls (ascending, distinct).
+	 * COMMIT of a guarded write re-checks the base (ERR_CONFLICT) and where
+	 * each secret landed; ANY write leaving a secret blank is refused with
+	 * ERR_PROTECTED. */
+	REMAPPR_CMD_GET_CONFIG_REVISION        = 0x49,
+	REMAPPR_CMD_WRITE_CONFIG_BEGIN_GUARDED = 0x4A,
+	REMAPPR_CMD_PRESERVE_ADD               = 0x4B,
+	REMAPPR_CMD_PRESERVE_MAP               = 0x4C,
+	REMAPPR_CMD_GET_PRIVATE_CALLS          = 0x4D,
+
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	/* Read-only diagnostics snapshot (§20, Phase H). Available only when a
 	 * source is wired via remappr_control_set_diag_source(); otherwise reports
@@ -586,7 +617,17 @@ enum remappr_control_status {
 	REMAPPR_CTRL_ERR_ACTIVATE = 7, /* decode/activation failed   */
 	REMAPPR_CTRL_ERR_AUTH     = 8, /* mutating verb needs a sealed,
 					* possession-proven envelope (§19)   */
+	REMAPPR_CTRL_ERR_CONFLICT = 9, /* guarded write: active config is
+					* not the base the host read        */
+	REMAPPR_CTRL_ERR_PROTECTED = 10, /* the config would blank a secret
+					  * (private macro, cluster key)    */
 };
+
+/* GET_CONFIG_REVISION reply length and flags. */
+#define REMAPPR_CONTROL_CONFIG_REVISION_LEN 14U
+#define REMAPPR_CONFIG_REV_ACTIVE    (1U << 0) /* a config is active          */
+#define REMAPPR_CONFIG_REV_GUARDED   (1U << 1) /* guarded/preserve writes     */
+#define REMAPPR_CONFIG_REV_PROTECTED (1U << 2) /* active holds a secret       */
 
 struct remappr_device_info {
 	uint16_t schema_version;

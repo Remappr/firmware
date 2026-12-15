@@ -35,6 +35,8 @@ from remappr_link import (  # noqa: F401 — bench scripts use cc.find_control_h
     Session, Want, find_control_hidraw, list_control_interfaces, load_host_key, open_interface,
     open_link)
 from remappr_proto import (
+    CMD_GET_CONFIG_REVISION,
+    CONFIG_REV_PROTECTED,
     CAPABILITY_NAMES,
     CMD_GET_CAPABILITIES,
     CMD_GET_CONFIG_METADATA,
@@ -298,6 +300,15 @@ def cmd_info(ctrl: Control) -> None:
     print(f"  firmware      : {fw_major}.{fw_minor}.{fw_patch}")
     print(f"  hw revision   : {hw_rev}")
     print(f"  active config : {'yes' if has_active else 'no'} (version {cfg_ver})")
+    # Guarded writes (behavior-editing plan v3 §5); ERR_CMD on older firmware.
+    try:
+        rev = ctrl.expect_ok(CMD_GET_CONFIG_REVISION)
+    except ControlError:
+        rev = b""
+    if len(rev) >= 14:
+        flags, _ver, view_crc = rev[1], *struct.unpack("<II", rev[2:10])
+        print(f"  revision      : view crc 0x{view_crc:08x}, guarded writes, "
+              f"{'protected data' if flags & CONFIG_REV_PROTECTED else 'no protected data'}")
     # On a proto-v2 device, surface role/personality (§7.2) so a dongle is
     # recognizable from `info` alone. Optional — absent on older firmware.
     if proto_max >= 2:

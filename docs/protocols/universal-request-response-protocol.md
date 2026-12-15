@@ -315,9 +315,14 @@ Every current verb keeps its **exact opcode**, now reachable under COMMON:
 | 0x12   | VALIDATE_CONFIG          | unchanged                               |
 | 0x13   | COMMIT_CONFIG            | unchanged (monotonic activation)        |
 | 0x14   | ROLLBACK_CONFIG          | unchanged                               |
-| 0x15   | READ_CONFIG_CHUNK        | unchanged (private-macro redaction)     |
+| 0x15   | READ_CONFIG_CHUNK        | private-macro + cluster-key redaction; with them present the header CRC is the redacted view's (§7.6.1) |
 | **0x16** | **QUERY_STAGE_OFFSET** | **NEW** — resume support; returns u32 stage_off |
 | **0x17** | **GET_CONFIG_METADATA**| **NEW** — 20-byte RMBC header, active/staged (§7.6) |
+| **0x49** | **GET_CONFIG_REVISION**| **NEW** — open read: revision + guarded-write support (§7.6.1) |
+| **0x4A** | **WRITE_CONFIG_BEGIN_GUARDED** | **NEW** — sealed: BEGIN bound to a base revision (§7.6.1) |
+| **0x4B** | **PRESERVE_ADD**       | **NEW** — sealed: carry one secret into the new blob (§7.6.1) |
+| **0x4C** | **PRESERVE_MAP**       | **NEW** — sealed: old -> new macro index for carried CALL steps (§7.6.1) |
+| **0x4D** | **GET_PRIVATE_CALLS**  | **NEW** — sealed read: macros a private macro calls (§7.6.1) |
 | 0x50   | GET_DIAGNOSTICS          | unchanged 49-byte frame (gated build)   |
 | 0x51   | GET_ERROR_COUNTERS       | §20 error counters — the v2 diagnostics frame has no payload headroom left (56 of 58 B), so these take their own verb: `u8 version(=1) | u8 flags(bit0 radio valid, bit1 relay tail) | u32 mic_fail | u16 tx_chan_fail | u16 link_resync` (LE, free-running since boot). With flags bit1 a relay tail follows (no version bump; a reader that stops at byte 10 is unaffected): 16 × u16 LE counting what became of each control frame the dongle relayed to the node and of each reply, in `include/remappr/relay_stats.h` enum order — rx_ok, rx_not_linked, rx_replay, rx_auth, rx_bad, rx_abuse, rx_evt_full, rx_q_full, tx_q_full, tx_stage_fail, tx_staged, tx_acked, tx_retry, tx_gave_up, tx_superseded, tx_link_lost. Answered by the keyboard and, since the relay counters, the mouse; the tail is left out where it does not fit (a sealed single-frame reply) and on the split-tier keyboard (the relay runs on the coprocessor). Manifest-listed only when a source is wired |
 | 0x60   | CONTROL_AUTH_BEGIN       | unchanged (32-byte device pubkey)       |
@@ -1068,6 +1073,49 @@ RESPONSE data: 20-byte RMBC header of the selected slot
 This resolves the active-vs-staged ambiguity (the survey flagged that "20-byte RMBC
 header only" never said *which* header) and pins the `has_active == 0` behavior to a
 defined error rather than an ambiguous zero frame.
+
+### 7.6.1 Guarded writes and protected data (COMMON 0x49-0x4D, behavior-editing plan v3 §5)
+
+Flat COMMON verbs like the `0x10`-`0x15` pipeline (legacy framing or `0xE2`), built
+with `CONFIG_REMAPPR_CONTROL_PRESERVE` (default y). Older firmware answers `ERR_CMD`:
+the host keeps the legacy write and its refusal to save a redacted secret.
+Statuses: `ERR_CONFLICT = 9` (active config is not the base), `ERR_PROTECTED = 10`
+(the config would store a blanked secret).
+
+```
+0x49 GET_CONFIG_REVISION (open)  data: u8 v=1 | u8 flags | u32 config_version |
+                                       u32 view_crc | u32 blob_len          (14 B)
+     flags bit0 active, bit1 guarded writes, bit2 active holds a secret
+0x4A BEGIN_GUARDED (sealed)      arg: u32 base_version | u32 base_view_crc (0,0 = none)
+0x4B PRESERVE_ADD (sealed)       arg: u8 kind (1 private macro, 2 cluster key) | u8 0 |
+                                      u16 source | u32 dst_off | u16 len
+0x4C PRESERVE_MAP (sealed)       arg: u16 start | k x u16 new index (0xFFFF deleted)
+0x4D GET_PRIVATE_CALLS (sealed)  arg: u16 macro index; data: u8 n | n x u16
+```
+- **Secrets** are the step bytes of every PRIVATE macro in a TBL_MACRO v2 and every
+  TBL_CLUSTER_SEC payload. READ_CONFIG_CHUNK zeroes them; since CRC32 is linear in
+  the secret bits, it also replaces the header CRC with `view_crc`, the CRC of the
+  body as returned. A read-back blob is therefore self-consistent and names its
+  revision as (config_version, crc32 of its body).
+- **Guarded write:** BEGIN_GUARDED (refused `ERR_CONFLICT` unless the base is the
+  active revision; otherwise BEGIN plus a session) → PRESERVE_ADD per carried secret
+  and PRESERVE_MAP, all before the first chunk, entries ascending by `dst_off` →
+  chunks → VALIDATE → COMMIT. `source` is the private macro's index in the active
+  config's first TBL_MACRO (0 for the key); `len` must equal its byte length. The
+  host writes zeros at each `[dst_off, dst_off+len)` and a header CRC over those
+  zeros. The device copies each secret from the active blob into place while the
+  chunks stream into the inactive slot (CALL targets renumbered through the map; a
+  deleted target becomes `WAIT 0`, keeping the length), and fixes the header CRC
+  before writing it (chunks shorter than the header are held until it is whole).
+  Nothing is written twice and no second blob buffer exists.
+- **COMMIT** of a guarded write checks the base is still active (`ERR_CONFLICT`)
+  and that each carried secret sits exactly on a PRIVATE macro body / cluster key of
+  the new blob (`ERR_INVALID`), then erases a refused stage.
+- **Every write**, guarded or not, is refused `ERR_PROTECTED` when the staged blob
+  holds an all-zero private macro body or cluster key: a redacted read-back replayed
+  by a writer that cannot preserve it.
+- **GET_PRIVATE_CALLS** returns only the distinct macro indices a private macro
+  calls (no op, usage, delay or position), for a delete preview.
 
 ### 7.7 Discovery state machine (host side)
 ```

@@ -56,6 +56,13 @@ CMD_GET_LINK_LIMITS = 0x09  # COMMON §8 (N6): link-profile knob min/max ranges
 # Firmware update plan, phase 1a (subsys/remappr/bootloader/include/remappr/bootloader.h).
 CMD_FW_GET_INFO = 0x0A       # COMMON open read: arg u16 offset -> u16 total + records
 CMD_ENTER_BOOTLOADER = 0x0B  # COMMON sealed: arg u8 route + b"DFU!"
+# Guarded config writes + protected data (flat COMMON, behavior-editing plan v3 §5).
+CMD_GET_CONFIG_REVISION = 0x49  # open: u8 v | u8 flags | u32 ver | u32 view_crc | u32 len
+CMD_WRITE_CONFIG_BEGIN_GUARDED = 0x4A  # sealed: u32 base_version | u32 base_view_crc
+CMD_PRESERVE_ADD = 0x4B  # sealed: u8 kind | u8 0 | u16 source | u32 dst_off | u16 len
+CMD_PRESERVE_MAP = 0x4C  # sealed: u16 start | k x u16 new macro index (0xFFFF deleted)
+CMD_GET_PRIVATE_CALLS = 0x4D  # sealed read: u16 macro -> u8 n | n x u16
+CONFIG_REV_ACTIVE, CONFIG_REV_GUARDED, CONFIG_REV_PROTECTED = 0x01, 0x02, 0x04
 FW_ENTER_GUARD = b"DFU!"
 FW_INFO_CLASS, FW_INFO_UNIT_ID, FW_INFO_BOARD, FW_INFO_VERSION, FW_INFO_ROUTE = 1, 2, 3, 4, 5
 FW_INFO_HW_HASH, FW_INFO_SOURCE = 6, 7
@@ -592,6 +599,8 @@ STATUS_NAMES = {
     6: "ERR_VERSION",
     7: "ERR_ACTIVATE",
     8: "ERR_AUTH",
+    9: "ERR_CONFLICT",
+    10: "ERR_PROTECTED",
 }
 
 
