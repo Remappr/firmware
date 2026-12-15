@@ -26,6 +26,42 @@
 
 ---
 
+## Behavior editing in 0.1.1
+
+The historical inventory below predates per-image discovery. Use
+`GET_BEHAVIORS` for the installed behavior IDs and required outputs, and
+`GET_TABLE_LIMITS` for the pools and format versions available to this node.
+Older readers skip unknown tables. A successful upload alone does not prove
+that a device implements an editor's output.
+
+### Alternate repeat (table 33, version 1)
+
+The payload is a little-endian u16 count followed by exactly that many pairs
+of u8 keyboard usages. Every usage must be nonzero and occur only once in the
+whole table. Either member of a pair selects its partner. A usage with no
+partner emits nothing. The engine retains the modifiers of the last key.
+
+| Payload in hex | Result |
+|---|---|
+| Table omitted | Factory pairs for arrows, Page Up/Down, Home/End and Backspace/Delete |
+| `00 00` | Explicitly disable all pairs |
+| `01 00 04 05` | A selects B and B selects A, replacing all factory pairs |
+| `02 00 04 05 06 04` | Invalid because A has two partners |
+
+A build with `CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS=0` keeps the
+factory-only behavior. Do not send table 33 to such an image, even empty.
+Reset to defaults by omitting the table. A custom list consumes two bytes per
+pair plus the count and ordinary table framing.
+
+### Client definition directory (table 34, version 1)
+
+Reserve table 34 for ordered client metadata that associates stable definition
+IDs with lowered records. The engine uses ordinary behavior, sub-behavior and
+macro records. It never executes the directory. Keep private macro steps and
+cluster secrets out of metadata because it is readable. Include the directory
+in the configuration byte budget. An editor that does not understand the
+directory version cannot safely rewrite referenced indices.
+
 ## 1. Purpose & how to use this doc
 
 This is the one document you open to answer: *"What can the firmware actually be configured to do, and what does the app have to produce to do it?"*
