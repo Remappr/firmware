@@ -31,7 +31,6 @@ from remappr_proto import (
     CONTROL_USAGE,
     CONTROL_USAGE_PAGE,
     CONTROL_USAGE_PAGE_LEGACY,
-    parse_identity,
     EVENT_TAG,
     FRAG_INTER_TIMEOUT_MS,
     FRAG_REASSEMBLY_CAP,
@@ -62,6 +61,7 @@ from remappr_proto import (
     FragmentLost,
     StatusError,
     Timeout,
+    parse_identity,
 )
 
 # §19 handshake verbs (COMMON) and their status.
@@ -150,7 +150,7 @@ def _accept(vid: int, desc: bytes | None, usage_page: int | None,
             return False, None
         try:
             ident = _identity_of(read_feature())
-        except (OSError, ValueError, IOError):
+        except (OSError, ValueError):
             return False, None
         return ident is not None, ident
     legacy = desc[:3] == LEGACY_DESC if desc is not None \
