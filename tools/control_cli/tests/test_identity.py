@@ -41,6 +41,46 @@ def test_rejects_foreign_or_damaged():
     assert parse_identity(block(bytes((0x01, 5, 1)))) is None  # field overruns
 
 
-def test_scan_accepts_new_and_legacy_page():
+IDENT = block(bytes((0x01, 1, 1)))
+NEW_DESC = bytes((0x06, 0x52, 0xFF, 0x09, 0x52, 0xA1, 0x01, 0xB1, 0x02, 0xC0))
+LEGACY_DESC = bytes((0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0xC0))
+
+
+def never_read():
+    raise AssertionError("must not touch this device")
+
+
+def test_pages():
     assert CONTROL_USAGE_PAGES == (0xFF52, 0xFF00)
-    assert rl.VENDOR_PAGE_DESCS == (b"\x06\x52\xff", b"\x06\x00\xff")
+
+
+def test_accepts_new_pair_on_any_vid_by_identity():
+    ok, ident = rl._accept(0xABCD, NEW_DESC, None, lambda: b"\x00" + IDENT)
+    assert ok and ident["personality"] == 1
+
+
+def test_identity_without_report_id_byte():
+    ok, _ = rl._accept(0xABCD, None, 0xFF52, lambda: IDENT)
+    assert ok
+
+
+def test_rejects_new_pair_with_bad_identity():
+    assert rl._accept(0xABCD, NEW_DESC, None, lambda: b"\x00" + b"junk" * 8) == (False, None)
+    assert rl._accept(0xABCD, NEW_DESC, None, lambda: (_ for _ in ()).throw(OSError())) \
+        == (False, None)
+
+
+def test_rejects_new_pair_without_feature_report():
+    no_feature = NEW_DESC.replace(b"\xb1\x02", b"")
+    assert rl._accept(0xABCD, no_feature, None, never_read) == (False, None)
+
+
+def test_legacy_only_on_dev_vid_and_never_read():
+    assert rl._accept(0x1209, LEGACY_DESC, None, never_read) == (True, None)
+    assert rl._accept(0x046D, LEGACY_DESC, None, never_read) == (False, None)
+    assert rl._accept(0x046D, None, 0xFF00, never_read) == (False, None)
+
+
+def test_foreign_page_never_read():
+    assert rl._accept(0x1209, bytes((0x06, 0x60, 0xFF)), None, never_read) == (False, None)
+    assert rl._accept(0x1209, None, 0x0001, never_read) == (False, None)

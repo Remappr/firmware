@@ -210,7 +210,7 @@ from remappr_proto import (
     RELAY_LEG_NAMES,
     RELAY_READ_RETRIES,
     RELAY_STAT_NAMES,
-    REMAPPR_VID,
+    REMAPPR_VID,  # noqa: F401 — bench scripts use cc.REMAPPR_VID
     REPORT_LEN,
     REQ_HDR_LEN,
     RMBC_HEADER_LEN,
@@ -540,7 +540,7 @@ def _update_opener(args: argparse.Namespace, want: Want):
     return open_ctrl
 
 
-def _open_unit(vid: int, unit: str) -> Control:
+def _open_unit(vid: int | None, unit: str) -> Control:
     """The control interface whose FW_GET_INFO unit id is @p unit, whatever
     its kind: `recover` may be bringing back a dongle while a node is attached."""
     for ci in list_control_interfaces(vid):
@@ -1859,7 +1859,8 @@ def want_for(args: argparse.Namespace) -> Want:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Remappr control protocol host CLI")
-    p.add_argument("--vid", type=lambda x: int(x, 0), default=REMAPPR_VID)
+    p.add_argument("--vid", type=lambda x: int(x, 0), default=None,
+                   help="only devices with this USB vendor id (default: any)")
     p.add_argument("--pid", type=lambda x: int(x, 0), default=None,
                    help="USB PID to open (default: find the device by its role "
                         "and personality)")

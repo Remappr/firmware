@@ -26,18 +26,26 @@ client mirrors it.
 - `pip install pytest` to run the tests.
 
 The firmware must be built with `CONFIG_REMAPPR_CONTROL_USB=y`. On Linux,
-hidraw access to a `0x1209` device may need a udev rule:
+hidraw access may need a udev rule. For the dev VID `0x1209`:
 
 ```
 # /etc/udev/rules.d/99-remappr.rules
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", MODE="0660", TAG+="uaccess"
 ```
 
+A board with its own VID needs the same line with its VID.
+
 ## Which device a command talks to
 
-The USB PID is a per-board setting (`CONFIG_REMAPPR_USBD_PID`), so the tools
-do not guess it. With no `--pid` or `--hidraw`, every VID `0x1209` control
-interface is asked for its role and personality (`GET_PERSONALITY_MAP`):
+VID and PID belong to the board maker, so the tools never rely on them. A
+device is found by reading only: its control interface carries the Remappr
+usage pair `0xFF52:0x52` and answers the identity Feature report ("RMPR",
+CRC-checked) — nothing is written to an interface before that. Beta images on
+the legacy usage page `0xFF00` are found on VID `0x1209` only. `--vid` narrows
+the scan to one vendor id.
+
+With no `--pid` or `--hidraw`, every Remappr control interface is then asked
+for its role and personality (`GET_PERSONALITY_MAP`):
 
 - dongle verbs (`list-nodes`, `pair-window`, `link-stats`, ...) and any
   command with a nonzero `--short-id` go to the **dongle**, which relays the
