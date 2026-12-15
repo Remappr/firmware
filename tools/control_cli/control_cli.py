@@ -373,7 +373,7 @@ def cmd_identity(ctrl: Control, short_id: int = 0) -> None:
     print(f"  hw_caps            : {', '.join(cap_names) if cap_names else '(none)'}")
     for key, val in ident.items():
         shown = val.hex() if isinstance(val, bytes) else (hex(val) if isinstance(val, int) else val)
-        print(f"  {str(key):<19}: {shown}")
+        print(f"  {key!s:<19}: {shown}")
 
 
 def cmd_limits(ctrl: Control, short_id: int = 0) -> None:
