@@ -1,7 +1,7 @@
 /*
  * Remappr control transport — vendor HID interface (architecture plan §18/§29).
  *
- * A second usbd HID device (vendor usage page 0xFF00) that carries control
+ * A second usbd HID device (vendor usage pair 0xFF52:0x52) that carries control
  * protocol frames between the host app and the transport-agnostic dispatch core
  * (remappr_control). The host writes a request as a fixed-size HID Output
  * report; the firmware hands it to the application's main loop, which dispatches
@@ -60,6 +60,19 @@ enum remappr_control_usb_event_id {
  * @return 0 on success, negative errno on failure.
  */
 int remappr_control_usb_init(void);
+
+/**
+ * Identity provider: encodes this device's identity block into @p out
+ * (remappr_identity_encode) and returns its length or a negative errno.
+ */
+typedef int (*remappr_control_usb_identity_fn)(uint8_t *out, size_t cap);
+
+/**
+ * Set what the interface answers to GET_REPORT(Feature): the identity block a
+ * host reads to recognise a Remappr device without a VID/PID. Without one the
+ * interface answers a block of unknown personality.
+ */
+void remappr_control_usb_set_identity(remappr_control_usb_identity_fn fn);
 
 /**
  * Pop one pending request frame into @p req (at most @p cap bytes). Non-blocking.

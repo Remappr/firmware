@@ -1,0 +1,107 @@
+/*
+ * Remappr identity block encoder (see identity.h).
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */
+
+#include <remappr/identity.h>
+#include <remappr/crc.h>
+
+#include <errno.h>
+#include <string.h>
+
+struct writer {
+	uint8_t *buf;
+	size_t cap;
+	size_t off;
+	bool overflow;
+};
+
+static void put_field(struct writer *w, uint8_t type, const uint8_t *val, size_t len)
+{
+	if (w->off + 2U + len > w->cap) {
+		w->overflow = true;
+		return;
+	}
+	w->buf[w->off++] = type;
+	w->buf[w->off++] = (uint8_t)len;
+	memcpy(&w->buf[w->off], val, len);
+	w->off += len;
+}
+
+/* A bit set as LE bytes up to its highest non-zero byte; nothing when zero. */
+static void put_bits(struct writer *w, uint8_t type, uint32_t bits)
+{
+	uint8_t b[4];
+	size_t len = 0;
+
+	for (size_t i = 0; i < sizeof(b); i++) {
+		b[i] = (uint8_t)(bits >> (8U * i));
+		if (b[i] != 0U) {
+			len = i + 1U;
+		}
+	}
+	if (len > 0U) {
+		put_field(w, type, b, len);
+	}
+}
+
+static void put_le(uint8_t *dst, uint64_t v, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		dst[i] = (uint8_t)(v >> (8U * i));
+	}
+}
+
+int remappr_identity_encode(const struct remappr_identity *id, uint8_t *out, size_t cap)
+{
+	if (id == NULL || out == NULL || id->uid_len > REMAPPR_IDENTITY_UID_MAX) {
+		return -EINVAL;
+	}
+	if (cap < REMAPPR_WIRE_ID_HDR_LEN + REMAPPR_WIRE_ID_CRC_LEN) {
+		return -ENOSPC;
+	}
+
+	out[0] = REMAPPR_WIRE_ID_MAGIC_0;
+	out[1] = REMAPPR_WIRE_ID_MAGIC_1;
+	out[2] = REMAPPR_WIRE_ID_MAGIC_2;
+	out[3] = REMAPPR_WIRE_ID_MAGIC_3;
+	out[4] = REMAPPR_WIRE_PROTO_MAJOR;
+	out[5] = REMAPPR_WIRE_PROTO_MINOR;
+
+	/* Fields go after the header; the CRC's room stays reserved at the end. */
+	struct writer w = {
+		.buf = out,
+		.cap = cap - REMAPPR_WIRE_ID_CRC_LEN,
+		.off = REMAPPR_WIRE_ID_HDR_LEN,
+	};
+	uint8_t tmp[8];
+
+	put_field(&w, REMAPPR_WIRE_ID_PERSONALITY, &id->personality, 1U);
+	put_bits(&w, REMAPPR_WIRE_ID_FLAGS, id->flags);
+	put_bits(&w, REMAPPR_WIRE_ID_HW_CAPS, id->hw_caps);
+	if (id->uid_len > 0U) {
+		put_field(&w, REMAPPR_WIRE_ID_UID, id->uid, id->uid_len);
+	}
+	if (id->has_cluster) {
+		put_le(tmp, id->cluster_id, 8U);
+		put_field(&w, REMAPPR_WIRE_ID_CLUSTER, tmp, 8U);
+	}
+	if (id->has_fw_version) {
+		put_field(&w, REMAPPR_WIRE_ID_FW_VERSION, id->fw_version, 4U);
+	}
+	if (id->has_config_version) {
+		put_le(tmp, id->config_version, 4U);
+		put_field(&w, REMAPPR_WIRE_ID_CONFIG_VERSION, tmp, 4U);
+	}
+
+	const size_t fields = w.off - REMAPPR_WIRE_ID_HDR_LEN;
+
+	if (w.overflow || fields > UINT8_MAX) {
+		return -ENOSPC;
+	}
+	out[6] = (uint8_t)fields;
+
+	put_le(&out[w.off], remappr_crc16_ccitt(out, w.off), REMAPPR_WIRE_ID_CRC_LEN);
+	return (int)(w.off + REMAPPR_WIRE_ID_CRC_LEN);
+}

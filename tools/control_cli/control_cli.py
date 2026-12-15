@@ -2,7 +2,7 @@
 """Remappr control protocol host CLI (vendor HID transport, architecture §18/§29).
 
 Talks to a keyboard_node over its vendor-defined HID interface (usage page
-0xFF00) — the driverless control channel the Remappr app uses. This is the M12
+0xFF52, legacy 0xFF00) — the driverless control channel the Remappr app uses. This is the M12
 milestone-1 bring-up tool: prove GET_DEVICE_INFO round-trips, then exercise the
 config push/commit path.
 

@@ -31,6 +31,9 @@
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 #include <remappr/diagnostics_svc.h>
 #endif
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+#include <remappr/control_usb.h> /* identity Feature report (usb-ids-plan §8.2) */
+#endif
 
 LOG_MODULE_REGISTER(remappr_devcfg, CONFIG_REMAPPR_DEVICE_CONFIG_LOG_LEVEL);
 
@@ -349,6 +352,14 @@ int remappr_device_config_adopt(const uint8_t *blob, size_t len)
 	return activate(NULL, buf, n) == 0 ? 0 : -EBADMSG;
 }
 
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+/* The USB control interface's identity Feature report, from this image's core. */
+static int usb_identity(uint8_t *out, size_t cap)
+{
+	return remappr_control_identity(&control, out, cap);
+}
+#endif
+
 int remappr_device_config_init(const struct remappr_device_config_desc *d)
 {
 	const uint8_t *buf;
@@ -360,6 +371,9 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 
 	remappr_control_init(&control, &d->info, &store, activate, NULL);
 	control_ready = true;
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+	remappr_control_usb_set_identity(usb_identity);
+#endif
 	/* Every service this image builds wires its own verbs: the parts, the
 	 * host values, the radio link (error counters, unpair), the lights. */
 	remappr_control_contributors_wire(&control);

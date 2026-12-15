@@ -4,6 +4,10 @@
 # source of truth used by node_proto and spi_link.
 add_subdirectory_ifdef(CONFIG_REMAPPR_CRC crc)
 
+# Identity block encoder (pure, native_sim-tested): how a host recognises a
+# Remappr device without VID/PID (docs/plans/usb-ids-plan.md §8.2).
+add_subdirectory_ifdef(CONFIG_REMAPPR_IDENTITY identity)
+
 # HID report codec (pure, native_sim-testable) — used by the behavior engine,
 # the HID/BLE outputs, the radio link and the dongle.
 add_subdirectory_ifdef(CONFIG_REMAPPR_HID_REPORT hid_report)

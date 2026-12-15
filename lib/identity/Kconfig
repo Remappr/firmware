@@ -1,0 +1,14 @@
+# Remappr identity block encoder (docs/plans/usb-ids-plan.md §8.2).
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+
+config REMAPPR_IDENTITY
+	bool "Remappr identity block encoder"
+	depends on REMAPPR
+	select REMAPPR_CRC
+	help
+	  Pure-C encoder for the identity block a host reads to recognise a
+	  Remappr device without any VID/PID: magic "RMPR", protocol version,
+	  then self-describing fields (personality, flags, hw_caps, UID,
+	  cluster, firmware and config versions) and a CRC-16. Selected by the
+	  control transports that serve it; no kernel dependency, tested on
+	  native_sim.

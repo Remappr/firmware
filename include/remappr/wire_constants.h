@@ -37,4 +37,45 @@
 #define REMAPPR_WIRE_CMD_AUTH_BEGIN     0x60U /* data: 32-byte device pubkey      */
 #define REMAPPR_WIRE_CMD_AUTH_FINISH    0x61U /* arg:  32-byte host pubkey        */
 
+/* USB control interface: vendor HID usage pair hosts discover it by (no VID/PID
+ * needed), carried by the control interface's report descriptor. */
+#define REMAPPR_WIRE_CTRL_USAGE_PAGE    0xFF52U
+#define REMAPPR_WIRE_CTRL_USAGE         0x52U
+
+/* Identity block: the control interface's Feature report (no report ID), and the
+ * same bytes on every other transport. Layout:
+ *   magic[4] | u8 proto_major | u8 proto_minor | u8 fields_len |
+ *   fields[fields_len] (each u8 type | u8 len | value[len]) | u16 crc (LE)
+ * The CRC is remappr_crc16_ccitt over everything before it. Hosts skip field
+ * types they do not know; new fields never need a new major. */
+#define REMAPPR_WIRE_ID_MAGIC_0         0x52U /* 'R' */
+#define REMAPPR_WIRE_ID_MAGIC_1         0x4DU /* 'M' */
+#define REMAPPR_WIRE_ID_MAGIC_2         0x50U /* 'P' */
+#define REMAPPR_WIRE_ID_MAGIC_3         0x52U /* 'R' */
+#define REMAPPR_WIRE_ID_HDR_LEN         7U
+#define REMAPPR_WIRE_ID_CRC_LEN         2U
+#define REMAPPR_WIRE_PROTO_MAJOR        REMAPPR_WIRE_UCH_VERSION
+#define REMAPPR_WIRE_PROTO_MINOR        0U
+
+/* Identity field types. */
+#define REMAPPR_WIRE_ID_PERSONALITY     0x01U /* u8 enum remappr_personality       */
+#define REMAPPR_WIRE_ID_FLAGS           0x02U /* bit set, LE, any length            */
+#define REMAPPR_WIRE_ID_HW_CAPS         0x03U /* bit set, LE, any length            */
+#define REMAPPR_WIRE_ID_UID             0x04U /* device UID bytes                   */
+#define REMAPPR_WIRE_ID_CLUSTER         0x05U /* u64 LE cluster id                  */
+#define REMAPPR_WIRE_ID_FW_VERSION      0x06U /* u8 major, minor, patch, tweak      */
+#define REMAPPR_WIRE_ID_BOARD           0x07U /* board id bytes                     */
+#define REMAPPR_WIRE_ID_CONFIG_VERSION  0x08U /* u32 LE active config_version       */
+
+/* Identity flag bits (REMAPPR_WIRE_ID_FLAGS). */
+#define REMAPPR_WIRE_IDF_AUTH_REQUIRED  0U
+#define REMAPPR_WIRE_IDF_CONFIG_LOCKED  1U
+#define REMAPPR_WIRE_IDF_BOOTLOADER     2U
+#define REMAPPR_WIRE_IDF_SAFE_MODE      3U
+#define REMAPPR_WIRE_IDF_FACTORY_CONFIG 4U
+#define REMAPPR_WIRE_IDF_LINK_BUSY      5U
+#define REMAPPR_WIRE_IDF_COORDINATOR    6U
+#define REMAPPR_WIRE_IDF_RELAYS         7U
+#define REMAPPR_WIRE_IDF_DEV_USB_IDS    8U
+
 #endif /* REMAPPR_WIRE_CONSTANTS_H_ */
