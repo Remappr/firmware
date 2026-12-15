@@ -12,3 +12,16 @@ config REMAPPR_IDENTITY
 	  cluster, firmware and config versions) and a CRC-16. Selected by the
 	  control transports that serve it; no kernel dependency, tested on
 	  native_sim.
+
+config REMAPPR_IDENTITY_NODES
+	int "Nodes the identity block lists"
+	depends on REMAPPR_IDENTITY
+	default 7 if REMAPPR_DONGLE_HUB && REMAPPR_CONTROL_USB
+	default 0
+	range 0 16
+	help
+	  Room for one node field (uid, personality, state) per node a
+	  relaying device has bonded, so a host lists a dongle's nodes from
+	  its identity report alone (usb-ids plan 12.6). The image provides
+	  remappr_identity_nodes(). 0 (every non-dongle image) builds none
+	  of it and keeps the report at its old size.

@@ -30,6 +30,12 @@ extern "C" {
 /** Longest UID the block carries (remappr_node_uid is 8 bytes). */
 #define REMAPPR_IDENTITY_UID_MAX 8U
 
+#ifdef CONFIG_REMAPPR_IDENTITY_NODES
+#define REMAPPR_IDENTITY_NODES_MAX CONFIG_REMAPPR_IDENTITY_NODES
+#else
+#define REMAPPR_IDENTITY_NODES_MAX 0
+#endif
+
 /** Room for every field this encoder knows, header and CRC included. */
 #define REMAPPR_IDENTITY_MAX_LEN                                                  \
 	(REMAPPR_WIRE_ID_HDR_LEN + REMAPPR_WIRE_ID_CRC_LEN +                      \
@@ -39,7 +45,15 @@ extern "C" {
 	 (2U + REMAPPR_IDENTITY_UID_MAX) + /* uid            */                  \
 	 (2U + 8U) +                       /* cluster        */                  \
 	 (2U + 4U) +                       /* fw version     */                  \
-	 (2U + 4U))                        /* config version */
+	 (2U + 4U) +                       /* config version */                  \
+	 REMAPPR_IDENTITY_NODES_MAX * (2U + REMAPPR_WIRE_ID_NODE_LEN))
+
+/** One node a relaying device has bonded (REMAPPR_WIRE_ID_NODE). */
+struct remappr_identity_node {
+	uint8_t uid[REMAPPR_IDENTITY_UID_MAX];
+	uint8_t personality; /**< enum remappr_personality */
+	uint8_t state;       /**< 1 << REMAPPR_WIRE_IDN_* */
+};
 
 /** What a device says about itself. Zero-initialise, then set what is known. */
 struct remappr_identity {
@@ -54,6 +68,10 @@ struct remappr_identity {
 	uint8_t fw_version[4];   /**< major, minor, patch, tweak */
 	bool has_config_version;
 	uint32_t config_version;
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+	uint8_t node_count; /**< valid entries in nodes[] */
+	struct remappr_identity_node nodes[REMAPPR_IDENTITY_NODES_MAX];
+#endif
 };
 
 /**
@@ -63,6 +81,26 @@ struct remappr_identity {
  *         argument, or -ENOSPC if @p cap is too small.
  */
 int remappr_identity_encode(const struct remappr_identity *id, uint8_t *out, size_t cap);
+
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+/**
+ * The UID in identity block @p block (as a node answers GET_IDENTITY), checked
+ * like a host checks it: magic, field lengths, CRC.
+ *
+ * @return the UID length copied to @p uid (1..REMAPPR_IDENTITY_UID_MAX), or
+ *         -EINVAL when the block is not valid or carries no UID.
+ */
+int remappr_identity_uid(const uint8_t *block, size_t len,
+			 uint8_t uid[REMAPPR_IDENTITY_UID_MAX]);
+
+/**
+ * The nodes this relaying image has bonded, for its identity block. Provided by
+ * the image (the dongle), called whenever the block is built.
+ *
+ * @return entries written to @p out, at most @p cap.
+ */
+size_t remappr_identity_nodes(struct remappr_identity_node *out, size_t cap);
+#endif
 
 #ifdef __cplusplus
 }

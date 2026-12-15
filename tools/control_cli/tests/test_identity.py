@@ -27,6 +27,17 @@ def test_parse_known_fields():
                    "uid": bytes(range(1, 9)), "config_version": 0xA1B2C3D4}
 
 
+def test_dongle_nodes():
+    fields = (bytes((0x01, 1, 4))
+              + bytes((0x09, 10)) + bytes(range(1, 9)) + bytes((1, 0b11))  # keyboard, secured
+              + bytes((0x09, 10)) + bytes(8) + bytes((2, 0)))              # mouse, asleep
+    got = parse_identity(block(fields))
+    assert got["nodes"] == [
+        {"uid": bytes(range(1, 9)), "personality": 1, "state": {"online", "secured"}},
+        {"uid": bytes(8), "personality": 2, "state": set()},
+    ]
+
+
 def test_unknown_field_kept_by_number():
     got = parse_identity(block(bytes((0x01, 1, 1, 0x7E, 2, 9, 9))))
     assert got["personality"] == 1 and got[0x7E] == b"\x09\x09"
