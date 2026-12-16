@@ -314,6 +314,23 @@ int remappr_hub_pending_add(struct remappr_hub *hub, uint8_t origin,
 	return REMAPPR_RP_OK;
 }
 
+bool remappr_hub_pending_clash(const struct remappr_hub *hub, uint8_t origin,
+			       uint16_t target_node, uint8_t request_id)
+{
+	if (hub == NULL) {
+		return false;
+	}
+	for (size_t i = 0; i < REMAPPR_HUB_PENDING_MAX; i++) {
+		const struct remappr_hub_pending *e = &hub->pending[i];
+
+		if (e->in_use && e->origin != origin &&
+		    e->target_node == target_node && e->request_id == request_id) {
+			return true;
+		}
+	}
+	return false;
+}
+
 int remappr_hub_match_reply(struct remappr_hub *hub, const uint8_t *frame,
 			    size_t len, uint8_t pipe, uint8_t *out_origin)
 {
