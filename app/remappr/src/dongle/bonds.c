@@ -75,6 +75,9 @@ static int bond_load_cb(const char *key, size_t len,
 
 	struct remappr_hub_bond *b = &ctx->out[ctx->count];
 
+	/* The caller's array is not cleared: the UID fields stay unknown until
+	 * uid_load_cb finds one for this pipe. */
+	*b = (struct remappr_hub_bond){0};
 	b->pipe = (uint8_t)(key[0] - '0');
 	b->device_type = blob[0];
 	memcpy(b->ltk, &blob[1], REMAPPR_RADIO_LTK_LEN);

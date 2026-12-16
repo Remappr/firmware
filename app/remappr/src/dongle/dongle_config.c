@@ -14,6 +14,8 @@
 
 #include <zephyr/logging/log.h>
 
+#include <remappr/board_caps.h>
+
 #include "dongle_config.h"
 #include "dongle_internal.h"
 #include "usb.h"
@@ -93,7 +95,7 @@ static int apply(const uint8_t *blob, size_t len)
 
 int dongle_config_init(void)
 {
-	static const struct remappr_device_config_desc desc = {
+	static struct remappr_device_config_desc desc = {
 		.info = {
 			.schema_version = REMAPPR_BLOB_READER_VERSION,
 			.fw_major = APP_VERSION_MAJOR,
@@ -107,6 +109,10 @@ int dongle_config_init(void)
 		.apply = apply,
 	};
 
+#if defined(CONFIG_REMAPPR_CAPABILITIES_DT)
+	/* The identity block's hw_caps, the same bits GET_DEVICE_INFO reports. */
+	desc.info.hw_caps = remappr_caps_runtime();
+#endif
 	return remappr_device_config_init(&desc);
 }
 

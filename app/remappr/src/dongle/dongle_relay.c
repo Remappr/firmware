@@ -592,17 +592,21 @@ static void host_control_in(const uint8_t *req, int n)
 
 #if REMAPPR_IDENTITY_NODES_MAX > 0
 /* Node UIDs for the identity report (usb-ids plan 12.6): the dongle asks each
- * secured node for its identity once, one node at a time, and keeps the UID
- * beside the bond. A node that does not answer with one (older firmware) is
- * asked again only after its link comes back. */
+ * secured node for its identity, one node at a time, and keeps the UID beside
+ * the bond. A node that does not answer with one (older firmware) is asked
+ * again after its link comes back, or after SELF_RETRY_MS. */
 /* Replies match on (node, request_id): neither side sends while the other holds
  * this id to the same node (remappr_hub_pending_clash). */
 #define SELF_REQUEST_ID 0xFEU
+/* A node that gave no UID (older firmware, or a reply lost) is asked again
+ * after this long, so an update behind a live link is still picked up. */
+#define SELF_RETRY_MS 30000U
 
 static struct {
 	bool busy;          /* an ask is out */
 	uint8_t pipe;       /* ... to this pipe */
 	uint8_t asked;      /* bit n: pipe n asked since its link came up */
+	uint32_t retry_at;  /* when every unknown node may be asked again */
 	struct remappr_hub_uid_rx rx;
 } self_uid;
 
@@ -619,6 +623,10 @@ static void self_uid_poll(uint32_t now)
 	if (self_uid.busy) {
 		return;
 	}
+	if ((int32_t)(now - self_uid.retry_at) >= 0) {
+		self_uid.asked = 0U; /* only pipes whose UID is still unknown are asked */
+		self_uid.retry_at = now + SELF_RETRY_MS;
+	}
 
 	const int pipe = remappr_hub_uid_wanted(&hub, self_uid.asked);
 
@@ -633,7 +641,8 @@ static void self_uid_poll(uint32_t now)
 	}
 	self_uid.asked |= (uint8_t)BIT(pipe);
 
-	const uint8_t req[1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_REQ_HDR_LEN] = {
+	/* A whole report, as a host sends: the rest is zero. */
+	const uint8_t req[REMAPPR_CONTROL_USB_REPORT_LEN] = {
 		REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION, REMAPPR_NS_COMMON, 0U,
 		SELF_REQUEST_ID, (uint8_t)node, (uint8_t)(node >> 8), 0U, 0U,
 		REMAPPR_CMD_GET_IDENTITY, 0U, 0U, 0U, /* cmd | seq | u16 arg_len = 0 */
