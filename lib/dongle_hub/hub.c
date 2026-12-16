@@ -598,6 +598,10 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe)
 	/* Zeroizing wipe: the pipe carries the LTK. */
 	remappr_crypto_zeroize(pp, sizeof(*pp));
 	__atomic_and_fetch(&hub->uid_known, (uint8_t)~(1U << pipe), __ATOMIC_RELEASE);
+#if REMAPPR_HUB_NODE_MEMBERS > 0
+	__atomic_store_n(&hub->node_member_n[pipe], 0U, __ATOMIC_RELEASE);
+	hub->coord_pipes &= (uint8_t)~(1U << pipe);
+#endif
 	pp->ctrl_owner = REMAPPR_ORIGIN_NONE; /* the wipe left it 0 == USB; §6.4 */
 	return REMAPPR_RP_OK;
 }

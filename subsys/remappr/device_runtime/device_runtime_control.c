@@ -152,13 +152,14 @@ void remappr_device_runtime_control_attach(struct remappr_control *c, bool prese
  * != 0 because the dongle routed it here on our short-id over the authenticated
  * radio session, so the relay leg authenticates the target (N2b). Direct
  * USB/BLE frames stay strict.
- * A frame off the cluster relay (§7.3) also reads only in plaintext (Q13). */
+ * A frame off the cluster relay (§7.3) takes the relayed entry too: its writes
+ * follow this node's own auth setting, as on its USB (ruling 2026-12-16). */
 static size_t dispatch_universal(const uint8_t *req, size_t n, uint8_t *resp, size_t cap,
 				 enum remappr_device_runtime_transport from)
 {
 	if (from == REMAPPR_DEVICE_RUNTIME_CLUSTER) {
 #if defined(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
-		return remappr_control_dispatch_universal_cluster(control, req, n, resp, cap);
+		return remappr_control_dispatch_universal_relayed(control, req, n, resp, cap);
 #else
 		return 0; /* no cluster relay in this image: nothing may come from it */
 #endif

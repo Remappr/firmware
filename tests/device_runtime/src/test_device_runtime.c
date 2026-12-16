@@ -224,7 +224,8 @@ ZTEST(device_runtime, test_reads_open_on_every_transport)
 }
 
 /* §7.3: a frame off the cluster relay. Legacy frames get nothing; a universal
- * read is served; a plaintext write is refused whatever the auth setting (Q13).
+ * read is served; a plaintext write follows the node's own auth setting, as on
+ * its USB (ruling 2026-12-16). 
  * Without the CLUSTER namespace nothing is served from it at all. */
 ZTEST(device_runtime, test_cluster_relay_transport)
 {
@@ -243,8 +244,13 @@ ZTEST(device_runtime, test_cluster_relay_transport)
 	sent_count = 0;
 	serve_universal(REMAPPR_DEVICE_RUNTIME_CLUSTER, REMAPPR_CMD_WRITE_CONFIG_BEGIN, 0x0002U);
 	zassert_equal(sent_count, 1U);
-	zassert_equal(sent[0][1 + REMAPPR_UCH_LEN + 2], REMAPPR_CTRL_ERR_AUTH,
-		      "a plaintext write over the cluster relay is refused");
+	if (IS_ENABLED(CONFIG_REMAPPR_CONTROL_AUTH)) {
+		zassert_equal(sent[0][1 + REMAPPR_UCH_LEN + 2], REMAPPR_CTRL_ERR_AUTH,
+			      "auth on: a plaintext write over the cluster relay is refused");
+	} else {
+		zassert_not_equal(sent[0][1 + REMAPPR_UCH_LEN + 2], REMAPPR_CTRL_ERR_AUTH,
+				  "auth off: served as on the node's own USB");
+	}
 }
 
 /* The system actions every node does the same way; the rest are the image's. */

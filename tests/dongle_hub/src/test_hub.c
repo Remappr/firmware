@@ -1564,6 +1564,77 @@ ZTEST(dongle_hub, test_node_uid_roster)
 	remappr_hub_reset(&hub);
 }
 
+#if REMAPPR_HUB_NODE_MEMBERS > 0
+/* A node that coordinates a cluster lists its members in its identity block;
+ * the dongle keeps them, lists them after its nodes while that node is
+ * secured, and asks the coordinator again each round. */
+ZTEST(dongle_hub, test_node_cluster_members)
+{
+	struct remappr_hub hub;
+	struct sim_dev d1;
+	struct remappr_identity_node nodes[8];
+	const uint8_t uid[REMAPPR_NODE_UID_LEN] = {1, 2, 3, 4, 5, 6, 7, 8};
+	const uint8_t member_state = BIT(REMAPPR_WIRE_IDN_ONLINE) |
+				     BIT(REMAPPR_WIRE_IDN_SECURED) | BIT(REMAPPR_WIRE_IDN_MEMBER);
+	struct remappr_identity id = {
+		.personality = 1, .uid_len = 8, .uid = {1, 2, 3, 4, 5, 6, 7, 8},
+		.flags = BIT(REMAPPR_WIRE_IDF_COORDINATOR), .node_count = 2};
+	uint8_t block[REMAPPR_IDENTITY_MAX_LEN];
+
+	id.nodes[0] = (struct remappr_identity_node){
+		.uid = {0xA1}, .personality = 1, .state = member_state, .short_id = 2};
+	/* Not a member: never copied. */
+	id.nodes[1] = (struct remappr_identity_node){.uid = {0xB2}, .personality = 2};
+	int blen = remappr_identity_encode(&id, block, sizeof(block));
+
+	zassert_true(blen > 0);
+	hub_init(&hub);
+	uint8_t p1 = pair_device(&hub, &d1, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, p1, 0x0031), REMAPPR_RP_OK);
+	resume_session(&hub, &d1, p1);
+	zassert_equal(remappr_hub_set_node_uid(&hub, p1, uid), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_uid_wanted(&hub, 0), -1, "uid known, not a coordinator yet");
+
+	zassert_equal(remappr_hub_set_node_members(&hub, p1, block, (size_t)blen),
+		      REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_uid_wanted(&hub, 0), p1, "a coordinator is asked again");
+	zassert_equal(remappr_hub_uid_wanted(&hub, (uint8_t)BIT(p1)), -1, "unless asked");
+	zassert_equal(remappr_hub_identity_nodes(&hub, nodes, ARRAY_SIZE(nodes)), 2U);
+	zassert_mem_equal(nodes[0].uid, uid, sizeof(uid), "the node first");
+	zassert_equal(nodes[1].uid[0], 0xA1, "then its member");
+	zassert_equal(nodes[1].personality, 1);
+	zassert_equal(nodes[1].state, member_state);
+	zassert_equal(nodes[1].short_id, 2, "the member's cluster short-id");
+	zassert_equal(remappr_hub_identity_nodes(&hub, nodes, 1), 1U, "respects cap");
+
+	/* The node offline: its members are not listed. */
+	struct remappr_hub_out out;
+
+	(void)remappr_hub_tick(&hub, REMAPPR_RADIO_ROSTER_LIVE_US_DEFAULT, &out);
+	zassert_equal(remappr_hub_identity_nodes(&hub, nodes, ARRAY_SIZE(nodes)), 1U);
+
+	/* No longer a coordinator, no members: not asked again, none listed. */
+	id.flags = 0U;
+	id.node_count = 0U;
+	blen = remappr_identity_encode(&id, block, sizeof(block));
+	zassert_equal(remappr_hub_set_node_members(&hub, p1, block, (size_t)blen),
+		      REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_uid_wanted(&hub, 0), -1);
+	zassert_equal(hub.node_member_n[p1], 0U);
+
+	/* A broken block or an unbonded pipe is refused. */
+	block[0] = 'X';
+	zassert_equal(remappr_hub_set_node_members(&hub, p1, block, (size_t)blen),
+		      REMAPPR_RP_EINVAL);
+	zassert_equal(remappr_hub_set_node_members(&hub, 5, block, (size_t)blen),
+		      REMAPPR_RP_EINVAL);
+	remappr_session_reset(&d1.session);
+	remappr_pair_dev_reset(&d1.pair);
+	remappr_hub_reset(&hub);
+}
+#endif
+
 /* The dongle's own GET_IDENTITY reply: rebuilt from a FRAG chain or taken
  * whole, the UID found; an error status or a broken block gives up. */
 ZTEST(dongle_hub, test_node_uid_reply)

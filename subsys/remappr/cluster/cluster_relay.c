@@ -11,7 +11,7 @@
  * request arrives nested in the dongle relay (§7.4) and goes back the same way.
  *
  * Member side: a frame relayed to this node is served as
- * REMAPPR_DEVICE_RUNTIME_CLUSTER (plaintext reads only, Q13) and each reply
+ * REMAPPR_DEVICE_RUNTIME_CLUSTER (writes follow its own auth setting) and each reply
  * frame goes back to its origin.
  *
  * The node_bus thread only queues; everything else runs on the dispatch thread.

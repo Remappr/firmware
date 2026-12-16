@@ -197,6 +197,14 @@ enum remappr_origin_transport {
 	REMAPPR_ORIGIN_NONE = 0xFF,
 };
 
+/** Cluster members kept per node for the dongle's identity report (a node that
+ *  coordinates a cluster lists its members in its own identity block). */
+#if defined(CONFIG_REMAPPR_DONGLE_HUB_NODE_MEMBERS) && REMAPPR_IDENTITY_NODES_MAX > 0
+#define REMAPPR_HUB_NODE_MEMBERS CONFIG_REMAPPR_DONGLE_HUB_NODE_MEMBERS
+#else
+#define REMAPPR_HUB_NODE_MEMBERS 0
+#endif
+
 /** Pipelining depth == GET_LIMITS.max_outstanding_requests (RUCP §4.2/§12 Q1). */
 #define REMAPPR_HUB_PENDING_MAX 16U
 
@@ -224,6 +232,16 @@ struct remappr_hub {
 	/** Bit n: node_uid[n] is known. Set after the UID is written (release),
 	 *  so a reader on another thread that sees the bit sees the whole UID. */
 	uint8_t uid_known;
+#if REMAPPR_HUB_NODE_MEMBERS > 0
+	/** Bit n: the node on pipe n coordinates a cluster; its identity is read
+	 *  again each round so its member list stays current. */
+	uint8_t coord_pipes;
+	/** Each node's cluster members, from its identity block (IDN_MEMBER). */
+	struct remappr_identity_node node_members[REMAPPR_RADIO_MAX_DEVICES + 1]
+						 [REMAPPR_HUB_NODE_MEMBERS];
+	/** Valid entries in node_members[n]; written after the entries (release). */
+	uint8_t node_member_n[REMAPPR_RADIO_MAX_DEVICES + 1];
+#endif
 	struct remappr_hub_pending pending[REMAPPR_HUB_PENDING_MAX]; /**< RUCP §6 relay */
 	struct remappr_pair_dgl pairing;   /**< pipe-0 handshake in flight */
 	bool     pair_window;              /**< glue policy opens/closes (§17) */
@@ -587,8 +605,9 @@ int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
  */
 /**
  * A pipe whose node is secured (online, session up) and has a short-id but no
- * known UID yet, skipping the pipes in @p skip (bit n = pipe n): the next node
- * the dongle should ask for its identity. @return the pipe, or -1 for none.
+ * known UID yet, or coordinates a cluster (its member list is re-read), skipping
+ * the pipes in @p skip (bit n = pipe n): the next node the dongle should ask for
+ * its identity. @return the pipe, or -1 for none.
  */
 int remappr_hub_uid_wanted(const struct remappr_hub *hub, uint8_t skip);
 
@@ -604,6 +623,16 @@ int remappr_hub_set_node_uid(struct remappr_hub *hub, uint8_t pipe,
  */
 size_t remappr_hub_identity_nodes(const struct remappr_hub *hub,
 				  struct remappr_identity_node *out, size_t cap);
+
+#if REMAPPR_HUB_NODE_MEMBERS > 0
+/**
+ * Record what @p pipe's node said in its identity block @p block: whether it
+ * coordinates a cluster, and its members (node fields marked IDN_MEMBER).
+ * @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for an unbonded pipe or a bad block.
+ */
+int remappr_hub_set_node_members(struct remappr_hub *hub, uint8_t pipe,
+				 const uint8_t *block, size_t len);
+#endif
 
 #if REMAPPR_IDENTITY_NODES_MAX > 0
 /** The dongle's own GET_IDENTITY reply in flight: the inner response

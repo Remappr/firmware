@@ -1036,14 +1036,13 @@ document implements it:
   member's cluster short-id). The attached node forwards it as `PKT_RUCP_RELAY`.
 - Auth: the member's session is with the app (RUCP §6.2 step 4). A sealed inner
   frame is opened only by the member; the relay never sees plaintext.
-- **What a member accepts over the relay** (ruling Q13): read verbs in
-  plaintext; every state-changing verb only sealed, whatever the image's dev
-  auth setting. A wired peer can therefore read a member but cannot change it
-  without the app's session. The client already sends relayed sealed calls at
-  their real length and re-handshakes on `ERR_AUTH` (client #127). Ruling
-  2026-11-19: this stays strict on dev boards with auth off, so over the relay a
-  dev member only reads; `remappr_control_dispatch_universal_cluster` refuses a
-  plaintext verb the manifest marks mutating, and an unlisted verb fails closed.
+- **What a member accepts over the relay** (ruling Q13, amended 2026-12-16):
+  reads in plaintext; a write as on the member's own USB. With its control
+  auth on (release images) a write must come sealed with the app's session
+  with the member, so a wired peer can read a member but cannot change it.
+  With auth off (dev images) a plaintext write is served, as on its USB: the
+  relay is no weaker than the cable. The 2026-11-19 strictness (sealed even
+  with auth off) is dropped so the app can edit members on dev boards.
 
 ### 7.4 Through the dongle: nested `0xE2` frames, dongle unchanged
 
@@ -2299,7 +2298,7 @@ The v0.1 open questions and the v0.2 additions, ruled by the user:
 | Q10 | Identity | One 64-bit hash of the hwinfo id everywhere | §9.4, §7.5 |
 | Q11 | Factory reset of one member | Leaves the cluster; wired rejoins, wireless re-pairs | §5.6 |
 | Q12 | Latency measurement | Firmware histograms and a logic-analyzer calibration | §11.1 |
-| Q13 | Relay security | Reads plaintext, every write sealed | §7.3 |
+| Q13 | Relay security | Reads plaintext; writes as on the member's USB (sealed when its auth is on; amended 2026-12-16) | §7.3 |
 | Q14 | Cross-member event order | TIME_SYNC capture stamps | §5.10 |
 | Q15 | Uplink failover | Hysteresis (default 200 ms) and release on every switch | §5.4 |
 | Q16 | Mouse/joystick boot path (2026-11-18) | Through `remappr_boot_run()` in D2, not D1: no dead role/module code before the single `main` | §3.3, §10 D2 |

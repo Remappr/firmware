@@ -594,13 +594,16 @@ static void host_control_in(const uint8_t *req, int n)
 /* Node UIDs for the identity report (usb-ids plan 12.6): the dongle asks each
  * secured node for its identity, one node at a time, and keeps the UID beside
  * the bond. A node that does not answer with one (older firmware) is asked
- * again after its link comes back, or after SELF_RETRY_MS. */
+ * again after its link comes back, or after SELF_RETRY_MS. A node that
+ * coordinates a cluster is asked each SELF_RETRY_MS, so the report keeps its
+ * member list current. */
 /* Replies match on (node, request_id): neither side sends while the other holds
  * this id to the same node (remappr_hub_pending_clash). */
 #define SELF_REQUEST_ID 0xFEU
 /* A node that gave no UID (older firmware, or a reply lost) is asked again
- * after this long, so an update behind a live link is still picked up. */
-#define SELF_RETRY_MS 30000U
+ * after this long, so an update behind a live link is still picked up; a
+ * coordinator too, so a member that joins shows within this long. */
+#define SELF_RETRY_MS 10000U
 
 static struct {
 	bool busy;          /* an ask is out */
@@ -677,7 +680,19 @@ void self_reply(const uint8_t *frame, size_t len, uint8_t pipe)
 		return; /* more fragments */
 	}
 	self_uid.busy = false;
-	if (r == 1 && remappr_hub_set_node_uid(&hub, pipe, uid) == REMAPPR_RP_OK) {
+	if (r != 1) {
+		return;
+	}
+#if REMAPPR_HUB_NODE_MEMBERS > 0
+	/* Inner response: cmd | seq | status | 0 | u16 len | identity block. */
+	(void)remappr_hub_set_node_members(&hub, pipe, &self_uid.rx.buf[6],
+					   self_uid.rx.len - 6U);
+#endif
+	const bool known = (hub.uid_known & BIT(pipe)) != 0U &&
+			   memcmp(hub.node_uid[pipe], uid, sizeof(uid)) == 0;
+
+	/* A coordinator is asked again each round: store its UID only once. */
+	if (!known && remappr_hub_set_node_uid(&hub, pipe, uid) == REMAPPR_RP_OK) {
 		if (remappr_dongle_bonds_store_uid(pipe, uid) != 0) {
 			LOG_WRN("Node UID on pipe %u not stored", pipe);
 		}

@@ -70,6 +70,7 @@ MIRRORS = {
     "ID_NODE_LEN": ("remappr_proto:ID_NODE_LEN", "identity:NODE_LEN"),
     "IDN_ONLINE": ("remappr_proto:ID_NODE_STATE_NAMES@online", "identity:NodeState.ONLINE"),
     "IDN_SECURED": ("remappr_proto:ID_NODE_STATE_NAMES@secured", "identity:NodeState.SECURED"),
+    "IDN_MEMBER": ("remappr_proto:ID_NODE_STATE_NAMES@member", "identity:NodeState.MEMBER"),
     "IDF_AUTH_REQUIRED": ("remappr_proto:ID_FLAG_NAMES@auth-required",
                           "identity:IdentityFlag.AUTH_REQUIRED"),
     "IDF_CONFIG_LOCKED": ("remappr_proto:ID_FLAG_NAMES@config-locked",

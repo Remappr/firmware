@@ -216,7 +216,7 @@ static const struct {
 	[REMAPPR_CLUSTER_SET_ID] = {h_set_id, true},
 	[REMAPPR_CLUSTER_SET_SIDE] = {h_set_side, true},
 	[REMAPPR_CLUSTER_SPLIT] = {h_split, true},
-	/* The relayed frame carries its own security (Q13), checked by the member. */
+	/* The relayed frame carries its own security, checked by the member. */
 	[REMAPPR_CLUSTER_RELAY] = {h_relay, false},
 	/* A read; its clear flag only zeroes diagnostics counters. */
 	[REMAPPR_CLUSTER_GET_LATENCY] = {h_latency, false},

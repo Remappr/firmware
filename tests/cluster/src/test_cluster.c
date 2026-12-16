@@ -18,6 +18,10 @@
 #include <remappr/control_contributor.h>
 #include <remappr/node_proto.h>
 #include <remappr/node_uid.h>
+#if IS_ENABLED(CONFIG_REMAPPR_IDENTITY)
+#include <remappr/identity.h>
+#include <remappr/role.h>
+#endif
 
 static struct remappr_control ctrl;
 #define OPS (ctrl.cluster_ops)
@@ -171,6 +175,35 @@ ZTEST(cluster, test_members_self_then_heard)
 	zassert_equal(total, 2);
 	zassert_equal(m[0].short_id, 6, "the other one stays");
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_IDENTITY) && REMAPPR_IDENTITY_NODES_MAX > 0
+/* The coordinator's identity report lists its members (not itself), so a host
+ * shows them without opening it; a member with no UID is left out. */
+ZTEST(cluster, test_identity_lists_members)
+{
+	struct remappr_identity_node n[REMAPPR_IDENTITY_NODES_MAX];
+	struct remappr_hello h;
+
+	zassert_equal(remappr_identity_nodes(n, ARRAY_SIZE(n)), 0U, "alone: none");
+
+	fill_member(&h, 0xA5); /* function bits 0x08: a pointer */
+	remappr_cluster_on_member(5, &h);
+	fill_member(&h, 0);
+	memset(h.uid, 0, sizeof(h.uid));
+	remappr_cluster_on_member(6, &h);
+
+	zassert_equal(remappr_identity_nodes(n, ARRAY_SIZE(n)), 1U, "no UID: not listed");
+	zassert_equal(n[0].uid[0], 0xA5);
+	zassert_equal(n[0].personality, REMAPPR_PERSONALITY_MOUSE_NODE);
+	zassert_equal(n[0].short_id, 5, "its relay address");
+	zassert_equal(n[0].state, BIT(REMAPPR_WIRE_IDN_ONLINE) | BIT(REMAPPR_WIRE_IDN_SECURED) |
+					  BIT(REMAPPR_WIRE_IDN_MEMBER));
+	zassert_equal(remappr_identity_nodes(n, 0), 0U, "respects cap");
+
+	remappr_cluster_on_member_left(5);
+	zassert_equal(remappr_identity_nodes(n, ARRAY_SIZE(n)), 0U, "left: gone");
+}
+#endif
 
 ZTEST(cluster, test_locked_build_id)
 {

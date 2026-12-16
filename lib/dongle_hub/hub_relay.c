@@ -497,7 +497,13 @@ int remappr_hub_uid_wanted(const struct remappr_hub *hub, uint8_t skip)
 	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST; p <= REMAPPR_RADIO_PIPE_LAST; p++) {
 		const struct remappr_hub_pipe *pp = &hub->pipe[p];
 
-		if (pp->bonded && (hub->uid_known & (uint8_t)(1U << p)) == 0U &&
+#if REMAPPR_HUB_NODE_MEMBERS > 0
+		const uint8_t ask = (uint8_t)(~hub->uid_known | hub->coord_pipes);
+#else
+		const uint8_t ask = (uint8_t)~hub->uid_known;
+#endif
+
+		if (pp->bonded && (ask & (uint8_t)(1U << p)) != 0U &&
 		    pp->short_id != 0U && pp->session_up &&
 		    node_online(hub, p) && (skip & (uint8_t)(1U << p)) == 0U) {
 			return p;
@@ -549,8 +555,70 @@ size_t remappr_hub_identity_nodes(const struct remappr_hub *hub,
 						  : 0U));
 		n++;
 	}
+#if REMAPPR_HUB_NODE_MEMBERS > 0
+	/* Then the members of each secured node: reachable only through it. */
+	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST; p <= REMAPPR_RADIO_PIPE_LAST && n < cap; p++) {
+		const struct remappr_hub_pipe *pp = &hub->pipe[p];
+
+		if (!pp->bonded || !pp->session_up || !node_online(hub, p)) {
+			continue;
+		}
+
+		const uint8_t m = __atomic_load_n(&hub->node_member_n[p], __ATOMIC_ACQUIRE);
+
+		for (uint8_t i = 0; i < m && n < cap; i++) {
+			out[n++] = hub->node_members[p][i];
+		}
+	}
+#endif
 	return n;
 }
+
+#if REMAPPR_HUB_NODE_MEMBERS > 0
+int remappr_hub_set_node_members(struct remappr_hub *hub, uint8_t pipe,
+				 const uint8_t *block, size_t len)
+{
+	struct remappr_identity_node got[REMAPPR_HUB_NODE_MEMBERS + REMAPPR_IDENTITY_NODES_MAX];
+	uint32_t flags;
+
+	if (hub == NULL || !hub_pipe_valid(pipe) || !hub->pipe[pipe].bonded) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	const int n = remappr_identity_read_nodes(block, len, &flags, got,
+						  sizeof(got) / sizeof(got[0]));
+
+	if (n < 0) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	struct remappr_identity_node keep[REMAPPR_HUB_NODE_MEMBERS];
+	uint8_t k = 0;
+
+	for (int i = 0; i < n && k < REMAPPR_HUB_NODE_MEMBERS; i++) {
+		if ((got[i].state & (1U << REMAPPR_WIRE_IDN_MEMBER)) != 0U) {
+			keep[k++] = got[i];
+		}
+	}
+	if ((flags & (1UL << REMAPPR_WIRE_IDF_COORDINATOR)) != 0U) {
+		hub->coord_pipes |= (uint8_t)(1U << pipe);
+	} else {
+		hub->coord_pipes &= (uint8_t)~(1U << pipe);
+	}
+	/* Rewritten only on a change: the report is built on another thread, and
+	 * the count goes to 0 first so it never pairs an old count with new
+	 * entries. shortcut: a report built mid-rewrite may miss a member once;
+	 * the host re-reads it every poll. */
+	if (k == hub->node_member_n[pipe] &&
+	    memcmp(keep, hub->node_members[pipe], k * sizeof(keep[0])) == 0) {
+		return REMAPPR_RP_OK;
+	}
+	__atomic_store_n(&hub->node_member_n[pipe], 0U, __ATOMIC_RELEASE);
+	memcpy(hub->node_members[pipe], keep, k * sizeof(keep[0]));
+	__atomic_store_n(&hub->node_member_n[pipe], k, __ATOMIC_RELEASE);
+	return REMAPPR_RP_OK;
+}
+#endif
 
 #if REMAPPR_IDENTITY_NODES_MAX > 0
 /* Inner response header: cmd | seq | status | reserved | u16 data_len LE. */
