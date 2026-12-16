@@ -102,7 +102,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install
-        run: pip install ruff==0.14.2 pytest cryptography pyelftools pyyaml intelhex
+        run: pip install ruff pytest cryptography pyelftools pyyaml intelhex
 
       - name: Lint
         run: ruff check tools/control_cli tools/behaviors tools/fwpkg tools/recipe tools/ci/coverage_check.py tools/ci/wire_mirror.py
