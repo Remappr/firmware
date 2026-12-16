@@ -38,6 +38,13 @@ def test_dongle_nodes():
     ]
 
 
+def test_dongle_node_short_id():
+    fields = (bytes((0x09, 12)) + bytes(range(1, 9)) + bytes((1, 0b11, 0x02, 0x01)))
+    got = parse_identity(block(fields))
+    assert got["nodes"] == [{"uid": bytes(range(1, 9)), "personality": 1,
+                             "state": {"online", "secured"}, "short_id": 0x0102}]
+
+
 def test_unknown_field_kept_by_number():
     got = parse_identity(block(bytes((0x01, 1, 1, 0x7E, 2, 9, 9))))
     assert got["personality"] == 1 and got[0x7E] == b"\x09\x09"

@@ -45,7 +45,7 @@ TS_IDENTITY = """
 export const IDENTITY_MAGIC = [0x52, 0x4d, 0x50, 0x52] as const // "RMPR"
 const HDR_LEN = 7
 const CRC_LEN = 2
-const NODE_LEN = 10
+const NODE_LEN = 12
 export const NodeState = {
     ONLINE: 0,
     SECURED: 1,

@@ -11,8 +11,8 @@
 #include <string.h>
 
 #if REMAPPR_IDENTITY_NODES_MAX > 0
-_Static_assert(REMAPPR_WIRE_ID_NODE_LEN == REMAPPR_IDENTITY_UID_MAX + 2U,
-	       "node field = uid | personality | state");
+_Static_assert(REMAPPR_WIRE_ID_NODE_LEN == REMAPPR_IDENTITY_UID_MAX + 4U,
+	       "node field = uid | personality | state | short_id");
 #endif
 
 struct writer {
@@ -109,6 +109,7 @@ int remappr_identity_encode(const struct remappr_identity *id, uint8_t *out, siz
 		memcpy(node, id->nodes[i].uid, REMAPPR_IDENTITY_UID_MAX);
 		node[REMAPPR_IDENTITY_UID_MAX] = id->nodes[i].personality;
 		node[REMAPPR_IDENTITY_UID_MAX + 1U] = id->nodes[i].state;
+		put_le(&node[REMAPPR_IDENTITY_UID_MAX + 2U], id->nodes[i].short_id, 2U);
 		put_field(&w, REMAPPR_WIRE_ID_NODE, node, sizeof(node));
 	}
 #endif
