@@ -49,6 +49,7 @@ const NODE_LEN = 12
 export const NodeState = {
     ONLINE: 0,
     SECURED: 1,
+    MEMBER: 2,
 } as const
 export const IdentityFlag = {
     AUTH_REQUIRED: 0,
