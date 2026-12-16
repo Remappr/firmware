@@ -90,6 +90,13 @@ void remappr_device_runtime_control_serve(enum remappr_device_runtime_transport 
 bool remappr_device_runtime_current(const uint8_t **req, size_t *len,
 				    remappr_device_runtime_send_fn *send);
 
+/**
+ * True while a control session is live and held by a transport other than
+ * @p from: a handshake from @p from would be refused (identity link-busy flag).
+ * Always false in an image without control auth.
+ */
+bool remappr_device_runtime_link_busy(enum remappr_device_runtime_transport from);
+
 #else /* an image without the control protocol has nothing to serve */
 
 static inline void remappr_device_runtime_control_attach(struct remappr_control *c, bool presence)
@@ -100,6 +107,12 @@ static inline void remappr_device_runtime_control_attach(struct remappr_control 
 
 static inline void remappr_device_runtime_control_poll(void)
 {
+}
+
+static inline bool remappr_device_runtime_link_busy(enum remappr_device_runtime_transport from)
+{
+	(void)from;
+	return false;
 }
 
 #endif /* CONFIG_REMAPPR_CONTROL */

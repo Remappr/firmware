@@ -1587,7 +1587,8 @@ static uint8_t h_personality_map(struct remappr_control *c, uint8_t *data,
 /* The identity block (docs/plans/usb-ids-plan.md §8.2) from the same sources as
  * GET_PERSONALITY_MAP and GET_SCHEMA_VERSION, so the two never disagree. Only
  * what this build has is sent. */
-int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap)
+int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap,
+			     bool link_busy)
 {
 	struct remappr_identity id = {
 		.personality = c->info.personality,
@@ -1613,6 +1614,9 @@ int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap
 #endif
 	if (c->info.role == REMAPPR_ROLE_DONGLE) {
 		id.flags |= 1U << REMAPPR_WIRE_IDF_RELAYS;
+	}
+	if (link_busy) {
+		id.flags |= 1U << REMAPPR_WIRE_IDF_LINK_BUSY;
 	}
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 	/* Mutating verbs need a sealed session the host has not opened yet. */
@@ -1652,7 +1656,7 @@ void remappr_control_set_identity_flags(struct remappr_control *c, uint32_t flag
 /* GET_IDENTITY: the identity block, as the USB Feature report carries it. */
 static uint8_t h_identity(struct remappr_control *c, uint8_t *data, size_t dcap, uint16_t *dlen)
 {
-	const int n = remappr_control_identity(c, data, dcap);
+	const int n = remappr_control_identity(c, data, dcap, c->link_busy);
 
 	if (n < 0) {
 		return REMAPPR_CTRL_ERR_ARG;
