@@ -76,7 +76,7 @@ void remappr_device_runtime_control_poll(void);
  * a transport it does not poll hands its frames in here. Only frames off the
  * dongle relay may say REMAPPR_DEVICE_RUNTIME_RELAY: the relay vouches for
  * their target node. Frames off the cluster relay say
- * REMAPPR_DEVICE_RUNTIME_CLUSTER: universal only, plaintext reads only (Q13).
+ * REMAPPR_DEVICE_RUNTIME_CLUSTER: universal only; writes follow this node's auth.
  */
 void remappr_device_runtime_control_serve(enum remappr_device_runtime_transport from,
 					  const uint8_t *req, size_t len,

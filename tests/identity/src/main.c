@@ -205,6 +205,40 @@ ZTEST(identity, test_uid_parse)
 
 	zassert_equal(remappr_identity_uid(buf, (size_t)n, uid), -EINVAL, "no uid");
 }
+
+ZTEST(identity, test_read_nodes)
+{
+	struct remappr_identity id = {
+		.personality = 1, .flags = BIT(REMAPPR_WIRE_IDF_COORDINATOR), .node_count = 2};
+	struct remappr_identity_node got[2];
+	uint32_t flags;
+
+	id.nodes[0] = (struct remappr_identity_node){
+		.uid = {1, 2, 3}, .personality = 1, .state = BIT(REMAPPR_WIRE_IDN_MEMBER),
+		.short_id = 0x0102};
+	id.nodes[1] = (struct remappr_identity_node){.uid = {4}, .personality = 2};
+	const int len = remappr_identity_encode(&id, buf, sizeof(buf));
+
+	zassert_equal(remappr_identity_read_nodes(buf, (size_t)len, &flags, got, 2), 2);
+	zassert_equal(flags, BIT(REMAPPR_WIRE_IDF_COORDINATOR));
+	zassert_mem_equal(got[0].uid, id.nodes[0].uid, REMAPPR_IDENTITY_UID_MAX);
+	zassert_equal(got[0].state, BIT(REMAPPR_WIRE_IDN_MEMBER));
+	zassert_equal(got[0].short_id, 0x0102);
+	zassert_equal(got[1].personality, 2);
+	zassert_equal(remappr_identity_read_nodes(buf, (size_t)len, &flags, got, 1), 1,
+		      "the rest skipped");
+	zassert_equal(remappr_identity_read_nodes(buf, (size_t)len, &flags, NULL, 0), 0);
+
+	buf[len - 1] ^= 1U;
+	zassert_equal(remappr_identity_read_nodes(buf, (size_t)len, &flags, got, 2), -EINVAL,
+		      "bad crc");
+
+	const struct remappr_identity none = {.personality = 1};
+	const int n = remappr_identity_encode(&none, buf, sizeof(buf));
+
+	zassert_equal(remappr_identity_read_nodes(buf, (size_t)n, &flags, got, 2), 0);
+	zassert_equal(flags, 0U, "no flags field");
+}
 #endif
 
 ZTEST_SUITE(identity, NULL, NULL, NULL, NULL, NULL);

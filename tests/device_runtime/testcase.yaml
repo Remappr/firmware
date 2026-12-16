@@ -10,7 +10,7 @@ tests:
     extra_args: EXTRA_CONF_FILE=auth.conf
     tags: control_auth crypto
   remappr.device_runtime.cluster:
-    # The cluster relay endpoint (universal device model §7.3, Q13).
+    # The cluster relay endpoint (universal device model §7.3).
     extra_configs:
       - CONFIG_REMAPPR_CONTROL_NS_CLUSTER=y
   remappr.device_runtime.cluster_auth:

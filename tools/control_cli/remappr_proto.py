@@ -61,7 +61,7 @@ ID_FIELD_NAMES = {0x01: "personality", 0x02: "flags", 0x03: "hw_caps", 0x04: "ui
 # short_id. The first dongle images send it without the short_id (10 bytes).
 ID_NODE_LEN = 12
 ID_NODE_MIN_LEN = 10
-ID_NODE_STATE_NAMES = {0: "online", 1: "secured"}
+ID_NODE_STATE_NAMES = {0: "online", 1: "secured", 2: "member"}
 ID_FLAG_NAMES = {0: "auth-required", 1: "config-locked", 2: "bootloader",
                  3: "safe-mode", 4: "factory-config", 5: "link-busy",
                  6: "coordinator", 7: "relays", 8: "dev-usb-ids"}

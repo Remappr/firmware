@@ -145,3 +145,15 @@ config REMAPPR_DONGLE_EVT_QUEUE_DEPTH
 	  already acknowledged a frame when it lands here, so a frame dropped
 	  for a full queue is not retransmitted by the node; size it for a
 	  burst from every bonded node during one host stall.
+
+config REMAPPR_DONGLE_HUB_NODE_MEMBERS
+	int "Cluster members listed per node"
+	depends on REMAPPR_DONGLE_HUB
+	default 2
+	range 0 8
+	help
+	  A node that coordinates a cluster lists its members in its identity
+	  block; the dongle reads it again each round and lists those members
+	  in its own identity report too, so a host shows them without opening
+	  anything (usb-ids plan 12.6). Room for this many per node; 0 lists
+	  none. Only built when the identity report lists nodes.

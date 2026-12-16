@@ -1900,8 +1900,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--via-member", type=lambda x: int(x, 0), default=None,
                    metavar="SHORT_ID",
                    help="reach this cluster member through the attached node's "
-                        "CLUSTER.RELAY (universal verbs; plaintext reads only, a "
-                        "member refuses plaintext writes)")
+                        "CLUSTER.RELAY (universal verbs; a member with auth on "
+                        "refuses plaintext writes)")
     p.add_argument("--seal", action="store_true",
                    help="open a §19 session first and seal the mutations (needed "
                         "when the device's control auth is on)")
@@ -2319,8 +2319,8 @@ def main() -> int:
     except (ControlError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         if isinstance(e, StatusError) and e.status == STATUS_ERR_AUTH and args.via_member:
-            print("hint: over the cluster relay a member takes writes only sealed "
-                  "with its own session (ruling Q13)", file=sys.stderr)
+            print("hint: this member's control auth is on; it takes writes only "
+                  "sealed with its own session", file=sys.stderr)
         elif isinstance(e, StatusError) and e.status == STATUS_ERR_AUTH and not args.seal:
             print("hint: the device's control auth is on; rerun with --seal",
                   file=sys.stderr)

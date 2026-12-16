@@ -16,12 +16,14 @@ config REMAPPR_IDENTITY
 config REMAPPR_IDENTITY_NODES
 	int "Nodes the identity block lists"
 	depends on REMAPPR_IDENTITY
-	default 7 if REMAPPR_DONGLE_HUB && REMAPPR_CONTROL_USB
+	default 14 if REMAPPR_DONGLE_HUB && REMAPPR_CONTROL_USB
+	default 4 if REMAPPR_CLUSTER
 	default 0
 	range 0 16
 	help
 	  Room for one node field (uid, personality, state) per node a
-	  relaying device has bonded, so a host lists a dongle's nodes from
-	  its identity report alone (usb-ids plan 12.6). The image provides
-	  remappr_identity_nodes(). 0 (every non-dongle image) builds none
-	  of it and keeps the report at its old size.
+	  relaying device reaches, so a host lists them from its identity
+	  report alone (usb-ids plan 12.6): a dongle's bonded nodes and their
+	  cluster members (7 + 7), a cluster coordinator's members. The image
+	  provides remappr_identity_nodes(). 0 builds none of it and keeps the
+	  report at its old size.

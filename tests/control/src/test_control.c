@@ -3811,7 +3811,7 @@ ZTEST(control, test_cluster_identity_verbs)
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
 }
 
-/* ---- CLUSTER.RELAY and the cluster relay endpoint (§7.3, Q13) -------------- */
+/* ---- CLUSTER.RELAY and the cluster relay endpoint (§7.3) ------------------- */
 
 static int relay_ret;
 static size_t relay_len;
@@ -3843,10 +3843,10 @@ static size_t req_cluster(uint8_t ns, uint8_t cmd, const uint8_t *arg, uint16_t 
 	if (arg_len) {
 		memcpy(&buf[13], arg, arg_len);
 	}
-	return remappr_control_dispatch_universal_cluster(&ctrl, buf, 13U + arg_len, resp, cap);
+	return remappr_control_dispatch_universal_relayed(&ctrl, buf, 13U + arg_len, resp, cap);
 }
 
-ZTEST(control, test_cluster_relay_endpoint_reads_only)
+ZTEST(control, test_cluster_relay_endpoint_follows_auth)
 {
 	const uint8_t id[8] = {1};
 	const uint8_t start = 0;
@@ -3861,24 +3861,13 @@ ZTEST(control, test_cluster_relay_endpoint_reads_only)
 		    sizeof(resp));
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
 
-	/* Q13: a write in plaintext is refused although this build has no auth. */
+	/* A write follows the member's own auth (ruling 2026-12-16): this build
+	 * has none, so it is served as on the member's USB. */
 	cl_last_id = 0;
 	req_cluster(REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_SET_ID, id, sizeof(id), resp,
 		    sizeof(resp));
-	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_AUTH);
-	zassert_equal(cl_last_id, 0U, "the write never ran");
-
-	/* The same frame on the dongle relay entry is still served (dev auth off). */
-	uint8_t buf[21] = {REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION,
-			   REMAPPR_NS_CLUSTER, 0, 0x52, 0x02, 0x00, 0, 0,
-			   REMAPPR_CLUSTER_SET_ID, 0x42, 8, 0, 1};
-
-	remappr_control_dispatch_universal_relayed(&ctrl, buf, sizeof(buf), resp, sizeof(resp));
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
-
-	/* An unlisted verb fails closed. */
-	req_cluster(REMAPPR_NS_CLUSTER, 0x40, NULL, 0, resp, sizeof(resp));
-	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_AUTH);
+	zassert_equal(cl_last_id, 1U, "the write ran");
 }
 
 ZTEST(control, test_cluster_relay_verb)

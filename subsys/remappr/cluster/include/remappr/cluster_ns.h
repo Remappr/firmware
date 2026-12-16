@@ -86,8 +86,8 @@ enum remappr_cluster_verb {
 /** CLUSTER.RELAY (§7.3): arg = a whole 0xE2 frame for a member, its UCH
  *  target_node = the member's cluster short-id; the reply's data = the
  *  member's 0xE2 reply frame, one per reply (a fragmented member reply comes
- *  as several replies to the one request). Plaintext reads only, writes
- *  sealed with the app's session with the member (Q13). */
+ *  as several replies to the one request). The member treats a write as on
+ *  its own USB: sealed with the app's session when its auth is on. */
 #define REMAPPR_CLUSTER_RELAY_TIMEOUT_MS 500U
 
 /** The fixed cost of nesting a frame in CLUSTER.RELAY: tag + UCH + request

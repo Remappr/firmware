@@ -126,13 +126,14 @@ int remappr_identity_encode(const struct remappr_identity *id, uint8_t *out, siz
 }
 
 #if REMAPPR_IDENTITY_NODES_MAX > 0
-int remappr_identity_uid(const uint8_t *block, size_t len,
-			 uint8_t uid[REMAPPR_IDENTITY_UID_MAX])
+/* The end of the fields of a valid block (magic, field length, CRC checked as a
+ * host checks them), or 0 when it is not one. */
+static size_t fields_end(const uint8_t *block, size_t len)
 {
-	if (block == NULL || uid == NULL || len < REMAPPR_WIRE_ID_HDR_LEN + REMAPPR_WIRE_ID_CRC_LEN ||
+	if (block == NULL || len < REMAPPR_WIRE_ID_HDR_LEN + REMAPPR_WIRE_ID_CRC_LEN ||
 	    block[0] != REMAPPR_WIRE_ID_MAGIC_0 || block[1] != REMAPPR_WIRE_ID_MAGIC_1 ||
 	    block[2] != REMAPPR_WIRE_ID_MAGIC_2 || block[3] != REMAPPR_WIRE_ID_MAGIC_3) {
-		return -EINVAL;
+		return 0;
 	}
 
 	const size_t end = REMAPPR_WIRE_ID_HDR_LEN + block[6];
@@ -140,19 +141,65 @@ int remappr_identity_uid(const uint8_t *block, size_t len,
 	if (end + REMAPPR_WIRE_ID_CRC_LEN > len ||
 	    remappr_crc16_ccitt(block, end) !=
 		    (uint16_t)(block[end] | ((uint16_t)block[end + 1U] << 8))) {
+		return 0;
+	}
+	for (size_t o = REMAPPR_WIRE_ID_HDR_LEN; o + 2U <= end; o += 2U + block[o + 1U]) {
+		if (o + 2U + block[o + 1U] > end) {
+			return 0;
+		}
+	}
+	return end;
+}
+
+int remappr_identity_uid(const uint8_t *block, size_t len,
+			 uint8_t uid[REMAPPR_IDENTITY_UID_MAX])
+{
+	const size_t end = fields_end(block, len);
+
+	if (end == 0U || uid == NULL) {
 		return -EINVAL;
 	}
 	for (size_t o = REMAPPR_WIRE_ID_HDR_LEN; o + 2U <= end; o += 2U + block[o + 1U]) {
 		const uint8_t n = block[o + 1U];
 
-		if (o + 2U + n > end) {
-			return -EINVAL;
-		}
 		if (block[o] == REMAPPR_WIRE_ID_UID && n > 0U && n <= REMAPPR_IDENTITY_UID_MAX) {
 			memcpy(uid, &block[o + 2U], n);
 			return n;
 		}
 	}
 	return -EINVAL;
+}
+
+int remappr_identity_read_nodes(const uint8_t *block, size_t len, uint32_t *flags,
+				struct remappr_identity_node *out, size_t cap)
+{
+	const size_t end = fields_end(block, len);
+	size_t n = 0;
+
+	if (end == 0U || flags == NULL || (out == NULL && cap > 0U)) {
+		return -EINVAL;
+	}
+	*flags = 0U;
+	for (size_t o = REMAPPR_WIRE_ID_HDR_LEN; o + 2U <= end; o += 2U + block[o + 1U]) {
+		const uint8_t *v = &block[o + 2U];
+		const uint8_t vlen = block[o + 1U];
+
+		if (block[o] == REMAPPR_WIRE_ID_FLAGS) {
+			for (size_t i = 0; i < vlen && i < 4U; i++) {
+				*flags |= (uint32_t)v[i] << (8U * i);
+			}
+		} else if (block[o] == REMAPPR_WIRE_ID_NODE &&
+			   vlen >= REMAPPR_IDENTITY_UID_MAX + 2U && n < cap) {
+			/* The first dongle images send no short_id (10 bytes). */
+			memcpy(out[n].uid, v, REMAPPR_IDENTITY_UID_MAX);
+			out[n].personality = v[REMAPPR_IDENTITY_UID_MAX];
+			out[n].state = v[REMAPPR_IDENTITY_UID_MAX + 1U];
+			out[n].short_id = vlen >= REMAPPR_WIRE_ID_NODE_LEN
+						  ? (uint16_t)(v[10] | ((uint16_t)v[11] << 8))
+						  : 0U;
+			n++;
+		}
+	}
+	return (int)n;
 }
 #endif

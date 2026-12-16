@@ -95,8 +95,19 @@ int remappr_identity_uid(const uint8_t *block, size_t len,
 			 uint8_t uid[REMAPPR_IDENTITY_UID_MAX]);
 
 /**
- * The nodes this relaying image has bonded, for its identity block. Provided by
- * the image (the dongle), called whenever the block is built.
+ * The flags and node fields of identity block @p block, checked like
+ * remappr_identity_uid checks it. *@p flags gets the flag bits (0 without the
+ * field); up to @p cap node fields go to @p out, the rest are skipped.
+ *
+ * @return node fields copied, or -EINVAL when the block is not valid.
+ */
+int remappr_identity_read_nodes(const uint8_t *block, size_t len, uint32_t *flags,
+				struct remappr_identity_node *out, size_t cap);
+
+/**
+ * The nodes this relaying image reaches, for its identity block: a dongle's
+ * bonded nodes (and their cluster members), a cluster coordinator's members.
+ * Provided by the image, called whenever the block is built.
  *
  * @return entries written to @p out, at most @p cap.
  */
