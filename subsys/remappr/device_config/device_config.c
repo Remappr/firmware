@@ -33,6 +33,7 @@
 #endif
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 #include <remappr/control_usb.h> /* identity Feature report (usb-ids-plan §8.2) */
+#include <remappr/device_runtime.h> /* identity link-busy flag */
 #endif
 
 LOG_MODULE_REGISTER(remappr_devcfg, CONFIG_REMAPPR_DEVICE_CONFIG_LOG_LEVEL);
@@ -356,7 +357,8 @@ int remappr_device_config_adopt(const uint8_t *blob, size_t len)
 /* The USB control interface's identity Feature report, from this image's core. */
 static int usb_identity(uint8_t *out, size_t cap)
 {
-	return remappr_control_identity(&control, out, cap);
+	return remappr_control_identity(&control, out, cap,
+					remappr_device_runtime_link_busy(REMAPPR_DEVICE_RUNTIME_USB));
 }
 #endif
 

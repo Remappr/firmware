@@ -209,6 +209,7 @@ static size_t dispatch(const uint8_t *req, size_t n, uint8_t *resp,
 	const bool is_handshake = remappr_ctrl_frame_is_handshake(req, n);
 	size_t rlen;
 
+	control->link_busy = remappr_device_runtime_link_busy(from);
 	if (remappr_ctrl_owner_guard_blocks(session_owner, owner_token,
 					    remappr_control_auth_active(&control_auth),
 					    is_handshake)) {
@@ -242,7 +243,20 @@ static size_t dispatch(const uint8_t *req, size_t n, uint8_t *resp,
 	return rlen;
 }
 
+bool remappr_device_runtime_link_busy(enum remappr_device_runtime_transport from)
+{
+	return from < REMAPPR_DEVICE_RUNTIME_TRANSPORTS &&
+	       remappr_ctrl_owner_guard_blocks(session_owner, &owner_tag[from],
+					       remappr_control_auth_active(&control_auth), true);
+}
+
 #else /* !CONFIG_REMAPPR_CONTROL_AUTH */
+
+bool remappr_device_runtime_link_busy(enum remappr_device_runtime_transport from)
+{
+	(void)from;
+	return false;
+}
 
 static size_t dispatch(const uint8_t *req, size_t n, uint8_t *resp,
 		       enum remappr_device_runtime_transport from)

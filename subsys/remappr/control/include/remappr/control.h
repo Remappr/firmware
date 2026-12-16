@@ -1182,6 +1182,10 @@ struct remappr_control {
 	/* Identity flags only the image knows (1 << REMAPPR_WIRE_IDF_*), set with
 	 * remappr_control_set_identity_flags(); the core adds its own. */
 	uint32_t                     identity_flags;
+	/* The request being dispatched comes from a transport other than the one
+	 * holding the live control session (GET_IDENTITY's link-busy flag). Set by
+	 * the dispatch glue on its own thread before each dispatch. */
+	bool                         link_busy;
 
 	/* Optional BLE profile-slot manager (§13). NULL until wired via
 	 * remappr_control_set_profiles(); profile commands then report ERR_CMD. */
@@ -1763,10 +1767,16 @@ bool remappr_ctrl_frame_is_handshake(const uint8_t *req, size_t n);
  *
  * The core sets the flags it knows (auth required, factory config, coordinator,
  * relays, dev USB IDs) plus those set with remappr_control_set_identity_flags().
+ * @p link_busy sets the link-busy flag: another transport than the reader's
+ * holds the single live control session.
+ *
+ * Config-locked and bootloader stay 0: firmware has no config lock, and a
+ * device in its bootloader does not run this image.
  *
  * @return the block length, or a negative errno from remappr_identity_encode().
  */
-int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap);
+int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap,
+			     bool link_busy);
 
 /** Identity flags only the image knows, e.g. safe mode (1 << REMAPPR_WIRE_IDF_*). */
 void remappr_control_set_identity_flags(struct remappr_control *c, uint32_t flags);
