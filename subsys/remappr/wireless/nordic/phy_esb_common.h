@@ -56,6 +56,7 @@ static inline int remappr_esb_apply_config(enum esb_mode mode,
 	config.mode = mode;
 	config.event_handler = event_handler;
 	config.selective_auto_ack = true;
+	config.tx_output_power = CONFIG_REMAPPR_ESB_TX_POWER_DBM;
 
 	esb_disable();
 
