@@ -373,8 +373,9 @@ def cmd_identity(ctrl: Control, short_id: int = 0) -> None:
     print(f"  hw_caps            : {', '.join(cap_names) if cap_names else '(none)'}")
     for node in ident.pop("nodes", []):
         state = ", ".join(sorted(node["state"])) or "offline"
+        sid = f" short_id 0x{node['short_id']:04x}" if "short_id" in node else ""
         print(f"  node               : {node['uid'].hex()} "
-              f"{PERSONALITY_NAMES.get(node['personality'], node['personality'])} ({state})")
+              f"{PERSONALITY_NAMES.get(node['personality'], node['personality'])} ({state}){sid}")
     for key, val in ident.items():
         shown = val.hex() if isinstance(val, bytes) else (hex(val) if isinstance(val, int) else val)
         print(f"  {key!s:<19}: {shown}")

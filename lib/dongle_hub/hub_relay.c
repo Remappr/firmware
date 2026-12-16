@@ -542,6 +542,7 @@ size_t remappr_hub_identity_nodes(const struct remappr_hub *hub,
 		memcpy(out[n].uid, hub->node_uid[p], REMAPPR_NODE_UID_LEN);
 		out[n].personality =
 			(uint8_t)remappr_personality_from_device_type(pp->device_type);
+		out[n].short_id = pp->short_id;
 		out[n].state = (uint8_t)((online ? 1U << REMAPPR_WIRE_IDN_ONLINE : 0U) |
 					 (online && pp->session_up
 						  ? 1U << REMAPPR_WIRE_IDN_SECURED

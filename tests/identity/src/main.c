@@ -148,21 +148,24 @@ ZTEST(identity, test_nodes)
 
 	id.nodes[0] = (struct remappr_identity_node){
 		.uid = {1, 2, 3, 4, 5, 6, 7, 8}, .personality = 1,
-		.state = BIT(REMAPPR_WIRE_IDN_ONLINE) | BIT(REMAPPR_WIRE_IDN_SECURED)};
+		.state = BIT(REMAPPR_WIRE_IDN_ONLINE) | BIT(REMAPPR_WIRE_IDN_SECURED),
+		.short_id = 0x0201};
 	id.nodes[1] = (struct remappr_identity_node){.uid = {9}, .personality = 2};
 
 	const int len = remappr_identity_encode(&id, buf, sizeof(buf));
 
-	/* personality, then one 10-byte node field per node, in order. */
-	zassert_equal(len, 7 + 3 + 2 * (2 + 10) + 2, "len %d", len);
+	/* personality, then one 12-byte node field per node, in order. */
+	zassert_equal(len, 7 + 3 + 2 * (2 + 12) + 2, "len %d", len);
 	zassert_equal(buf[10], REMAPPR_WIRE_ID_NODE);
 	zassert_equal(buf[11], REMAPPR_WIRE_ID_NODE_LEN);
 	zassert_mem_equal(&buf[12], id.nodes[0].uid, 8);
 	zassert_equal(buf[20], 1, "personality");
 	zassert_equal(buf[21], 0x03, "online + secured");
-	zassert_equal(buf[22], REMAPPR_WIRE_ID_NODE);
-	zassert_equal(buf[24], 9);
-	zassert_equal(buf[33], 0, "offline");
+	zassert_equal(buf[22], 0x01, "short_id LE");
+	zassert_equal(buf[23], 0x02);
+	zassert_equal(buf[24], REMAPPR_WIRE_ID_NODE);
+	zassert_equal(buf[26], 9);
+	zassert_equal(buf[35], 0, "offline");
 	assert_crc(buf, len);
 
 	/* Every node fits the declared report size. */

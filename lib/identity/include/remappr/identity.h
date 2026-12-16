@@ -53,6 +53,7 @@ struct remappr_identity_node {
 	uint8_t uid[REMAPPR_IDENTITY_UID_MAX];
 	uint8_t personality; /**< enum remappr_personality */
 	uint8_t state;       /**< 1 << REMAPPR_WIRE_IDN_* */
+	uint16_t short_id;   /**< its relay address (LIST_NODES short_id) */
 };
 
 /** What a device says about itself. Zero-initialise, then set what is known. */

@@ -67,9 +67,11 @@
 #define REMAPPR_WIRE_ID_BOARD           0x07U /* board id bytes                     */
 #define REMAPPR_WIRE_ID_CONFIG_VERSION  0x08U /* u32 LE active config_version       */
 /* One per node a relaying device (a dongle) has bonded, repeated:
- * uid[8] | u8 personality | u8 state (REMAPPR_WIRE_IDN_* bits). */
+ * uid[8] | u8 personality | u8 state (REMAPPR_WIRE_IDN_* bits) | u16 LE
+ * short_id (the node's relay address, as LIST_NODES gives it). Readers take
+ * the 10-byte form too: it is what the first dongle images send. */
 #define REMAPPR_WIRE_ID_NODE            0x09U
-#define REMAPPR_WIRE_ID_NODE_LEN        10U
+#define REMAPPR_WIRE_ID_NODE_LEN        12U
 
 /* Node state bits (REMAPPR_WIRE_ID_NODE). */
 #define REMAPPR_WIRE_IDN_ONLINE         0U    /* heard on the radio now              */
