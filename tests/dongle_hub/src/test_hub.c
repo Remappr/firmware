@@ -1270,6 +1270,24 @@ ZTEST(dongle_hub, test_relay_pending_map)
  * only on the final frame. Retiring on the first frame — the old behavior — dropped
  * fragments 2..N as unsolicited: why a relayed multi-frame read (GET_KEY_LAYOUT)
  * never completed over the dongle. */
+ZTEST(dongle_hub, test_relay_pending_clash)
+{
+	struct remappr_hub hub;
+
+	hub_init(&hub);
+	zassert_equal(remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_SELF, 7, 0xFE,
+					      0x00, 0),
+		      REMAPPR_RP_OK);
+	zassert_true(remappr_hub_pending_clash(&hub, REMAPPR_ORIGIN_USB, 7, 0xFE),
+		     "host id clashes with the dongle's own ask");
+	zassert_false(remappr_hub_pending_clash(&hub, REMAPPR_ORIGIN_SELF, 7, 0xFE),
+		      "own retransmit is a dedupe, not a clash");
+	zassert_false(remappr_hub_pending_clash(&hub, REMAPPR_ORIGIN_USB, 9, 0xFE),
+		      "other node");
+	zassert_false(remappr_hub_pending_clash(&hub, REMAPPR_ORIGIN_USB, 7, 0x10),
+		      "other id");
+}
+
 ZTEST(dongle_hub, test_relay_frag_chain_keeps_pending)
 {
 	struct remappr_hub hub;

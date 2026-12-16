@@ -492,6 +492,15 @@ int remappr_hub_pending_add(struct remappr_hub *hub, uint8_t origin,
 			    uint8_t ns, uint32_t now_ms);
 
 /**
+ * True iff a request to @p target_node with @p request_id from an origin OTHER
+ * than @p origin is in flight. Replies match on (node, request_id) only, so
+ * sending a second one would let either origin take the other's reply: check
+ * before transmitting and hold off. 0xFF (never tabled) never clashes. Pure.
+ */
+bool remappr_hub_pending_clash(const struct remappr_hub *hub, uint8_t origin,
+			       uint16_t target_node, uint8_t request_id);
+
+/**
  * Match an uplink reply @p frame (a 0xE2 RUCP frame received on @p pipe) to a
  * pending request and clear that slot. The (target_node) is derived from the
  * pipe's short-id and (request_id) from the frame's cleartext (outer) UCH.

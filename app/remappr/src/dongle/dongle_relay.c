@@ -522,6 +522,15 @@ static void relay_to_node(const uint8_t *req, int n,
 		return;
 	}
 
+	/* The dongle's own identity ask holds this (node, request_id): a second
+	 * request would steal or lose its reply. The host retries. */
+	if (remappr_hub_pending_clash(&hub, REMAPPR_ORIGIN_USB, d->target_node,
+				      d->request_id)) {
+		host_send_reply(d->ns, d->request_id, d->target_node, 0, 0,
+				REMAPPR_CTRL_ERR_STATE, NULL, 0);
+		return;
+	}
+
 	int act = remappr_hub_tx_control(&hub, d->pipe, req, (size_t)n, &out);
 
 	if (act != REMAPPR_HUB_ACT_TX) {
@@ -586,9 +595,8 @@ static void host_control_in(const uint8_t *req, int n)
  * secured node for its identity once, one node at a time, and keeps the UID
  * beside the bond. A node that does not answer with one (older firmware) is
  * asked again only after its link comes back. */
-/* shortcut: a host request to the same node reusing this request_id while the
- * ask is out can take its reply (host retries; the dongle asks again on the next
- * reconnect). Upgrade: an origin field the node echoes, if it ever matters. */
+/* Replies match on (node, request_id): neither side sends while the other holds
+ * this id to the same node (remappr_hub_pending_clash). */
 #define SELF_REQUEST_ID 0xFEU
 
 static struct {
@@ -617,9 +625,14 @@ static void self_uid_poll(uint32_t now)
 	if (pipe < 0) {
 		return;
 	}
+	const uint16_t node = hub.pipe[pipe].short_id;
+
+	if (remappr_hub_pending_clash(&hub, REMAPPR_ORIGIN_SELF, node,
+				      SELF_REQUEST_ID)) {
+		return; /* the host holds this id to the node: ask on a later poll */
+	}
 	self_uid.asked |= (uint8_t)BIT(pipe);
 
-	const uint16_t node = hub.pipe[pipe].short_id;
 	const uint8_t req[1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_REQ_HDR_LEN] = {
 		REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION, REMAPPR_NS_COMMON, 0U,
 		SELF_REQUEST_ID, (uint8_t)node, (uint8_t)(node >> 8), 0U, 0U,
