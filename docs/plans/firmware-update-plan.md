@@ -1157,7 +1157,10 @@ Ruled 2026-10-13:
   slot 0) on every reset and ignores `NO_VALIDATION`; every MCUboot swap or
   revert rewrites slot 0, so the stick stayed in the Nordic DFU after a
   `remappr-slot` update. The app links from 0x1000 and the stick updates over
-  `nordic-dfu` only (entered by software through the reset pin).
+  `nordic-dfu` only (entered by software through the reset pin). HIL
+  2026-12-16: one nordic-dfu install moved the stick off MCUboot (config v28
+  and both bonds kept); a second update, a 70 s soak and a replug all came back
+  to the app.
 - **D3 Wireless:** USB first; through the dongle in a later phase.
 - **D4 Signing key:** ECDSA P-256, one key per device type. In v0.3 "device
   type" is the image class, set by build config.
