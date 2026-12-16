@@ -451,6 +451,10 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 	if (actions & REMAPPR_HUB_ACT_BOND_STORE) {
 		int err = remappr_dongle_bonds_store(out->bond);
 
+		/* A new bond on the pipe: the UID kept for its old node is stale.
+		 * The hub cleared its copy; the node is asked again once secured. */
+		(void)remappr_dongle_bonds_delete_uid(out->bond->pipe);
+
 		if (err) {
 			LOG_ERR("Bond store failed (%d)", err);
 		} else {
@@ -476,16 +480,19 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 		/* RUCP §6 reply leg: a node answered a relayed request. Match it to
 		 * a pending entry (keyed on the pipe's short-id + the cleartext UCH
-		 * request_id) and forward the verbatim 0xE2 frame to the host. An
-		 * unsolicited/late reply has no pending entry and is dropped. */
+		 * request_id) and forward the verbatim 0xE2 frame to the host, or
+		 * keep it when the dongle asked itself. An unsolicited/late reply has
+		 * no pending entry and is dropped. */
 		uint8_t origin = REMAPPR_ORIGIN_USB;
 
 		if (remappr_hub_match_reply(&hub, out->ctrl, out->ctrl_len,
-					    out->ctrl_pipe, &origin) == REMAPPR_RP_OK) {
-			(void)remappr_control_usb_send(out->ctrl, out->ctrl_len);
-		} else {
+					    out->ctrl_pipe, &origin) != REMAPPR_RP_OK) {
 			LOG_DBG("Unsolicited control reply (%u B) from pipe %u dropped",
 				out->ctrl_len, out->ctrl_pipe);
+		} else if (origin == REMAPPR_ORIGIN_SELF) {
+			self_reply(out->ctrl, out->ctrl_len, out->ctrl_pipe);
+		} else {
+			(void)remappr_control_usb_send(out->ctrl, out->ctrl_len);
 		}
 #else
 		LOG_INF("Control fragment (%u B) from pipe %u dropped — no host transport",

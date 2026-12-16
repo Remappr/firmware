@@ -31,6 +31,9 @@
 #endif
 
 #include "joystick_app.h"
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+#include "engine/node_engine.h"
+#endif
 
 LOG_MODULE_REGISTER(remappr_joystick_cfg, LOG_LEVEL_INF);
 
@@ -178,7 +181,12 @@ static int check(const uint8_t *blob, size_t len)
 	int rc = remappr_config_check_shared(blob, len, &shared_rules);
 
 	rc = (rc != REMAPPR_CONFIG_OK) ? rc : remappr_config_decode_joystick(blob, len, &c);
-	return (rc != REMAPPR_CONFIG_OK) ? rc : binds_decode(blob, len, b, &n);
+	rc = (rc != REMAPPR_CONFIG_OK) ? rc : binds_decode(blob, len, b, &n);
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	/* The keymap, if the config has one (behavior-editing plan §1). */
+	rc = (rc != REMAPPR_CONFIG_OK) ? rc : node_engine_check(blob, len, b, n);
+#endif
+	return rc;
 }
 
 /* TBL_RADIO, the link settings of this joystick's own 2.4 GHz link (audit
@@ -223,6 +231,10 @@ static int apply(const uint8_t *blob, size_t len)
 	rc = (rc != REMAPPR_CONFIG_OK || blob == NULL) ? rc
 						       : binds_decode(blob, len, b, &n);
 	rc = (rc != REMAPPR_CONFIG_OK) ? rc : radio_decode(blob, len, &rs);
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	/* Before the new bindings: the engine releases what it holds. */
+	rc = (rc != REMAPPR_CONFIG_OK) ? rc : node_engine_apply(blob, len);
+#endif
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
@@ -371,6 +383,9 @@ static struct remappr_device_config_desc desc = {
 	},
 	.personality = REMAPPR_PERSONALITY_JOYSTICK_NODE,
 	.check = check,
+#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
+	.check_push = node_engine_check_push,
+#endif
 	.apply = apply,
 };
 static bool opened;
@@ -421,6 +436,10 @@ int joystick_config_init(void)
 
 	remappr_control_set_joystick_ops(remappr_device_config_control(),
 					 &joystick_ops, NULL);
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	/* The KEYBOARD keymap verbs over the buttons' keymap (plan §2). */
+	node_engine_control_wire(remappr_device_config_control());
+#endif
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
 	if (has_layout) {
 		remappr_control_set_input_ops(remappr_device_config_control(),

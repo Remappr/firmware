@@ -9,7 +9,8 @@
  * is declared here with a `kmd_` prefix so the generic decode_* names do not
  * leak into the firmware's global symbol namespace (the radio_link/behavior
  * split idiom). No file-scope state anywhere — every decoder writes into the
- * caller-owned remappr_config_pools.
+ * caller-owned remappr_config_pools; a NULL backing array (check-only decode,
+ * remappr_config_check_keymap) means check the bounds and write nothing.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
@@ -24,13 +25,14 @@
 #define TBL_VERSION_SUPPORTED 1U
 
 /* ---- per-table decoders (decode_<table>.c) -------------------------------- */
+int kmd_decode_alt_repeat(const uint8_t *buf, size_t len, struct remappr_keymap *km);
 int kmd_decode_macros(const uint8_t *buf, size_t len,
 		      const struct remappr_config_pools *pools,
 		      uint16_t *out_count);
 int kmd_decode_combos(const uint8_t *buf, size_t len,
 		      const struct remappr_config_pools *pools,
 		      uint16_t num_behaviors, uint16_t num_positions,
-		      uint8_t *out_count);
+		      const bool *direct, uint8_t *out_count);
 int kmd_decode_conditionals(const uint8_t *buf, size_t len,
 			    const struct remappr_config_pools *pools,
 			    uint16_t num_layers, uint8_t *out_count);

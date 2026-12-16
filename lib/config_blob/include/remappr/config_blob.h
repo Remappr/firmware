@@ -84,6 +84,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_POWER = 30, /* idle / sleep / off timeouts (sleep-wake design) */
 	REMAPPR_TBL_DISPLAY = 31, /* what each display shows (display part design §3) */
 	REMAPPR_TBL_SLIDER = 32, /* what each slider does, per layer (slider part design §4b) */
+	REMAPPR_TBL_ALT_REPEAT = 33, /* v1: u16 count followed by count pairs of u8 usages */
 };
 
 /*
@@ -268,6 +269,32 @@ struct remappr_config_pools {
 int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 				 const struct remappr_config_pools *pools,
 				 struct remappr_keymap *out_km);
+
+/**
+ * Check a blob's keymap tables as remappr_config_decode_keymap would decode
+ * them at @p pools' capacities, without writing any pool or keymap (only the
+ * `_cap` fields of @p pools are read). For a host push, before activation:
+ * also refuses more combos than the engine tracks (REMAPPR_BEHAVIOR_COMBO_MAX)
+ * or more than 32 conditionals (the engine's u32 active mask), which a stored
+ * config may still carry and the engine ignores.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_check_keymap(const uint8_t *buf, size_t len,
+				const struct remappr_config_pools *pools);
+
+/** Optional geometry and combo exclusions for layered button maps. A non-NULL
+ * direct array has max_positions entries, set for direct-action buttons. */
+struct remappr_input_bounds {
+	uint16_t max_positions;
+	uint8_t max_layers;
+	const bool *direct;
+};
+
+/** Check a candidate without borrowing the running engine's decode storage. */
+int remappr_config_check_input_keymap(const uint8_t *buf, size_t len,
+				      const struct remappr_config_pools *pools,
+				      const struct remappr_input_bounds *bounds);
 
 /**
  * Encode a live keymap back into an RMBC blob (inverse of decode_keymap): emits

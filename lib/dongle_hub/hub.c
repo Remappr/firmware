@@ -121,6 +121,10 @@ int remappr_hub_init(struct remappr_hub *hub,
 		pp->short_id = b->short_id; /* RUCP §6 relay address (0 = unassigned) */
 		memcpy(pp->ltk, b->ltk, REMAPPR_RADIO_LTK_LEN);
 		memcpy(pp->device_id, b->device_id, REMAPPR_PAIR_DEVICE_ID_LEN);
+		if (b->uid_known) {
+			memcpy(hub->node_uid[b->pipe], b->uid, REMAPPR_NODE_UID_LEN);
+			hub->uid_known |= (uint8_t)(1U << b->pipe);
+		}
 	}
 
 	/* §6.4: zero-init left every ctrl_owner == 0 == REMAPPR_ORIGIN_USB (a valid
@@ -593,6 +597,11 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe)
 	remappr_failsafe_clear(&hub->failsafe, pipe);
 	/* Zeroizing wipe: the pipe carries the LTK. */
 	remappr_crypto_zeroize(pp, sizeof(*pp));
+	__atomic_and_fetch(&hub->uid_known, (uint8_t)~(1U << pipe), __ATOMIC_RELEASE);
+#if REMAPPR_HUB_NODE_MEMBERS > 0
+	__atomic_store_n(&hub->node_member_n[pipe], 0U, __ATOMIC_RELEASE);
+	hub->coord_pipes &= (uint8_t)~(1U << pipe);
+#endif
 	pp->ctrl_owner = REMAPPR_ORIGIN_NONE; /* the wipe left it 0 == USB; §6.4 */
 	return REMAPPR_RP_OK;
 }

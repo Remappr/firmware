@@ -26,6 +26,42 @@
 
 ---
 
+## Behavior editing in 0.1.1
+
+The historical inventory below predates per-image discovery. Use
+`GET_BEHAVIORS` for the installed behavior IDs and required outputs, and
+`GET_TABLE_LIMITS` for the pools and format versions available to this node.
+Older readers skip unknown tables. A successful upload alone does not prove
+that a device implements an editor's output.
+
+### Alternate repeat (table 33, version 1)
+
+The payload is a little-endian u16 count followed by exactly that many pairs
+of u8 keyboard usages. Every usage must be nonzero and occur only once in the
+whole table. Either member of a pair selects its partner. A usage with no
+partner emits nothing. The engine retains the modifiers of the last key.
+
+| Payload in hex | Result |
+|---|---|
+| Table omitted | Factory pairs for arrows, Page Up/Down, Home/End and Backspace/Delete |
+| `00 00` | Explicitly disable all pairs |
+| `01 00 04 05` | A selects B and B selects A, replacing all factory pairs |
+| `02 00 04 05 06 04` | Invalid because A has two partners |
+
+A build with `CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS=0` keeps the
+factory-only behavior. Do not send table 33 to such an image, even empty.
+Reset to defaults by omitting the table. A custom list consumes two bytes per
+pair plus the count and ordinary table framing.
+
+### Client definition directory (table 34, version 1)
+
+Reserve table 34 for ordered client metadata that associates stable definition
+IDs with lowered records. The engine uses ordinary behavior, sub-behavior and
+macro records. It never executes the directory. Keep private macro steps and
+cluster secrets out of metadata because it is readable. Include the directory
+in the configuration byte budget. An editor that does not understand the
+directory version cannot safely rewrite referenced indices.
+
 ## 1. Purpose & how to use this doc
 
 This is the one document you open to answer: *"What can the firmware actually be configured to do, and what does the app have to produce to do it?"*
@@ -61,7 +97,7 @@ This is the one document you open to answer: *"What can the firmware actually be
   │                     RMBC binary blob  (20B header + LE TLV tables + CRC32)   │
   └───────────────────────────────────────────┬────────────────────────────────┘
                                                │  control transport (§18/§19)
-                       USB vendor-HID (0xFF00) │  or BLE GATT
+                       USB vendor-HID (0xFF52) │  or BLE GATT
                        sealed envelope (§19)    ▼
   ┌────────────────────────────────────────────────────────────────────────────┐
   │  FIRMWARE (this repo)                                                        │
@@ -168,7 +204,10 @@ Reads + the handshake are **plaintext**; **every mutating verb** (and any unknow
 - **Rebind requires physical presence only** (safe-boot button at power-on opens a window, `CONFIG_REMAPPR_CONTROL_BIND_WINDOW_MS` default 30000) — there is no remote rebind.
 
 ### 4.4 Transport bindings
-- **USB vendor-HID:** usage page `0xFF00`, 64B IN + 64B OUT report, no report id, report-id-0 prefix byte on write. VID `0x1209`, PID per-product (keyboard `0x0001`). Driverless (hidraw/WebHID). HW-PROVEN end-to-end on STM32U5A5 (memory hil-control-auth-stm32).
+- **USB vendor-HID:** usage pair `0xFF52:0x52`, 64B IN + 64B OUT report, no report id, report-id-0 prefix byte on write. Driverless (hidraw/WebHID). HW-PROVEN end-to-end on STM32U5A5 (memory hil-control-auth-stm32) on the earlier `0xFF00` page.
+  - **Identity Feature report** (no report id, read only): `"RMPR"` | proto major | proto minor | fields length | type-length-value fields | CRC-16/Kermit (`lib/identity`, `wire_constants.h` `REMAPPR_WIRE_ID_*`). Hosts find a device by the usage pair plus a valid identity, on any VID, and write nothing before that.
+  - **Dongle nodes:** a dongle (`CONFIG_REMAPPR_IDENTITY_NODES`, 7 by default on dongle images, 0 elsewhere) repeats field `0x09` once per bonded node whose UID it knows: uid (8 B) | personality | state (bit 0 online, bit 1 secured). The dongle reads each node's UID itself with a relayed `GET_IDENTITY` once the node is secured, and keeps it beside the bond. A dongle's report is up to 140 B, so hosts read up to 256 B (usb-ids plan §12.6).
+  - **VID/PID** belong to the board maker; `0x1209` with per-kind PIDs are dev defaults. Beta images on the legacy `0xFF00:0x01` interface are accepted on VID `0x1209` only, until beta exit.
 - **BLE GATT:** svc `52454d50-5200-4354-4c00-000000000001`; control char `…0002` (Write+WriteNoRsp+Notify, WRITE_ENCRYPT); event char `…0003` (Notify). Needs ATT MTU ≥ 67. Code-complete + hardened; **HIL pending**.
 
 ### 4.5 Transport GAPs
@@ -432,7 +471,7 @@ Almost entirely **build-time** today.
 | pairing model (TOFU, button-gated) | informational | done | physical SW1 press at dongle; app cannot trigger pairing over the wire |
 | max_bonded_devices | informational | done | 7 (pipes 1..7) |
 | TDMA grid / channel hop / keepalive / MIC sizes / proto version | informational | done | frozen wire constants; not app-config |
-| USB VID/PID | build-time | done | dongle PID 0x0002, node 0x0001, VID 0x1209 |
+| USB VID/PID | build-time | done | dev defaults VID 0x1209, node PID 0x0001, dongle 0x0002; hosts discover without them |
 | **report-rate ceiling** | runtime-blob (planned) | **gap** | the one app-facing radio constraint: clamp desired rate to **min(USB-cap, radio-cap)** — nRF52840 USB-FS = 1000 Hz hard cap; HS-USB MCU up to 8000 Hz; 2 Mbps ESB ~1-2 kHz |
 
 ---

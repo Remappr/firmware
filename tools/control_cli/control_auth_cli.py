@@ -23,8 +23,8 @@ import sys
 
 from make_cluster_blob import BH_KEY, HEADER_LEN, TABLE_HDR_LEN, BlobBuilder
 from remappr_link import (
-    CMD_CONTROL_AUTH_BEGIN,
     AUTH_PUB_LEN,
+    CMD_CONTROL_AUTH_BEGIN,
     WANT_NODE,
     Link,
     Session,
@@ -39,7 +39,6 @@ from remappr_proto import (
     CMD_VALIDATE_CONFIG,
     CMD_WRITE_CONFIG_BEGIN,
     CMD_WRITE_CONFIG_CHUNK,
-    REMAPPR_VID,
     ControlError,
     parse_device_info,
 )
@@ -223,7 +222,7 @@ def main():
     ap.add_argument("--hidraw", help="force a /dev/hidrawN control interface")
     args = ap.parse_args()
     try:
-        with open_link(WANT_NODE, REMAPPR_VID, args.pid, args.hidraw) as link:
+        with open_link(WANT_NODE, None, args.pid, args.hidraw) as link:
             run(link, args)
     except (ControlError, OSError) as e:
         sys.exit(f"error: {e}")

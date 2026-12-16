@@ -13,6 +13,10 @@
 #include <remappr/function.h>
 #include <remappr/control.h>
 #include <remappr/config_blob.h> /* §17 private-macro redaction on read-back */
+#include "control_preserve.h"
+#if defined(CONFIG_REMAPPR_CONTROL_PRESERVE)
+#include <remappr/config_preserve.h> /* header CRC of a redacted read-back */
+#endif
 #include <remappr/link_profile.h> /* §8 N6: firmware-owned knob-range limits export */
 #include <remappr/byte_order.h>
 #include <remappr/node_uid.h> /* GET_PERSONALITY_MAP uid tail (§3.4) */
@@ -20,6 +24,13 @@
 #include <remappr/cluster.h>
 #endif
 #include <remappr/hid_report.h> /* REMAPPR_KBD_USAGE_MAX behind REMAPPR_FEAT_KBD_EXT */
+#if IS_ENABLED(CONFIG_REMAPPR_IDENTITY)
+#include <remappr/identity.h>
+#include <remappr/role.h> /* identity RELAYS flag on a dongle */
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_IDENTITY) && IS_ENABLED(CONFIG_REMAPPR_NODE_BUS)
+#include <remappr/node_bus.h> /* identity COORDINATOR flag */
+#endif
 
 #include <string.h>
 
@@ -82,6 +93,9 @@ void remappr_control_init(struct remappr_control *c,
 	c->store = store;
 	c->activate = activate;
 	c->activate_user = activate_user;
+	if (store != NULL) {
+		ctrl_preserve_attach(store);
+	}
 }
 
 void remappr_control_set_profiles(struct remappr_control *c,
@@ -301,8 +315,12 @@ static uint8_t h_commit(struct remappr_control *c)
 	int rc = remappr_config_store_commit(c->store);
 
 	if (rc != REMAPPR_STORE_OK) {
-		return store_status(rc);
+		uint8_t st = ctrl_preserve_status(store_status(rc));
+
+		ctrl_preserve_commit_failed(c->store);
+		return st;
 	}
+	ctrl_preserve_end();
 	if (c->activate != NULL) {
 		const uint8_t *buf;
 		size_t len;
@@ -354,6 +372,10 @@ static uint8_t h_read_chunk(struct remappr_control *c, const uint8_t *arg,
 	 * key authenticates election/roster messages — a host that could read it
 	 * could forge them. The table header stays, only the key bytes go. */
 	remappr_config_redact_cluster_psk(buf, len, off, data, n);
+#if defined(CONFIG_REMAPPR_CONTROL_PRESERVE)
+	/* The real CRC is linear in the secret bits; show the redacted view's. */
+	remappr_config_redact_header_crc(buf, len, off, data, n);
+#endif
 	*dlen = n;
 	return REMAPPR_CTRL_OK;
 }
@@ -969,6 +991,27 @@ static uint8_t h_behaviors(struct remappr_control *c, const uint8_t *arg,
 #endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_NS_KEYMAP)
+/* GET_TABLE_LIMITS / GET_OP_SUPPORT: one page from record arg u16 (default 0). */
+static uint8_t h_kbd_paged(int (*fn)(void *, uint16_t, uint8_t *, size_t), void *user,
+			   const uint8_t *arg, uint16_t arg_len, uint8_t *data,
+			   size_t dcap, uint16_t *dlen, bool frag_ok)
+{
+	if (fn == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+
+	const uint16_t start = (arg_len >= 2U) ? rd_u16(arg) : 0U;
+	const int n = fn(user, start, data, layout_read_budget(dcap, frag_ok));
+
+	if (n < 0) {
+		return REMAPPR_CTRL_ERR_ARG; /* buffer too small for one record */
+	}
+	*dlen = (uint16_t)n;
+	return REMAPPR_CTRL_OK;
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_CONTROL_NS_KEYMAP)
 /* GET_KEYMAP_BOUNDS (§5.4): the layer capacity, defined-layer count and position
  * count, so the app knows how many layers it may fill within the compiled
  * budget. Served only when keymap ops with a bounds fn are wired. */
@@ -1134,6 +1177,9 @@ static bool cmd_open_plaintext(uint8_t cmd)
 	case REMAPPR_CMD_GET_SCHEMA_VERSION:
 	case REMAPPR_CMD_GET_CAPABILITIES:
 	case REMAPPR_CMD_READ_CONFIG_CHUNK:
+#if defined(CONFIG_REMAPPR_CONTROL_PRESERVE)
+	case REMAPPR_CMD_GET_CONFIG_REVISION: /* open read; the rest stay sealed */
+#endif
 	case REMAPPR_CMD_GET_PROFILE_STATUS:
 	case REMAPPR_CMD_GET_LAYER_STATE:
 	case REMAPPR_CMD_GET_UNICODE_MODE: /* open read; SET stays sealed */
@@ -1449,6 +1495,9 @@ static uint16_t ns_verb_mask(uint8_t ns)
 				  (1u << REMAPPR_CMD_SUBSCRIBE_EVENTS) |
 				  (1u << REMAPPR_CMD_UNSUBSCRIBE) |
 				  (1u << REMAPPR_CMD_GET_LINK_LIMITS) |
+				  (IS_ENABLED(CONFIG_REMAPPR_IDENTITY)
+					   ? (1u << REMAPPR_CMD_GET_IDENTITY)
+					   : 0u) |
 				  (IS_ENABLED(CONFIG_REMAPPR_BOOTLOADER)
 					   ? ((1u << REMAPPR_CMD_FW_GET_INFO) |
 					      (1u << REMAPPR_CMD_ENTER_BOOTLOADER))
@@ -1533,6 +1582,89 @@ static uint8_t h_personality_map(struct remappr_control *c, uint8_t *data,
 	*dlen = (uint16_t)o;
 	return REMAPPR_CTRL_OK;
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_IDENTITY)
+/* The identity block (docs/plans/usb-ids-plan.md §8.2) from the same sources as
+ * GET_PERSONALITY_MAP and GET_SCHEMA_VERSION, so the two never disagree. Only
+ * what this build has is sent. */
+int remappr_control_identity(struct remappr_control *c, uint8_t *out, size_t cap,
+			     bool link_busy)
+{
+	struct remappr_identity id = {
+		.personality = c->info.personality,
+		.flags = c->identity_flags,
+		.hw_caps = c->info.hw_caps,
+		.has_fw_version = true,
+		.fw_version = {c->info.fw_major, c->info.fw_minor, c->info.fw_patch, 0U},
+	};
+
+	if (remappr_node_uid(id.uid) == 0) {
+		id.uid_len = REMAPPR_NODE_UID_LEN;
+	}
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	id.cluster_id = remappr_cluster_id_get();
+	id.has_cluster = (id.cluster_id != 0U);
+	/* Same test the cluster uses for its own coordinator claim. */
+	if (remappr_node_bus_is_main()) {
+		id.flags |= 1U << REMAPPR_WIRE_IDF_COORDINATOR;
+	}
+	if (remappr_cluster_member_count() > 0U) {
+		id.flags |= 1U << REMAPPR_WIRE_IDF_RELAYS;
+	}
+#endif
+	if (c->info.role == REMAPPR_ROLE_DONGLE) {
+		id.flags |= 1U << REMAPPR_WIRE_IDF_RELAYS;
+	}
+	if (link_busy) {
+		id.flags |= 1U << REMAPPR_WIRE_IDF_LINK_BUSY;
+	}
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	/* Mutating verbs need a sealed session the host has not opened yet. */
+	if (c->auth != NULL && !remappr_control_auth_established(c->auth)) {
+		id.flags |= 1U << REMAPPR_WIRE_IDF_AUTH_REQUIRED;
+	}
+#endif
+	if (c->store != NULL && remappr_config_store_has_active(c->store)) {
+		const uint8_t *buf;
+		size_t len;
+
+		if (remappr_config_store_active(c->store, &buf, &len) == REMAPPR_STORE_OK &&
+		    len >= 12U) {
+			id.has_config_version = true;
+			id.config_version = rd_u32(&buf[8]); /* header config_version */
+		}
+	} else {
+		id.flags |= 1U << REMAPPR_WIRE_IDF_FACTORY_CONFIG;
+	}
+#if defined(CONFIG_REMAPPR_USBD_VID) && (CONFIG_REMAPPR_USBD_VID == 0x1209)
+	/* Still on the pid.codes development VID (usb-ids-plan §3 step 3). */
+	id.flags |= 1U << REMAPPR_WIRE_IDF_DEV_USB_IDS;
+#endif
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+	/* A relaying image lists its nodes, so a host can show them without
+	 * opening it (usb-ids plan 12.6). */
+	id.node_count = (uint8_t)remappr_identity_nodes(id.nodes, REMAPPR_IDENTITY_NODES_MAX);
+#endif
+	return remappr_identity_encode(&id, out, cap);
+}
+
+void remappr_control_set_identity_flags(struct remappr_control *c, uint32_t flags)
+{
+	c->identity_flags = flags;
+}
+
+/* GET_IDENTITY: the identity block, as the USB Feature report carries it. */
+static uint8_t h_identity(struct remappr_control *c, uint8_t *data, size_t dcap, uint16_t *dlen)
+{
+	const int n = remappr_control_identity(c, data, dcap, c->link_busy);
+
+	if (n < 0) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	*dlen = (uint16_t)n;
+	return REMAPPR_CTRL_OK;
+}
+#endif /* CONFIG_REMAPPR_IDENTITY */
 
 /* Append one verb record [u8 verb][u8 flags][u16 min_arg]; false on overflow. */
 static bool man_verb(uint8_t *buf, size_t cap, size_t *off, uint8_t verb,
@@ -1659,6 +1791,9 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		MV(REMAPPR_CMD_GET_MANIFEST, 0, 0);
 		MV(REMAPPR_CMD_GET_LIMITS, 0, 0);
 		MV(REMAPPR_CMD_GET_LINK_LIMITS, 0, 0);
+#if defined(CONFIG_REMAPPR_IDENTITY)
+		MV(REMAPPR_CMD_GET_IDENTITY, 0, 0);
+#endif
 #if defined(CONFIG_REMAPPR_BOOTLOADER)
 		MV(REMAPPR_CMD_FW_GET_INFO, 0, 2);
 		MV(REMAPPR_CMD_ENTER_BOOTLOADER, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
@@ -1681,6 +1816,14 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		MV(REMAPPR_CMD_READ_CONFIG_CHUNK, 0, 6);
 		MV(REMAPPR_CMD_QUERY_STAGE_OFFSET, 0, 0);
 		MV(REMAPPR_CMD_GET_CONFIG_METADATA, 0, 1);
+#if defined(CONFIG_REMAPPR_CONTROL_PRESERVE)
+		MV(REMAPPR_CMD_GET_CONFIG_REVISION, 0, 0);
+		MV(REMAPPR_CMD_WRITE_CONFIG_BEGIN_GUARDED,
+		   REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 8);
+		MV(REMAPPR_CMD_PRESERVE_ADD, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 10);
+		MV(REMAPPR_CMD_PRESERVE_MAP, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 4);
+		MV(REMAPPR_CMD_GET_PRIVATE_CALLS, REMAPPR_VFLAG_SEAL, 2);
+#endif
 #if defined(CONFIG_REMAPPR_CONTROL_NS_UNPAIR)
 		if (c->unpair != NULL) {
 			MV(REMAPPR_CMD_UNPAIR_RADIO,
@@ -1738,6 +1881,12 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		}
 		if (c->keymap_ops != NULL && c->keymap_ops->behaviors != NULL) {
 			MV(REMAPPR_CMD_GET_BEHAVIORS, 0, 0);
+		}
+		if (c->keymap_ops != NULL && c->keymap_ops->table_limits != NULL) {
+			MV(REMAPPR_CMD_GET_TABLE_LIMITS, 0, 0);
+		}
+		if (c->keymap_ops != NULL && c->keymap_ops->op_support != NULL) {
+			MV(REMAPPR_CMD_GET_OP_SUPPORT, 0, 0);
 		}
 #endif
 #if defined(CONFIG_REMAPPR_CONTROL_NS_UNICODE)
@@ -2138,22 +2287,41 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 		}
 		break;
 	case REMAPPR_CMD_WRITE_CONFIG_BEGIN:
+		ctrl_preserve_end();
 		status = store_status(remappr_config_store_stage_begin(c->store));
 		break;
 	case REMAPPR_CMD_WRITE_CONFIG_CHUNK:
-		status = store_status(
-			remappr_config_store_stage_write(c->store, arg, arg_len));
+		status = ctrl_preserve_status(store_status(
+			ctrl_preserve_write(c->store, arg, arg_len)));
 		break;
 	case REMAPPR_CMD_VALIDATE_CONFIG:
-		status = store_status(
-			remappr_config_store_validate_staged(c->store));
+		status = ctrl_preserve_status(store_status(
+			remappr_config_store_validate_staged(c->store)));
 		break;
 	case REMAPPR_CMD_COMMIT_CONFIG:
 		status = h_commit(c);
 		break;
 	case REMAPPR_CMD_ROLLBACK_CONFIG:
+		ctrl_preserve_end();
 		status = store_status(remappr_config_store_rollback(c->store));
 		break;
+#if defined(CONFIG_REMAPPR_CONTROL_PRESERVE)
+	case REMAPPR_CMD_GET_CONFIG_REVISION:
+		status = ctrl_preserve_revision(c->store, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_WRITE_CONFIG_BEGIN_GUARDED:
+		status = ctrl_preserve_begin(c->store, arg, arg_len);
+		break;
+	case REMAPPR_CMD_PRESERVE_ADD:
+		status = ctrl_preserve_add(c->store, arg, arg_len);
+		break;
+	case REMAPPR_CMD_PRESERVE_MAP:
+		status = ctrl_preserve_map(c->store, arg, arg_len);
+		break;
+	case REMAPPR_CMD_GET_PRIVATE_CALLS:
+		status = ctrl_preserve_calls(c->store, arg, arg_len, data, dcap, &dlen);
+		break;
+#endif
 	case REMAPPR_CMD_READ_CONFIG_CHUNK:
 		status = h_read_chunk(c, arg, arg_len, data, dcap, &dlen);
 		break;
@@ -2396,6 +2564,9 @@ static bool uni_is_common_new_verb(uint8_t cmd)
 	case REMAPPR_CMD_UNSUBSCRIBE:
 	case REMAPPR_CMD_QUERY_STAGE_OFFSET:
 	case REMAPPR_CMD_GET_CONFIG_METADATA:
+#if defined(CONFIG_REMAPPR_IDENTITY)
+	case REMAPPR_CMD_GET_IDENTITY:
+#endif
 #if defined(CONFIG_REMAPPR_BOOTLOADER)
 	case REMAPPR_CMD_FW_GET_INFO:
 #endif
@@ -2422,6 +2593,13 @@ static bool uni_legacy_pair(uint8_t ns, uint8_t cmd)
 		case REMAPPR_CMD_COMMIT_CONFIG:
 		case REMAPPR_CMD_ROLLBACK_CONFIG:
 		case REMAPPR_CMD_READ_CONFIG_CHUNK:
+#if defined(CONFIG_REMAPPR_CONTROL_PRESERVE)
+		case REMAPPR_CMD_GET_CONFIG_REVISION:
+		case REMAPPR_CMD_WRITE_CONFIG_BEGIN_GUARDED:
+		case REMAPPR_CMD_PRESERVE_ADD:
+		case REMAPPR_CMD_PRESERVE_MAP:
+		case REMAPPR_CMD_GET_PRIVATE_CALLS:
+#endif
 		case REMAPPR_CMD_UNPAIR_RADIO:
 #if defined(CONFIG_REMAPPR_BOOTLOADER)
 		case REMAPPR_CMD_ENTER_BOOTLOADER:
@@ -2508,6 +2686,11 @@ static size_t uni_dispatch_common_new(struct remappr_control *c,
 	case REMAPPR_CMD_GET_LINK_LIMITS:
 		status = h_link_limits(c, data, dcap, &dlen);
 		break;
+#if defined(CONFIG_REMAPPR_IDENTITY)
+	case REMAPPR_CMD_GET_IDENTITY:
+		status = h_identity(c, data, dcap, &dlen);
+		break;
+#endif
 	case REMAPPR_CMD_SUBSCRIBE_EVENTS:
 		status = h_subscribe_events(c, arg, arg_len, data, dcap, &dlen);
 		break;
@@ -2541,7 +2724,9 @@ static bool uni_is_kbd_new_verb(uint8_t cmd)
 {
 	return cmd == REMAPPR_CMD_GET_KEY_LAYOUT ||
 	       cmd == REMAPPR_CMD_GET_KEYMAP_BOUNDS ||
-	       cmd == REMAPPR_CMD_GET_BEHAVIORS;
+	       cmd == REMAPPR_CMD_GET_BEHAVIORS ||
+	       cmd == REMAPPR_CMD_GET_TABLE_LIMITS ||
+	       cmd == REMAPPR_CMD_GET_OP_SUPPORT;
 }
 #endif
 
@@ -2578,6 +2763,15 @@ static size_t uni_dispatch_kbd_new(struct remappr_control *c,
 	case REMAPPR_CMD_GET_BEHAVIORS:
 		status = h_behaviors(c, arg, arg_len, data, dcap, &dlen, frag_ok);
 		break;
+	case REMAPPR_CMD_GET_TABLE_LIMITS:
+	case REMAPPR_CMD_GET_OP_SUPPORT: {
+		const struct remappr_control_keymap_ops *k = c->keymap_ops;
+		const bool lim = (cmd == REMAPPR_CMD_GET_TABLE_LIMITS);
+
+		status = h_kbd_paged((k == NULL) ? NULL : (lim ? k->table_limits : k->op_support),
+				     c->keymap_user, arg, arg_len, data, dcap, &dlen, frag_ok);
+		break;
+	}
 	default:
 		status = REMAPPR_CTRL_ERR_CMD;
 		break;
@@ -3078,39 +3272,10 @@ bool remappr_ctrl_frame_is_handshake(const uint8_t *req, size_t n)
 #endif /* CONFIG_REMAPPR_CONTROL_AUTH */
 }
 
-#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
-/* Whether (ns, cmd) changes device state, from the manifest's own verb records
- * (one source with GET_MANIFEST). The §19 handshake is not listed and changes
- * no state; any other unlisted verb counts as mutating (fail closed). */
-static bool verb_mutates(struct remappr_control *c, uint8_t ns, uint8_t cmd)
-{
-	uint8_t buf[4U * 64U];
-	size_t off = 0;
-	uint16_t n = 0;
-
-	if (ns == REMAPPR_NS_COMMON && (cmd == REMAPPR_WIRE_CMD_AUTH_BEGIN ||
-					cmd == REMAPPR_WIRE_CMD_AUTH_FINISH)) {
-		return false;
-	}
-	if (!man_ns_verbs(c, ns, buf, sizeof(buf), &off, &n)) {
-		return true;
-	}
-	for (uint16_t i = 0; i < n; i++) {
-		if (buf[(size_t)i * 4U] == cmd) {
-			return (buf[(size_t)i * 4U + 1U] & REMAPPR_VFLAG_MUT) != 0U;
-		}
-	}
-	return true;
-}
-#endif
-
-/* @p relayed: the frame came over a relay leg (target_node may be non-zero).
- * @p writes_sealed: plaintext mutating verbs are refused whatever the auth
- * setting (the cluster relay, ruling Q13). */
+/* @p relayed: the frame came over a relay leg (target_node may be non-zero). */
 static size_t uni_dispatch_ex(struct remappr_control *c,
 			      const uint8_t *req, size_t req_len,
-			      uint8_t *resp, size_t resp_cap, bool relayed,
-			      bool writes_sealed)
+			      uint8_t *resp, size_t resp_cap, bool relayed)
 {
 	if (req_len < 2U || req[0] != REMAPPR_CONTROL_UNIVERSAL_TAG) {
 		return 0;
@@ -3179,21 +3344,6 @@ static size_t uni_dispatch_ex(struct remappr_control *c,
 		return 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN;
 	}
 
-#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
-	/* Q13: over the cluster relay a member only reads in plaintext. */
-	if (writes_sealed && verb_mutates(c, ns, body[0])) {
-		if (suppress) {
-			return 0;
-		}
-		uni_put_resp_uch(resp, ns, request_id);
-		(void)uni_inner_status(&resp[1 + REMAPPR_UCH_LEN],
-				       resp_cap - 1 - REMAPPR_UCH_LEN, body[0],
-				       body[1], REMAPPR_CTRL_ERR_AUTH);
-		return 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN;
-	}
-#else
-	ARG_UNUSED(writes_sealed);
-#endif
 	/* Plaintext universal: route the inner frame under its namespace into the
 	 * response's inner area (resp[9..]); then prepend the response UCH. */
 	size_t ilen = uni_route_plain(c, ns, body, body_len,
@@ -3211,7 +3361,7 @@ size_t remappr_control_dispatch_universal(struct remappr_control *c,
 					  uint8_t *resp, size_t resp_cap)
 {
 	/* Direct attach (USB / BLE): the strict Phase-1 invariant (target 0). */
-	return uni_dispatch_ex(c, req, req_len, resp, resp_cap, false, false);
+	return uni_dispatch_ex(c, req, req_len, resp, resp_cap, false);
 }
 
 size_t remappr_control_dispatch_universal_relayed(struct remappr_control *c,
@@ -3233,16 +3383,6 @@ size_t remappr_control_dispatch_universal_relayed(struct remappr_control *c,
 	 * short-id before relaying onward; do NOT turn the accepted plaintext target
 	 * into a routing primitive (that would move the trust boundary — a frame
 	 * sealed for node A could be forwarded to an arbitrary node B). */
-	return uni_dispatch_ex(c, req, req_len, resp, resp_cap, true, false);
+	return uni_dispatch_ex(c, req, req_len, resp, resp_cap, true);
 }
 
-#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
-size_t remappr_control_dispatch_universal_cluster(struct remappr_control *c,
-						  const uint8_t *req, size_t req_len,
-						  uint8_t *resp, size_t resp_cap)
-{
-	/* Endpoint of the cluster relay (§7.3): as the dongle relay leg, plus Q13,
-	 * plaintext reads only; writes need the app's sealed session. */
-	return uni_dispatch_ex(c, req, req_len, resp, resp_cap, true, true);
-}
-#endif

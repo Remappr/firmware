@@ -114,7 +114,7 @@ config REMAPPR_CLUSTER_RELAY
 	  docs/plans/universal-device-model.md §7.3: serve CLUSTER.RELAY (forward an
 	  app's frame to another member as REMAPPR_PKT_RUCP_RELAY and return
 	  its reply later), and serve the frames members relay to this node:
-	  plaintext reads only, writes sealed (ruling Q13).
+	  writes follow the member's own auth setting, as on its USB.
 
 config REMAPPR_CLUSTER_RELAY_QUEUE
 	int "Relayed frames queued for the dispatch thread"

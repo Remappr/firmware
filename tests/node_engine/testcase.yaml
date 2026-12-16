@@ -1,0 +1,16 @@
+tests:
+  remappr.node_engine:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior mouse joystick
+  # Standard leaves combos out (behavior-editing plan §1).
+  remappr.node_engine.no_combos:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior mouse joystick
+    extra_configs:
+      - CONFIG_REMAPPR_BEHAVIOR_COMBOS=n

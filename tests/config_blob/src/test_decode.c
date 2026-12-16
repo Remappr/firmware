@@ -365,4 +365,125 @@ ZTEST(blob_decode, test_rejects_combo_wider_than_capture)
 		      REMAPPR_CONFIG_ERR_BOUNDS, "an empty combo is refused");
 }
 
+/* ---- check-only decode (remappr_config_check_keymap) ----------------------- */
+
+/* The check gives the decode's verdict and writes no pool. */
+static void expect_check_matches_decode(const struct bb *b, int want)
+{
+	struct remappr_keymap km;
+
+	memset(g_behaviors, 0xA5, sizeof(g_behaviors));
+	memset(g_cells, 0xA5, sizeof(g_cells));
+	memset(g_combos, 0xA5, sizeof(g_combos));
+	memset(g_combo_pos, 0xA5, sizeof(g_combo_pos));
+	memset(g_trigger_pos, 0xA5, sizeof(g_trigger_pos));
+	zassert_equal(remappr_config_check_keymap(b->buf, b->len, &pools), want);
+
+	const uint8_t *pool_bytes[] = {(const uint8_t *)g_behaviors, (const uint8_t *)g_cells,
+				       (const uint8_t *)g_combos, (const uint8_t *)g_combo_pos,
+				       (const uint8_t *)g_trigger_pos};
+	const size_t pool_lens[] = {sizeof(g_behaviors), sizeof(g_cells), sizeof(g_combos),
+				    sizeof(g_combo_pos), sizeof(g_trigger_pos)};
+
+	for (size_t p = 0; p < ARRAY_SIZE(pool_bytes); p++) {
+		for (size_t i = 0; i < pool_lens[p]; i++) {
+			zassert_equal(pool_bytes[p][i], 0xA5, "check wrote pool %u", p);
+		}
+	}
+	zassert_equal(remappr_config_decode_keymap(b->buf, b->len, &pools, &km), want);
+}
+
+ZTEST(blob_decode, test_check_matches_decode_without_writing)
+{
+	static const uint16_t trig_ok[2] = {1, 2};
+	static const uint16_t trig_bad_pos[1] = {9};
+	static const uint16_t bad_bind[2] = {0, 5};
+	struct bb b;
+
+	build_full(&b);
+	expect_check_matches_decode(&b, REMAPPR_CONFIG_OK);
+	build_poshold(&b, 2, trig_ok, 2);
+	expect_check_matches_decode(&b, REMAPPR_CONFIG_OK);
+	build_poshold(&b, 9, trig_ok, 1);
+	expect_check_matches_decode(&b, REMAPPR_CONFIG_ERR_REFERENCE);
+	build_poshold(&b, 2, trig_bad_pos, 1);
+	expect_check_matches_decode(&b, REMAPPR_CONFIG_ERR_REFERENCE);
+	build_wide(&b, 10, REMAPPR_BEHAVIOR_COMBO_KEYS + 1U);
+	expect_check_matches_decode(&b, REMAPPR_CONFIG_ERR_BOUNDS);
+
+	bb_init(&b);
+	bb_layer(&b, 1, 2, 200, 0);
+	bb_behaviors_begin(&b, 1);
+	bb_behavior(&b, REMAPPR_BH_KEY, 0, 0, U_A, 0, 0, 0, 0);
+	bb_behaviors_end(&b);
+	bb_bindings(&b, bad_bind, 2);
+	bb_finalize(&b, 2, 1, 1);
+	expect_check_matches_decode(&b, REMAPPR_CONFIG_ERR_REFERENCE);
+
+	/* Over a pool capacity: refused by the capacity alone. */
+	build_wide(&b, 65, UINT16_MAX); /* 65 cells > cells_cap 64 */
+	expect_check_matches_decode(&b, REMAPPR_CONFIG_ERR_BOUNDS);
+}
+
+/* @p n two-key combos over a 1x4 keymap. */
+static void build_combos(struct bb *b, uint16_t n)
+{
+	static const uint16_t binds[4];
+	static const uint16_t keys[2] = {0, 1};
+
+	bb_init(b);
+	bb_layer(b, 1, 4, 200, 0);
+	bb_behaviors_begin(b, 1);
+	bb_behavior(b, REMAPPR_BH_KEY, 0, 0, U_A, 0, 0, 0, 0);
+	bb_behaviors_end(b);
+	bb_bindings(b, binds, 4);
+	bb_combos_begin(b, n);
+	for (uint16_t i = 0; i < n; i++) {
+		bb_combo(b, keys, 2, 40, REMAPPR_COMBO_ANY_LAYER, 0);
+	}
+	bb_combos_end(b);
+	bb_finalize(b, 2, 1, 7);
+}
+
+/* The engine runs at most COMBO_MAX combos: a push over it is refused, a
+ * stored config that has more still decodes (legacy; the engine ignores them). */
+ZTEST(blob_decode, test_check_refuses_more_combos_than_the_engine_runs)
+{
+	static struct remappr_combo combos[REMAPPR_BEHAVIOR_COMBO_MAX + 1U];
+	static uint16_t positions[2U * (REMAPPR_BEHAVIOR_COMBO_MAX + 1U)];
+	struct remappr_config_pools big = pools;
+	struct remappr_keymap km;
+	struct bb b;
+
+	big.combos = combos;
+	big.combos_cap = ARRAY_SIZE(combos);
+	big.combo_positions = positions;
+	big.combo_positions_cap = ARRAY_SIZE(positions);
+
+	build_combos(&b, REMAPPR_BEHAVIOR_COMBO_MAX);
+	zassert_equal(remappr_config_check_keymap(b.buf, b.len, &big), REMAPPR_CONFIG_OK);
+	build_combos(&b, REMAPPR_BEHAVIOR_COMBO_MAX + 1U);
+	zassert_equal(remappr_config_check_keymap(b.buf, b.len, &big), REMAPPR_CONFIG_ERR_BOUNDS);
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &big, &km), REMAPPR_CONFIG_OK);
+}
+
+ZTEST(blob_decode, test_input_bounds_and_direct_combo_members)
+{
+	struct bb b;
+	bool direct[] = {false, false, true, false};
+	struct remappr_input_bounds bounds = {
+		.max_positions = ARRAY_SIZE(direct), .max_layers = 1, .direct = direct,
+	};
+
+	build_combos(&b, 1);
+	zassert_equal(remappr_config_check_input_keymap(b.buf, b.len, &pools, &bounds),
+		      REMAPPR_CONFIG_OK);
+	direct[1] = true;
+	zassert_equal(remappr_config_check_input_keymap(b.buf, b.len, &pools, &bounds),
+		      REMAPPR_CONFIG_ERR_REFERENCE);
+	bounds.max_positions = 3;
+	zassert_equal(remappr_config_check_input_keymap(b.buf, b.len, &pools, &bounds),
+		      REMAPPR_CONFIG_ERR_BOUNDS);
+}
+
 ZTEST_SUITE(blob_decode, NULL, NULL, NULL, NULL, NULL);

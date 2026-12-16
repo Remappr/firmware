@@ -10,4 +10,5 @@ params:
   - { name: key, type: key, slot: tap }
 recommended_for: [keyboard]
 requires: [keyboard]
+table: holdTaps
 handlers: { press: eng_taphold_press }

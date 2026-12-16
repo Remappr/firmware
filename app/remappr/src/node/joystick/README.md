@@ -25,6 +25,21 @@ kept in its own settings key, so a COMMIT never resets it. `SET_AXIS_MAP` and
 the next COMMIT. `GET_AXIS_STATE` and `GET_AXIS_CONFIG` read the live state
 and the config. The JOYSTICK namespace is provisional (manifest ns_version 0).
 
+## Behaviors on the buttons
+
+With the default `Standard` preset (`REMAPPR_NODE_ENGINE_PRESET`, see
+[`../engine/README.md`](../engine/README.md)) a config may carry a keymap for
+the buttons: layers, keys and modifiers, media keys, tap-hold and stored
+macros run through the behavior engine. A button keeps its default (hat or button) when the
+config has no keymap, when its cell is transparent down to the base layer, or
+when no layer binds it; `&block` disables it. A direct action
+(`TBL_ACTION_BINDING`) wins over the keymap. Keys, media keys and system
+control need a route to a host: the keyboard interfaces in the board's
+devicetree (`hid_kbd`, `hid_consumer`, `hid_sysctrl`), the 2.4 GHz dongle or a
+cluster coordinator; without one GET_BEHAVIORS reports the output missing and
+a config that uses it is refused. `Minimal` builds the engine out (0.1.0
+behavior).
+
 ## Hardware
 
 Any Zephyr board with a USB device controller, ADC channels for the axes and

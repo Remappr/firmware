@@ -106,6 +106,10 @@ static int load_slot_ex(struct remappr_config_store *s, uint8_t slot,
 	}
 	*out_version = h.config_version;
 	*out_len = total;
+	if (s->stage_check != NULL && s->staging && (int8_t)slot == s->stage_slot &&
+	    s->stage_check(s->stage_check_user, s->scratch, total) != 0) {
+		return REMAPPR_STORE_ERR_INVALID;
+	}
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_GATE_STAGED)
 	const bool staged = s->staging && (int8_t)slot == s->stage_slot;
 #else

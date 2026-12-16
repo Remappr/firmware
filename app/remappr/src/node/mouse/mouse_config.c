@@ -37,6 +37,9 @@
 
 #include "mouse_config.h"
 #include "mouse_sensor.h"
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+#include "engine/node_engine.h"
+#endif
 
 LOG_MODULE_REGISTER(remappr_mouse_cfg, LOG_LEVEL_INF);
 
@@ -368,7 +371,12 @@ static int check(const uint8_t *blob, size_t len)
 	int rc = remappr_config_check_shared(blob, len, &shared_rules);
 
 	rc = (rc != REMAPPR_CONFIG_OK) ? rc : decode(blob, len, &c, pts);
-	return (rc != REMAPPR_CONFIG_OK) ? rc : binds_decode(blob, len, b, &n);
+	rc = (rc != REMAPPR_CONFIG_OK) ? rc : binds_decode(blob, len, b, &n);
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	/* The keymap, if the config has one (behavior-editing plan §1). */
+	rc = (rc != REMAPPR_CONFIG_OK) ? rc : node_engine_check(blob, len, b, n);
+#endif
+	return rc;
 }
 
 static int apply(const uint8_t *blob, size_t len)
@@ -388,6 +396,15 @@ static int apply(const uint8_t *blob, size_t len)
 			return rc;
 		}
 	}
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	/* Before the new button map: the engine releases what it holds through
+	 * the native control it pressed with. */
+	int erc = node_engine_apply(blob, len);
+
+	if (erc != REMAPPR_CONFIG_OK) {
+		return erc;
+	}
+#endif
 	cfg = c;
 	memcpy(binds, b, n * sizeof(b[0]));
 	bind_count = n;
@@ -518,6 +535,9 @@ static struct remappr_device_config_desc desc = {
 	},
 	.personality = REMAPPR_PERSONALITY_MOUSE_NODE,
 	.check = check,
+#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
+	.check_push = node_engine_check_push,
+#endif
 	.apply = apply,
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	.link_up = remappr_radio_ready,
@@ -563,6 +583,10 @@ int mouse_config_init(void)
 	/* This mouse runs TBL_MOUSE v3's DPI stages (cycle / set / sniper). */
 	remappr_control_add_features(remappr_device_config_control(),
 				     REMAPPR_FEAT_TBL_MOUSE_V3);
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	/* The KEYBOARD keymap verbs over the buttons' keymap (plan §2). */
+	node_engine_control_wire(remappr_device_config_control());
+#endif
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
 	/* Where the buttons, wheel and sensor sit, when the board says (§2);
 	 * without the node the app draws its generic mouse. */

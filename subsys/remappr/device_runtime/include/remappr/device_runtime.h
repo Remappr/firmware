@@ -76,7 +76,7 @@ void remappr_device_runtime_control_poll(void);
  * a transport it does not poll hands its frames in here. Only frames off the
  * dongle relay may say REMAPPR_DEVICE_RUNTIME_RELAY: the relay vouches for
  * their target node. Frames off the cluster relay say
- * REMAPPR_DEVICE_RUNTIME_CLUSTER: universal only, plaintext reads only (Q13).
+ * REMAPPR_DEVICE_RUNTIME_CLUSTER: universal only; writes follow this node's auth.
  */
 void remappr_device_runtime_control_serve(enum remappr_device_runtime_transport from,
 					  const uint8_t *req, size_t len,
@@ -103,6 +103,21 @@ static inline void remappr_device_runtime_control_poll(void)
 }
 
 #endif /* CONFIG_REMAPPR_CONTROL */
+
+/**
+ * True while a control session is live and held by a transport other than
+ * @p from: a handshake from @p from would be refused (identity link-busy flag).
+ * Always false in an image without the runtime's control auth (a dongle).
+ */
+#if defined(CONFIG_REMAPPR_DEVICE_RUNTIME) && defined(CONFIG_REMAPPR_CONTROL)
+bool remappr_device_runtime_link_busy(enum remappr_device_runtime_transport from);
+#else
+static inline bool remappr_device_runtime_link_busy(enum remappr_device_runtime_transport from)
+{
+	(void)from;
+	return false;
+}
+#endif
 
 /**
  * Forget the bonded dongle and re-arm for a fresh pair. @return 0 when queued,

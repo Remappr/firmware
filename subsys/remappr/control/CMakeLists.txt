@@ -2,6 +2,8 @@
 
 zephyr_library()
 zephyr_library_sources(control.c control_contributor.c)
+# Guarded writes + protected data (behavior-editing plan v3 §5).
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_CONTROL_PRESERVE control_preserve.c config_preserve.c)
 zephyr_linker_sources(SECTIONS control_contributor_sections.ld)
 # JOYSTICK namespace: only where the joystick model wires it.
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_CONTROL_NS_JOYSTICK control_joystick.c)

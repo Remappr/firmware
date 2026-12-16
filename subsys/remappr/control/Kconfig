@@ -8,6 +8,7 @@ config REMAPPR_CONTROL
 	select REMAPPR_CONFIG_BLOB
 	select REMAPPR_CONTROL_FRAG
 	select REMAPPR_NODE_UID
+	select REMAPPR_IDENTITY
 	help
 	  Transport-agnostic request/response dispatch for the app <-> firmware
 	  control path: device info and config read/write/validate/commit/rollback
@@ -115,5 +116,33 @@ config REMAPPR_CONTROL_CLUSTER_PEER_PAIR
 module = REMAPPR_CONTROL
 module-str = Remappr control
 source "subsys/logging/Kconfig.template.log_config"
+
+config REMAPPR_CONTROL_PRESERVE
+	bool "Guarded config writes that keep protected data"
+	default y
+	help
+	  GET_CONFIG_REVISION, WRITE_CONFIG_BEGIN_GUARDED, PRESERVE_ADD,
+	  PRESERVE_MAP and GET_PRIVATE_CALLS (behavior-editing plan v3 §5): a
+	  host saves a whole config against the revision it read, and the
+	  device carries private macro steps and the cluster key it never
+	  returns into the new blob. Also refuses any write that would store a
+	  blanked secret, and hides the header CRC of a blob holding one.
+
+if REMAPPR_CONTROL_PRESERVE
+
+config REMAPPR_CONTROL_PRESERVE_ENTRIES
+	int "Secrets one guarded write can carry"
+	default 16
+	range 1 255
+
+config REMAPPR_CONTROL_PRESERVE_MAP
+	int "Macro indices a guarded write can renumber"
+	default 64
+	range 1 65535
+	help
+	  Size of the old -> new macro index map applied to CALL steps in
+	  carried private macros (2 bytes of RAM each).
+
+endif # REMAPPR_CONTROL_PRESERVE
 
 endif # REMAPPR_CONTROL

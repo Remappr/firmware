@@ -39,6 +39,7 @@ target_sources(app PRIVATE
 	src/test_joystick_decode.c
 	src/test_sensor_decode.c
 	src/test_config_check.c
+	src/test_table_limits.c
 )
 
 # Golden blobs, embedded as byte arrays: the firmware-produced ones

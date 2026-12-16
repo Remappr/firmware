@@ -43,6 +43,10 @@
 #endif
 
 #include "cluster_relay.h"
+#if IS_ENABLED(CONFIG_REMAPPR_IDENTITY)
+#include <remappr/identity.h>
+#include <remappr/role.h>
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_APP_LOOP)
 #include <remappr/app_loop.h>
 #endif
@@ -578,6 +582,52 @@ uint8_t remappr_cluster_member_count(void)
 {
 	return member_count;
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_IDENTITY) && REMAPPR_IDENTITY_NODES_MAX > 0 && \
+	!IS_ENABLED(CONFIG_REMAPPR_DONGLE_HUB)
+/* What a member is, from the host functions its HELLO named. */
+static uint8_t member_personality(uint32_t fn)
+{
+	if ((fn & REMAPPR_FN_KEYS_) != 0U) {
+		return REMAPPR_PERSONALITY_KEYBOARD_NODE;
+	}
+	if ((fn & REMAPPR_FN_POINTER) != 0U) {
+		return REMAPPR_PERSONALITY_MOUSE_NODE;
+	}
+	if ((fn & REMAPPR_FN_GAMEPAD) != 0U) {
+		return REMAPPR_PERSONALITY_JOYSTICK_NODE;
+	}
+	return REMAPPR_PERSONALITY_UNKNOWN;
+}
+
+/* The identity report's node fields: the coordinator's members, reachable now
+ * through CLUSTER.RELAY, so a host lists them without opening this node. A
+ * follower lists none: the app reaches members through the coordinator. */
+size_t remappr_identity_nodes(struct remappr_identity_node *out, size_t cap)
+{
+	static const uint8_t no_uid[REMAPPR_IDENTITY_UID_MAX];
+	size_t n = 0;
+
+	if (out == NULL || !remappr_node_bus_is_main()) {
+		return 0;
+	}
+	K_SPINLOCK(&lock) {
+		for (uint8_t i = 0; i < member_count && n < cap; i++) {
+			if (memcmp(members[i].uid, no_uid, sizeof(no_uid)) == 0) {
+				continue; /* no UID in its HELLO: a host could not tell it */
+			}
+			memcpy(out[n].uid, members[i].uid, REMAPPR_IDENTITY_UID_MAX);
+			out[n].personality = member_personality(members[i].function_bits);
+			out[n].short_id = members[i].short_id; /* its CLUSTER.RELAY address */
+			out[n].state = (uint8_t)(BIT(REMAPPR_WIRE_IDN_ONLINE) |
+						 BIT(REMAPPR_WIRE_IDN_SECURED) |
+						 BIT(REMAPPR_WIRE_IDN_MEMBER));
+			n++;
+		}
+	}
+	return n;
+}
+#endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_LATENCY)
 void remappr_cluster_latency_record(uint16_t short_id, uint32_t us)

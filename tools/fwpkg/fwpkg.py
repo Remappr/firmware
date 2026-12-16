@@ -64,7 +64,7 @@ def read_config(path):
     out = {}
     with open(path) as f:
         for line in f:
-            if line.startswith("CONFIG_") or line.startswith("SB_CONFIG_"):
+            if line.startswith(("CONFIG_", "SB_CONFIG_")):
                 k, v = line.rstrip("\n").split("=", 1)
                 out[k] = json.loads(v) if v.startswith('"') else v
     return out

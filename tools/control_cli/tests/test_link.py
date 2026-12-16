@@ -8,9 +8,8 @@ import stat
 import struct
 
 import pytest
-from conftest import ERR_ARG, ERR_AUTH, ERR_STATE, OK, resp_hdr, uch
-
 import remappr_link as rl
+from conftest import ERR_ARG, ERR_AUTH, ERR_STATE, OK, resp_hdr, uch
 from remappr_proto import (
     EVENT_TAG,
     NS_COMMON,

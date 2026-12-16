@@ -127,4 +127,27 @@ ZTEST(chord, test_altrepeat_before_any_key_is_noop)
 	zassert_false(cap_key_ever(U_LEFT), "no phantom key");
 }
 
+#if CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS > 0
+ZTEST(chord, test_custom_altrepeat_replaces_defaults)
+{
+	build_altrepeat();
+	ar_km.custom_alt_repeat = true;
+	ar_km.num_alt_pairs = 1;
+	ar_km.alt_pairs[0][0] = U_RIGHT;
+	ar_km.alt_pairs[0][1] = U_A;
+	press(0, MS(0));
+	release(0, MS(10));
+	press(1, MS(20));
+	zassert_true(cap_has_key(cap_count() - 1, U_A));
+	release(1, MS(30));
+	press(1, MS(40));
+	zassert_true(cap_has_key(cap_count() - 1, U_RIGHT));
+	release(1, MS(50));
+	ar_km.num_alt_pairs = 0;
+	press(1, MS(60));
+	release(1, MS(70));
+	zassert_false(cap_key_ever(U_LEFT));
+}
+#endif
+
 ZTEST_SUITE(chord, NULL, NULL, NULL, NULL, NULL);

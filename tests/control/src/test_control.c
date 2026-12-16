@@ -14,6 +14,8 @@
 #include <remappr/config_blob.h>
 #include <remappr/link_profile.h> /* N6: GET_LINK_LIMITS source-of-truth table */
 #include <remappr/behavior.h>
+#include <remappr/identity.h>
+#include <remappr/role.h>
 #include "blob_builder.h" /* from tests/config_blob/src (see CMakeLists) */
 #include <zephyr/ztest.h>
 #include <zephyr/sys/byteorder.h>
@@ -1802,6 +1804,93 @@ ZTEST(control, test_get_behaviors_disabled_when_unwired)
 				  REMAPPR_CMD_GET_BEHAVIORS));
 }
 
+/* ---- GET_TABLE_LIMITS / GET_OP_SUPPORT (KEYBOARD) ---------------------- */
+
+static uint16_t test_page_start;
+static size_t test_page_cap;
+
+static int km_limits(void *user, uint16_t start, uint8_t *buf, size_t cap)
+{
+	static const uint8_t page[] = {1, 1, 0, 0, 0, 1, 0, /* v, total, start, count */
+				       8, 6, 3, 2, 2, 4, 0, 0, 0};
+
+	ARG_UNUSED(user);
+	test_page_start = start;
+	test_page_cap = cap;
+	if (cap < sizeof(page)) {
+		return -1;
+	}
+	memcpy(buf, page, sizeof(page));
+	return (int)sizeof(page);
+}
+
+static const struct remappr_control_keymap_ops test_keymap_ops_limits = {
+	.count = km_count, .get = km_get, .bounds = km_bounds,
+	.table_limits = km_limits, .op_support = km_limits,
+};
+
+ZTEST(control, test_table_limits_and_op_support_reach_their_callbacks)
+{
+	setup_keymap(2);
+	remappr_control_set_keymap_ops(&ctrl, &test_keymap_ops_limits, NULL);
+	uint8_t resp[128];
+	const uint8_t start[] = {0x34, 0x12};
+	const uint8_t verbs[] = {REMAPPR_CMD_GET_TABLE_LIMITS, REMAPPR_CMD_GET_OP_SUPPORT};
+
+	for (size_t i = 0; i < ARRAY_SIZE(verbs); i++) {
+		test_page_start = 0xFFFF;
+		size_t n = req_uch(REMAPPR_NS_KEYBOARD, (uint8_t)(0x30 + i), verbs[i], start,
+				   sizeof(start), resp, sizeof(resp));
+
+		zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+		zassert_equal(n, URESP_DATA + 16U, "the callback's page, whole");
+		zassert_equal(test_page_start, 0x1234U, "arg u16 start reaches the op");
+		zassert_equal(uni_data(resp)[0], 1U);
+
+		req_uch(REMAPPR_NS_KEYBOARD, (uint8_t)(0x38 + i), verbs[i], NULL, 0, resp,
+			sizeof(resp));
+		zassert_equal(test_page_start, 0U, "no arg: from the first record");
+		req_uch(REMAPPR_NS_KEYBOARD, (uint8_t)(0x3A + i), verbs[i], start, 1, resp,
+			sizeof(resp));
+		zassert_equal(test_page_start, 0U, "a one-byte arg is short: from the first");
+	}
+}
+
+ZTEST(control, test_table_limits_page_too_small_reports_arg)
+{
+	setup_keymap(2);
+	remappr_control_set_keymap_ops(&ctrl, &test_keymap_ops_limits, NULL);
+	uint8_t resp[URESP_DATA + 8U]; /* 8 B of data room: not the callback's 16-byte page */
+
+	memset(resp, 0xFF, sizeof(resp));
+	req_uch(REMAPPR_NS_KEYBOARD, 0x3C, REMAPPR_CMD_GET_TABLE_LIMITS, NULL, 0, resp,
+		sizeof(resp));
+	zassert_not_equal(uni_status(resp), REMAPPR_CTRL_OK);
+}
+
+ZTEST(control, test_table_limits_and_op_support_disabled_when_unwired)
+{
+	setup_keymap(2); /* keymap ops without the two callbacks */
+	uint8_t resp[64];
+	uint8_t man[320];
+	const uint8_t verbs[] = {REMAPPR_CMD_GET_TABLE_LIMITS, REMAPPR_CMD_GET_OP_SUPPORT};
+
+	for (size_t i = 0; i < ARRAY_SIZE(verbs); i++) {
+		req_uch(REMAPPR_NS_KEYBOARD, (uint8_t)(0x3D + i), verbs[i], NULL, 0, resp,
+			sizeof(resp));
+		zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+		size_t n = manifest(man, sizeof(man));
+
+		zassert_false(manifest_has(uni_data(man), n, REMAPPR_NS_KEYBOARD, verbs[i]));
+	}
+	remappr_control_set_keymap_ops(&ctrl, &test_keymap_ops_limits, NULL);
+	size_t n = manifest(man, sizeof(man));
+
+	for (size_t i = 0; i < ARRAY_SIZE(verbs); i++) {
+		zassert_true(manifest_has(uni_data(man), n, REMAPPR_NS_KEYBOARD, verbs[i]));
+	}
+}
+
 ZTEST(control, test_keymap_cap_set_when_wired)
 {
 	setup_keymap(2);
@@ -2356,6 +2445,112 @@ ZTEST(control, test_every_contributor_wires_the_core)
 	remappr_control_contributors_wire(&ctrl);
 	zassert_equal(contrib_a_calls, 2);
 	zassert_equal_ptr(contrib_b_core, &ctrl, "each walk wires the core it is given");
+}
+
+/* The value of identity field @p type, or NULL (sets *len). */
+static const uint8_t *id_field(const uint8_t *b, uint8_t type, uint8_t *len)
+{
+	for (size_t o = REMAPPR_WIRE_ID_HDR_LEN; o + 2U <= REMAPPR_WIRE_ID_HDR_LEN + b[6];
+	     o += 2U + b[o + 1U]) {
+		if (b[o] == type) {
+			*len = b[o + 1U];
+			return &b[o + 2U];
+		}
+	}
+	return NULL;
+}
+
+static uint32_t id_flags(const uint8_t *b)
+{
+	uint8_t n = 0;
+	const uint8_t *v = id_field(b, REMAPPR_WIRE_ID_FLAGS, &n);
+	uint32_t f = 0;
+
+	for (uint8_t i = 0; v != NULL && i < n && i < 4U; i++) {
+		f |= (uint32_t)v[i] << (8U * i);
+	}
+	return f;
+}
+
+ZTEST(control, test_identity_flags_and_versions)
+{
+	setup_all();
+	uint8_t b[REMAPPR_IDENTITY_MAX_LEN];
+	uint8_t n;
+	remappr_control_set_identity_flags(&ctrl, BIT(REMAPPR_WIRE_IDF_SAFE_MODE));
+	int len = remappr_control_identity(&ctrl, b, sizeof(b), false);
+
+	zassert_true(len > 0, "len %d", len);
+	zassert_mem_equal(b, "RMPR", 4);
+	zassert_equal(id_flags(b),
+		      BIT(REMAPPR_WIRE_IDF_SAFE_MODE) | BIT(REMAPPR_WIRE_IDF_FACTORY_CONFIG),
+		      "no config yet + the image's own flag, flags 0x%x", id_flags(b));
+	zassert_is_null(id_field(b, REMAPPR_WIRE_ID_CONFIG_VERSION, &n), "no config version");
+	zassert_not_null(id_field(b, REMAPPR_WIRE_ID_UID, &n), "native_sim has a chip id");
+	zassert_equal(n, REMAPPR_NODE_UID_LEN);
+	const uint8_t *fw = id_field(b, REMAPPR_WIRE_ID_FW_VERSION, &n);
+
+	zassert_not_null(fw);
+	zassert_equal(fw[1], 1, "fw minor from device info");
+
+	zassert_equal(push_config(7), REMAPPR_CTRL_OK);
+	remappr_control_set_identity_flags(&ctrl, 0U);
+	len = remappr_control_identity(&ctrl, b, sizeof(b), false);
+	zassert_true(len > 0);
+	zassert_equal(id_flags(b), 0U, "a stored config clears factory-config");
+	const uint8_t *cv = id_field(b, REMAPPR_WIRE_ID_CONFIG_VERSION, &n);
+
+	zassert_not_null(cv);
+	zassert_equal(sys_get_le32(cv), 7U, "config version");
+
+	ctrl.info.role = REMAPPR_ROLE_DONGLE;
+	len = remappr_control_identity(&ctrl, b, sizeof(b), false);
+	zassert_true(len > 0);
+	zassert_equal(id_flags(b), BIT(REMAPPR_WIRE_IDF_RELAYS), "a dongle relays");
+
+	len = remappr_control_identity(&ctrl, b, sizeof(b), true);
+	zassert_true(len > 0);
+	zassert_equal(id_flags(b), BIT(REMAPPR_WIRE_IDF_RELAYS) | BIT(REMAPPR_WIRE_IDF_LINK_BUSY),
+		      "another transport holds the session");
+}
+
+/* GET_IDENTITY answers the same bytes as the USB Feature report, on any
+ * transport, and is listed where hosts look for verbs. */
+ZTEST(control, test_get_identity_verb)
+{
+	setup_all();
+	remappr_control_set_identity_flags(&ctrl, BIT(REMAPPR_WIRE_IDF_SAFE_MODE));
+	uint8_t want[REMAPPR_IDENTITY_MAX_LEN];
+	const int n = remappr_control_identity(&ctrl, want, sizeof(want), false);
+	uint8_t resp[128];
+
+	zassert_true(n > 0);
+	req_uch(REMAPPR_NS_COMMON, 0x31, REMAPPR_CMD_GET_IDENTITY, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd16(&resp[URESP_INNER + 4]), (uint16_t)n, "length");
+	zassert_mem_equal(uni_data(resp), want, (size_t)n, "same block as the Feature report");
+
+	/* The dispatch glue marks a request from a transport that does not hold
+	 * the session; GET_IDENTITY reports it. */
+	ctrl.link_busy = true;
+	req_uch(REMAPPR_NS_COMMON, 0x33, REMAPPR_CMD_GET_IDENTITY, NULL, 0, resp, sizeof(resp));
+	ctrl.link_busy = false;
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(id_flags(uni_data(resp)),
+		      BIT(REMAPPR_WIRE_IDF_SAFE_MODE) | BIT(REMAPPR_WIRE_IDF_FACTORY_CONFIG) |
+			      BIT(REMAPPR_WIRE_IDF_LINK_BUSY),
+		      "link busy");
+
+	req_uch(REMAPPR_NS_COMMON, 0x32, REMAPPR_CMD_GET_PERSONALITY_MAP, NULL, 0, resp,
+		sizeof(resp));
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(d[4], REMAPPR_NS_COMMON);
+	zassert_true(rd16(&d[5]) & BIT(REMAPPR_CMD_GET_IDENTITY), "in the COMMON verb mask");
+
+	/* Universal-only: the legacy flat path refuses it. */
+	req(REMAPPR_CMD_GET_IDENTITY, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD);
 }
 
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);
@@ -3616,7 +3811,7 @@ ZTEST(control, test_cluster_identity_verbs)
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
 }
 
-/* ---- CLUSTER.RELAY and the cluster relay endpoint (§7.3, Q13) -------------- */
+/* ---- CLUSTER.RELAY and the cluster relay endpoint (§7.3) ------------------- */
 
 static int relay_ret;
 static size_t relay_len;
@@ -3645,11 +3840,13 @@ static size_t req_cluster(uint8_t ns, uint8_t cmd, const uint8_t *arg, uint16_t 
 	uint8_t buf[64] = {REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION, ns, 0, 0x51,
 			   0x02, 0x00, 0, 0, cmd, 0x42, (uint8_t)arg_len, 0};
 
-	memcpy(&buf[13], arg, arg_len);
-	return remappr_control_dispatch_universal_cluster(&ctrl, buf, 13U + arg_len, resp, cap);
+	if (arg_len) {
+		memcpy(&buf[13], arg, arg_len);
+	}
+	return remappr_control_dispatch_universal_relayed(&ctrl, buf, 13U + arg_len, resp, cap);
 }
 
-ZTEST(control, test_cluster_relay_endpoint_reads_only)
+ZTEST(control, test_cluster_relay_endpoint_follows_auth)
 {
 	const uint8_t id[8] = {1};
 	const uint8_t start = 0;
@@ -3664,24 +3861,13 @@ ZTEST(control, test_cluster_relay_endpoint_reads_only)
 		    sizeof(resp));
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
 
-	/* Q13: a write in plaintext is refused although this build has no auth. */
+	/* A write follows the member's own auth (ruling 2026-12-16): this build
+	 * has none, so it is served as on the member's USB. */
 	cl_last_id = 0;
 	req_cluster(REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_SET_ID, id, sizeof(id), resp,
 		    sizeof(resp));
-	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_AUTH);
-	zassert_equal(cl_last_id, 0U, "the write never ran");
-
-	/* The same frame on the dongle relay entry is still served (dev auth off). */
-	uint8_t buf[21] = {REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION,
-			   REMAPPR_NS_CLUSTER, 0, 0x52, 0x02, 0x00, 0, 0,
-			   REMAPPR_CLUSTER_SET_ID, 0x42, 8, 0, 1};
-
-	remappr_control_dispatch_universal_relayed(&ctrl, buf, sizeof(buf), resp, sizeof(resp));
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
-
-	/* An unlisted verb fails closed. */
-	req_cluster(REMAPPR_NS_CLUSTER, 0x40, NULL, 0, resp, sizeof(resp));
-	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_AUTH);
+	zassert_equal(cl_last_id, 1U, "the write ran");
 }
 
 ZTEST(control, test_cluster_relay_verb)

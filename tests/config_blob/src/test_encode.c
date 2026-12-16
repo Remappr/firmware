@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
-#include <remappr/config_blob.h>
+#include "blob_builder.h"
 #include <zephyr/ztest.h>
 
 #include <string.h>
@@ -227,5 +227,71 @@ ZTEST(config_encode, test_empty_keymap_rejected)
 	zassert_equal(remappr_config_encode_keymap(&km, buf, sizeof(buf), 1),
 		      REMAPPR_CONFIG_ERR_BOUNDS);
 }
+
+static int check_pairs(uint16_t ver, uint16_t count, const uint8_t *pairs, size_t len)
+{
+	static struct bb b;
+
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_ALT_REPEAT, ver);
+	bb_put16(&b, count);
+	for (size_t i = 0; i < len; i++) {
+		bb_put8(&b, pairs[i]);
+	}
+	bb_table_end(&b);
+	bb_finalize(&b, 1, 1, 1);
+	return remappr_config_check_families(b.buf, b.len);
+}
+
+ZTEST(config_encode, test_alt_repeat_push_gate)
+{
+#if CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS > 0
+	uint8_t pairs[256] = {U_A, U_B};
+
+	zassert_equal(check_pairs(1, 0, NULL, 0), REMAPPR_CONFIG_OK);
+	zassert_equal(check_pairs(1, 1, pairs, 2), REMAPPR_CONFIG_OK);
+	zassert_equal(check_pairs(2, 1, pairs, 2), REMAPPR_CONFIG_ERR_TABLE_VER);
+	zassert_equal(check_pairs(1, 1, pairs, 1), REMAPPR_CONFIG_ERR_TABLE_FRAME);
+	zassert_equal(check_pairs(1, 0, pairs, 2), REMAPPR_CONFIG_ERR_TABLE_FRAME);
+	zassert_equal(check_pairs(1, 128, pairs, 256), REMAPPR_CONFIG_ERR_BOUNDS);
+	pairs[1] = U_A;
+	zassert_equal(check_pairs(1, 1, pairs, 2), REMAPPR_CONFIG_ERR_REFERENCE);
+	pairs[1] = 0;
+	zassert_equal(check_pairs(1, 1, pairs, 2), REMAPPR_CONFIG_ERR_REFERENCE);
+#else
+	zassert_equal(check_pairs(1, 0, NULL, 0), REMAPPR_CONFIG_ERR_CAPABILITY);
+#endif
+}
+
+#if CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS >= 2
+ZTEST(config_encode, test_alt_repeat_table)
+{
+	struct remappr_behavior cell = {.type = REMAPPR_BH_ALT_REPEAT};
+	struct remappr_keymap km = {
+		.cells = &cell, .num_layers = 1, .num_positions = 1,
+		.alt_pairs = {{U_A, U_B}, {U_C, U_A}},
+	};
+	uint8_t buf[128];
+	struct remappr_keymap decoded;
+
+	for (int i = -1; i <= 2; i++) {
+		km.custom_alt_repeat = i >= 0;
+		km.num_alt_pairs = i > 0 ? i : 0;
+		int n = remappr_config_encode_keymap(&km, buf, sizeof(buf), 1);
+
+		zassert_true(n > 0);
+		int rc = remappr_config_decode_keymap(buf, n, &pools, &decoded);
+
+		if (i == 2) {
+			zassert_equal(rc, REMAPPR_CONFIG_ERR_REFERENCE, "duplicate usage");
+		} else {
+			zassert_equal(rc, REMAPPR_CONFIG_OK);
+			zassert_equal(decoded.custom_alt_repeat, km.custom_alt_repeat);
+			zassert_equal(decoded.num_alt_pairs, km.num_alt_pairs);
+			zassert_mem_equal(decoded.alt_pairs, km.alt_pairs, km.num_alt_pairs * 2U);
+		}
+	}
+}
+#endif
 
 ZTEST_SUITE(config_encode, NULL, NULL, NULL, NULL, NULL);

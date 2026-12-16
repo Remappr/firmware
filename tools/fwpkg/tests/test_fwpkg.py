@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from intelhex import IntelHex
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import fwpkg  # noqa: E402
+import fwpkg
 
 # `nrfutil nrf5sdk-tools pkg generate --application-version 1 --hw-version 52
 # --sd-req 0x00` on bytes(range(200)) at 0x1000.

@@ -12,13 +12,12 @@ import struct
 import subprocess
 import sys
 
-import pytest
-
 import make_cluster_blob as mcb
 import make_dongle_blob
 import make_joystick_blob
 import make_mouse_blob
 import make_radio_blob
+import pytest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 

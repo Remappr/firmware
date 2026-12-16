@@ -29,6 +29,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <remappr/identity.h>
 #include <remappr/node_uid.h>
 #include <remappr/radio_proto.h>
 #include <remappr/radio_crypto.h>
@@ -82,6 +83,10 @@ struct remappr_hub_bond {
 	 *  matches it on re-pair to reuse this pipe instead of leaking a new one.
 	 *  All-zero = legacy/unknown bond (never matched). */
 	uint8_t device_id[REMAPPR_PAIR_DEVICE_ID_LEN];
+	/** The node's own UID (what its USB/BLE links report), read once over the
+	 *  relay and kept beside the bond; uid_known false until then. */
+	uint8_t uid[REMAPPR_NODE_UID_LEN];
+	bool uid_known;
 };
 
 /** The merged keyboard report the hub emits: [modifiers][21-byte bitmap],
@@ -187,8 +192,18 @@ struct remappr_hub_pipe {
 enum remappr_origin_transport {
 	REMAPPR_ORIGIN_USB = 0,
 	REMAPPR_ORIGIN_BLE = 1,
+	/** The dongle itself (reading a node's UID): its replies stay here. */
+	REMAPPR_ORIGIN_SELF = 2,
 	REMAPPR_ORIGIN_NONE = 0xFF,
 };
+
+/** Cluster members kept per node for the dongle's identity report (a node that
+ *  coordinates a cluster lists its members in its own identity block). */
+#if defined(CONFIG_REMAPPR_DONGLE_HUB_NODE_MEMBERS) && REMAPPR_IDENTITY_NODES_MAX > 0
+#define REMAPPR_HUB_NODE_MEMBERS CONFIG_REMAPPR_DONGLE_HUB_NODE_MEMBERS
+#else
+#define REMAPPR_HUB_NODE_MEMBERS 0
+#endif
 
 /** Pipelining depth == GET_LIMITS.max_outstanding_requests (RUCP §4.2/§12 Q1). */
 #define REMAPPR_HUB_PENDING_MAX 16U
@@ -211,6 +226,22 @@ struct remappr_hub_pending {
 struct remappr_hub {
 	struct remappr_hub_config cfg;
 	struct remappr_hub_pipe pipe[REMAPPR_RADIO_MAX_DEVICES + 1]; /**< [1..7] */
+	/** Each node's UID (usb-ids plan 12.6), so a host matches it to the same
+	 *  device's other links; beside the pipe table to keep a pipe's size. */
+	uint8_t node_uid[REMAPPR_RADIO_MAX_DEVICES + 1][REMAPPR_NODE_UID_LEN];
+	/** Bit n: node_uid[n] is known. Set after the UID is written (release),
+	 *  so a reader on another thread that sees the bit sees the whole UID. */
+	uint8_t uid_known;
+#if REMAPPR_HUB_NODE_MEMBERS > 0
+	/** Bit n: the node on pipe n coordinates a cluster; its identity is read
+	 *  again each round so its member list stays current. */
+	uint8_t coord_pipes;
+	/** Each node's cluster members, from its identity block (IDN_MEMBER). */
+	struct remappr_identity_node node_members[REMAPPR_RADIO_MAX_DEVICES + 1]
+						 [REMAPPR_HUB_NODE_MEMBERS];
+	/** Valid entries in node_members[n]; written after the entries (release). */
+	uint8_t node_member_n[REMAPPR_RADIO_MAX_DEVICES + 1];
+#endif
 	struct remappr_hub_pending pending[REMAPPR_HUB_PENDING_MAX]; /**< RUCP §6 relay */
 	struct remappr_pair_dgl pairing;   /**< pipe-0 handshake in flight */
 	bool     pair_window;              /**< glue policy opens/closes (§17) */
@@ -479,6 +510,15 @@ int remappr_hub_pending_add(struct remappr_hub *hub, uint8_t origin,
 			    uint8_t ns, uint32_t now_ms);
 
 /**
+ * True iff a request to @p target_node with @p request_id from an origin OTHER
+ * than @p origin is in flight. Replies match on (node, request_id) only, so
+ * sending a second one would let either origin take the other's reply: check
+ * before transmitting and hold off. 0xFF (never tabled) never clashes. Pure.
+ */
+bool remappr_hub_pending_clash(const struct remappr_hub *hub, uint8_t origin,
+			       uint16_t target_node, uint8_t request_id);
+
+/**
  * Match an uplink reply @p frame (a 0xE2 RUCP frame received on @p pipe) to a
  * pending request and clear that slot. The (target_node) is derived from the
  * pipe's short-id and (request_id) from the frame's cleartext (outer) UCH.
@@ -563,6 +603,58 @@ int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
  * @return bytes written (REMAPPR_DONGLE_NS_NODE_REC), or REMAPPR_RP_EINVAL when no
  * bonded node reports a MAIN role / @p resp_cap too small.
  */
+/**
+ * A pipe whose node is secured (online, session up) and has a short-id but no
+ * known UID yet, or coordinates a cluster (its member list is re-read), skipping
+ * the pipes in @p skip (bit n = pipe n): the next node the dongle should ask for
+ * its identity. @return the pipe, or -1 for none.
+ */
+int remappr_hub_uid_wanted(const struct remappr_hub *hub, uint8_t skip);
+
+/** Record @p pipe's node UID (read from its identity block).
+ *  @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for an unbonded pipe. */
+int remappr_hub_set_node_uid(struct remappr_hub *hub, uint8_t pipe,
+			     const uint8_t uid[REMAPPR_NODE_UID_LEN]);
+
+/**
+ * The bonded nodes whose UID is known, as identity node fields (usb-ids plan
+ * 12.6): UID, personality, online/secured state. A node without a UID is left
+ * out, since a host could not tell it from another. @return entries written.
+ */
+size_t remappr_hub_identity_nodes(const struct remappr_hub *hub,
+				  struct remappr_identity_node *out, size_t cap);
+
+#if REMAPPR_HUB_NODE_MEMBERS > 0
+/**
+ * Record what @p pipe's node said in its identity block @p block: whether it
+ * coordinates a cluster, and its members (node fields marked IDN_MEMBER).
+ * @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for an unbonded pipe or a bad block.
+ */
+int remappr_hub_set_node_members(struct remappr_hub *hub, uint8_t pipe,
+				 const uint8_t *block, size_t len);
+#endif
+
+#if REMAPPR_IDENTITY_NODES_MAX > 0
+/** The dongle's own GET_IDENTITY reply in flight: the inner response
+ *  [cmd|seq|status|0|u16 len|identity block] rebuilt from its frames (§9.2). */
+struct remappr_hub_uid_rx {
+	uint8_t buf[6U + REMAPPR_IDENTITY_MAX_LEN];
+	uint16_t len;
+};
+
+/**
+ * Feed one reply frame ([0xE2][UCH][inner...]) of the dongle's own
+ * GET_IDENTITY request to a node. Frames of one FRAG chain are joined; a
+ * single-frame reply needs no flags. Zero @p rx before the first frame.
+ *
+ * @return 1 when the reply is whole and carries a UID (copied to @p uid), 0
+ *         when more frames follow, or REMAPPR_RP_EINVAL when the reply is an
+ *         error, malformed, or has no valid identity (give up on this ask).
+ */
+int remappr_hub_uid_reply(struct remappr_hub_uid_rx *rx, const uint8_t *frame,
+			  size_t len, uint8_t uid[REMAPPR_NODE_UID_LEN]);
+#endif
+
 int remappr_dongle_ns_get_coordinator(const struct remappr_hub *hub, uint8_t *resp,
 				 size_t resp_cap);
 

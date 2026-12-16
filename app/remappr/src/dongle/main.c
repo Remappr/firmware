@@ -5,6 +5,8 @@
  * receiver: ESB PRX + TDMA beacon loop glued to lib/dongle_hub, fanning out
  * to a composite USB HID device. On boards without the radio/USB stack
  * (native_sim CI smoke) it compiles down to the boot log only.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>

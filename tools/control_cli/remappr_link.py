@@ -4,7 +4,7 @@
 One copy of what control_cli.py, control_auth_cli.py and relay_auth_cli.py
 each carried before:
 
-- finding the vendor (usage page 0xFF00) control interface of a device,
+- finding the vendor (usage page 0xFF52, legacy 0xFF00) control interface of a device,
 - the legacy and universal (0xE2/UCH) request-response round-trips, with
   request-id matching, stale-frame skipping and §9.2 FRAG reassembly,
 - the §19 control-auth session: X25519 + HKDF-SHA256 + AES-128-CCM, byte for
@@ -22,17 +22,19 @@ import select
 import struct
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from remappr_proto import (
     CLUSTER_RELAY,
     CLUSTER_RELAY_REQ_OVERHEAD,
-    NS_CLUSTER,
     CMD_GET_PERSONALITY_MAP,
+    CONTROL_USAGE,
     CONTROL_USAGE_PAGE,
+    CONTROL_USAGE_PAGE_LEGACY,
     EVENT_TAG,
     FRAG_INTER_TIMEOUT_MS,
     FRAG_REASSEMBLY_CAP,
+    NS_CLUSTER,
     NS_COMMON,
     PERSONALITY_NAMES,
     RELAY_READ_RETRIES,
@@ -59,6 +61,7 @@ from remappr_proto import (
     FragmentLost,
     StatusError,
     Timeout,
+    parse_identity,
 )
 
 # §19 handshake verbs (COMMON) and their status.
@@ -88,7 +91,13 @@ FRAME_SCAN = 64
 LEGACY_TIMEOUT_MS = 1000
 UNIVERSAL_TIMEOUT_MS = 1500
 
-VENDOR_PAGE_DESC = b"\x06\x00\xff"  # report descriptor: Usage Page (0xFF00)
+# Report descriptor openings: the Remappr usage pair (Usage Page + Usage), and
+# the legacy page, trusted only on the dev VID (usb-ids plan §7.6).
+CONTROL_DESC = bytes((0x06, CONTROL_USAGE_PAGE & 0xFF, CONTROL_USAGE_PAGE >> 8,
+                      0x09, CONTROL_USAGE))
+LEGACY_DESC = bytes((0x06, CONTROL_USAGE_PAGE_LEGACY & 0xFF, CONTROL_USAGE_PAGE_LEGACY >> 8))
+FEATURE_ITEM = 0xB1      # report descriptor Feature main item (1-byte data)
+IDENTITY_READ_LEN = 256  # a dongle's report grows with its nodes (REMAPPR_IDENTITY_MAX_LEN)
 _HID_ID = re.compile(r"HID_ID=([0-9A-F]+):([0-9A-F]{8}):([0-9A-F]{8})")
 
 # Where the persistent host identity lived before (world-readable, RAM tmpfs).
@@ -99,24 +108,67 @@ LEGACY_KEY_PATH = "/tmp/remappr_hil/host_id.key"
 
 @dataclass(frozen=True)
 class ControlInterface:
-    """One vendor control interface: where to open it and its USB ids."""
+    """One vendor control interface: where to open it, its USB ids, and the
+    identity block it answered with (None on a legacy interface)."""
     path: str
     vid: int
     pid: int
     backend: str  # "hidraw" or "hidapi"
+    identity: dict | None = field(default=None, compare=False, hash=False)
+
+
+def _identity_of(raw) -> dict | None:
+    """The identity in a Feature-report read: hosts put the report id (0)
+    first, so try the block after it, then as-is."""
+    data = bytes(raw or b"")
+    return parse_identity(data[1:]) or parse_identity(data)
+
+
+def _hidraw_feature(path: str) -> bytes:
+    """GET_REPORT(Feature) on /dev/hidrawN: HIDIOCGFEATURE, report id 0. A
+    read: nothing is written to the device."""
+    import fcntl
+    buf = bytearray(IDENTITY_READ_LEN + 1)
+    req = (3 << 30) | (len(buf) << 16) | (ord("H") << 8) | 0x07  # _IOWR('H', 7, len)
+    fd = os.open(path, os.O_RDWR)
+    try:
+        n = fcntl.ioctl(fd, req, buf)
+    finally:
+        os.close(fd)
+    return bytes(buf[:n]) if isinstance(n, int) and n > 0 else bytes(buf)
+
+
+def _accept(vid: int, desc: bytes | None, usage_page: int | None,
+            read_feature) -> tuple[bool, dict | None]:
+    """Whether an interface is a Remappr control interface, proven by reads
+    only: the Remappr usage pair, a Feature report in the descriptor (when it
+    is known), and an identity block that parses (magic, CRC). The legacy page
+    is accepted on the dev VID only, where nothing else lives."""
+    new = desc[:5] == CONTROL_DESC if desc is not None else usage_page == CONTROL_USAGE_PAGE
+    if new:
+        if desc is not None and FEATURE_ITEM not in desc:
+            return False, None
+        try:
+            ident = _identity_of(read_feature())
+        except (OSError, ValueError):
+            return False, None
+        return ident is not None, ident
+    legacy = desc[:3] == LEGACY_DESC if desc is not None \
+        else usage_page == CONTROL_USAGE_PAGE_LEGACY
+    return legacy and vid == REMAPPR_VID, None
 
 
 def _hidapi():
     try:
-        import hid  # noqa: PLC0415 — optional; Linux reads /dev/hidraw directly
+        import hid
     except ImportError:
         return None
     return hid
 
 
-def _sysfs_hidraw_interfaces(vid: int) -> list[ControlInterface]:
-    """Every /dev/hidrawN of @p vid whose report descriptor opens with the
-    vendor usage page (Linux)."""
+def _sysfs_hidraw_interfaces(vid: int | None) -> list[ControlInterface]:
+    """Every /dev/hidrawN that is a Remappr control interface (_accept), of
+    any VID or only @p vid (Linux)."""
     base = "/sys/class/hidraw"
     if not os.path.isdir(base):
         return []
@@ -130,30 +182,51 @@ def _sysfs_hidraw_interfaces(vid: int) -> list[ControlInterface]:
                 desc = f.read()
         except OSError:
             continue
-        if m is None or int(m.group(2), 16) != vid:
+        if m is None:
             continue
-        if desc[:3] == VENDOR_PAGE_DESC:
-            found.append(ControlInterface(f"/dev/{name}", vid, int(m.group(3), 16),
-                                          "hidraw"))
+        dev_vid, path = int(m.group(2), 16), f"/dev/{name}"
+        if vid is not None and dev_vid != vid:
+            continue
+        ok, ident = _accept(dev_vid, desc, None, lambda p=path: _hidraw_feature(p))
+        if ok:
+            found.append(ControlInterface(path, dev_vid, int(m.group(3), 16),
+                                          "hidraw", ident))
     return found
 
 
-def _hidapi_interfaces(vid: int) -> list[ControlInterface]:
+def _hidapi_feature(hid, path) -> list[int]:
+    dev = hid.device()
+    dev.open_path(path)
+    try:
+        return dev.get_feature_report(0, IDENTITY_READ_LEN + 1)
+    finally:
+        dev.close()
+
+
+def _hidapi_interfaces(vid: int | None) -> list[ControlInterface]:
+    """Every Remappr control interface hidapi sees (_accept; hidapi gives the
+    usage page, not the descriptor)."""
     hid = _hidapi()
     if hid is None:
         return []
-    return [ControlInterface(d["path"], vid, d["product_id"], "hidapi")
-            for d in hid.enumerate(vid, 0)
-            if d.get("usage_page") == CONTROL_USAGE_PAGE]
+    found = []
+    for d in hid.enumerate(vid or 0, 0):
+        ok, ident = _accept(d["vendor_id"], None, d.get("usage_page"),
+                            lambda p=d["path"]: _hidapi_feature(hid, p))
+        if ok:
+            found.append(ControlInterface(d["path"], d["vendor_id"], d["product_id"],
+                                          "hidapi", ident))
+    return found
 
 
-def list_control_interfaces(vid: int = REMAPPR_VID) -> list[ControlInterface]:
-    """Every control interface of @p vid, whatever its PID. hidraw first (some
-    hidapi builds report usage page 0 for every interface)."""
+def list_control_interfaces(vid: int | None = None) -> list[ControlInterface]:
+    """Every Remappr control interface, of any VID (or only @p vid), whatever
+    its PID. hidraw first (some hidapi builds report usage page 0 for every
+    interface)."""
     return _sysfs_hidraw_interfaces(vid) or _hidapi_interfaces(vid)
 
 
-def find_control_path(vid: int, pid: int):
+def find_control_path(vid: int | None, pid: int):
     """The hidapi path of @p vid:@p pid's control interface, or None."""
     for ci in _hidapi_interfaces(vid):
         if ci.pid == pid:
@@ -161,10 +234,9 @@ def find_control_path(vid: int, pid: int):
     return None
 
 
-def find_control_hidraw(vid: int, pid: int):
+def find_control_hidraw(vid: int | None, pid: int):
     """'/dev/hidrawN' of @p vid:@p pid's control interface, or None. Matches
-    the full VID:PID: a node and a dongle both carry VID 0x1209 and a 0xFF00
-    interface."""
+    the PID too: a node and a dongle can share a VID."""
     for ci in _sysfs_hidraw_interfaces(vid):
         if ci.pid == pid:
             return ci.path
@@ -200,8 +272,14 @@ def open_interface(ci: ControlInterface):
     return dev
 
 
-def open_backend(vid: int, pid: int, hidraw: str | None = None):
-    """Open @p vid:@p pid's control interface (or the forced @p hidraw)."""
+def _ids(vid: int | None, pid: int | None = None) -> str:
+    v = "any VID" if vid is None else f"VID 0x{vid:04x}"
+    return v if pid is None else f"{v}, PID 0x{pid:04x}"
+
+
+def open_backend(vid: int | None, pid: int, hidraw: str | None = None):
+    """Open the control interface with PID @p pid (of @p vid, or any VID), or
+    the forced @p hidraw."""
     if hidraw:
         return RawHid(hidraw)
     for ci in list_control_interfaces(vid):
@@ -209,7 +287,7 @@ def open_backend(vid: int, pid: int, hidraw: str | None = None):
             return open_interface(ci)
     raise ControlError(
         f"no control interface (usage page 0x{CONTROL_USAGE_PAGE:04x}) on "
-        f"{vid:04x}:{pid:04x} — is it plugged in and running "
+        f"{_ids(vid, pid)} — is it plugged in and running "
         "CONFIG_REMAPPR_CONTROL_USB? (try --hidraw /dev/hidrawN)")
 
 
@@ -265,16 +343,17 @@ def probe_interface(ci: ControlInterface) -> Found:
     return Found(ci, pm[0], pm[1])
 
 
-def pick_device(want: Want, vid: int = REMAPPR_VID, probe=probe_interface
+def pick_device(want: Want, vid: int | None = None, probe=probe_interface
                 ) -> ControlInterface:
-    """The one attached control interface that is @p want. The PID is a
-    per-board setting, so every interface of @p vid is asked who it is. With
+    """The one attached control interface that is @p want. VID and PID are the
+    board maker's, so every Remappr interface (of @p vid when given) is asked
+    who it is. With
     no match for "any node" and a single device attached, that device is
     used (info on a lone dongle). Several matches are an error: pick one with
     --pid or --hidraw."""
     found = [probe(ci) for ci in list_control_interfaces(vid)]
     if not found:
-        raise ControlError(f"no Remappr control interface (VID 0x{vid:04x}, usage "
+        raise ControlError(f"no Remappr control interface ({_ids(vid)}, usage "
                            f"page 0x{CONTROL_USAGE_PAGE:04x}) attached — plugged in? "
                            "udev permissions? CONFIG_REMAPPR_CONTROL_USB?")
     match = [f for f in found if f.role is not None and want.matches(f.role, f.personality)]
@@ -289,8 +368,8 @@ def pick_device(want: Want, vid: int = REMAPPR_VID, probe=probe_interface
                        "--pid or --hidraw")
 
 
-def open_link(want: Want, vid: int = REMAPPR_VID, pid: int | None = None,
-              hidraw: str | None = None) -> "Link":
+def open_link(want: Want, vid: int | None = None, pid: int | None = None,
+              hidraw: str | None = None) -> Link:
     """A Link to the forced --hidraw / --pid interface, else to the device
     pick_device() finds for @p want."""
     if hidraw or pid is not None:
@@ -350,12 +429,14 @@ def load_host_key(path: str | None = None) -> bytes:
 
 def _crypto():
     try:
-        from cryptography.exceptions import InvalidTag  # noqa: PLC0415
-        from cryptography.hazmat.primitives.asymmetric.x25519 import (  # noqa: PLC0415
-            X25519PrivateKey, X25519PublicKey)
-        from cryptography.hazmat.primitives.ciphers.aead import AESCCM  # noqa: PLC0415
-        from cryptography.hazmat.primitives.hashes import SHA256  # noqa: PLC0415
-        from cryptography.hazmat.primitives.kdf.hkdf import HKDF  # noqa: PLC0415
+        from cryptography.exceptions import InvalidTag
+        from cryptography.hazmat.primitives.asymmetric.x25519 import (
+            X25519PrivateKey,
+            X25519PublicKey,
+        )
+        from cryptography.hazmat.primitives.ciphers.aead import AESCCM
+        from cryptography.hazmat.primitives.hashes import SHA256
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
     except ImportError as e:
         raise ControlError("sealed (§19) verbs need `cryptography` "
                            "(pip install cryptography)") from e
@@ -445,7 +526,7 @@ def status_name(status: int) -> str:
 class Link:
     """One open control interface: legacy, universal and sealed round-trips."""
 
-    def __init__(self, vid: int = REMAPPR_VID, pid: int | None = None,
+    def __init__(self, vid: int | None = None, pid: int | None = None,
                  hidraw: str | None = None, *, backend=None):
         self._dev = backend if backend is not None else open_backend(vid, pid, hidraw)
         self._seq = 0

@@ -1,0 +1,15 @@
+tests:
+  remappr.identity:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr identity
+  remappr.identity.nodes:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr identity
+    extra_configs:
+      - CONFIG_REMAPPR_IDENTITY_NODES=3

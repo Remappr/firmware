@@ -28,16 +28,19 @@ config REMAPPR_USBD_VID
 	hex "USB vendor ID"
 	default 0x1209
 	help
-	  Development VID from pid.codes (community open-hardware allocation).
-	  Replace with a project allocation before any public release.
+	  USB vendor ID. The default 0x1209 (pid.codes) is a development value:
+	  hardware that ships needs a VID its maker owns (USB-IF, a chip
+	  vendor's PID program, or pid.codes for open hardware). The build warns
+	  while it is 0x1209. Hosts find a Remappr device by its control
+	  interface, not by this ID.
 
 config REMAPPR_USBD_PID
 	hex "USB product ID"
 	default 0x0001
 	help
-	  Development PIDs under the pid.codes VID (0x1209): 0x0001 keyboard,
-	  0x0002 dongle, 0x0003 mouse, 0x0004 joystick. Replace with a project allocation before any public
-	  release.
+	  USB product ID. The defaults (0x0001 keyboard, 0x0002 dongle, 0x0003
+	  mouse, 0x0004 joystick, under the development VID 0x1209) are for
+	  development only; hardware that ships sets its maker's own PID.
 
 config REMAPPR_USBD_CLASS_TOGGLE
 	bool

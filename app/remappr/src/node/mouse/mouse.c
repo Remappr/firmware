@@ -37,6 +37,9 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include <remappr/boot.h>
 #include <remappr/device_runtime.h>
 #include <remappr/hid_mouse.h>
+#if defined(CONFIG_REMAPPR_HID)
+#include <remappr/hid.h> /* keyboard interface beside the pointer */
+#endif
 #include <remappr/mouse.h>
 #include <remappr/report_rate.h>
 #if defined(CONFIG_REMAPPR_HOST_LINK)
@@ -59,6 +62,10 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #endif
 
 #include "mouse_config.h"
+#include "node_hold.h"
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+#include "engine/node_engine.h"
+#endif
 
 /* Raw deltas of the current input report, transformed together at its sync so
  * the acceleration curve sees the sample's real speed. */
@@ -80,6 +87,24 @@ static struct raw_sample raw;
 static uint32_t seen_generation;
 static uint32_t seen_applied;
 static uint8_t seen_map[REMAPPR_MOUSE_BUTTONS];
+/* Owners holding each reported button: a native press, a direct action, the
+ * engine (behavior-editing plan §1 button contract 4). */
+static uint8_t held[REMAPPR_MOUSE_BUTTONS];
+
+/* One owner's edge on reported button @p idx; the report follows the count. */
+static void hold_button(uint8_t idx, bool pressed)
+{
+	if (idx < REMAPPR_MOUSE_BUTTONS && node_hold_edge(&held[idx], pressed)) {
+		remappr_mouse_button(&acc, idx, pressed);
+	}
+}
+
+/* Every button up and every owner forgotten (a new config). */
+static void release_buttons(void)
+{
+	memset(held, 0, sizeof(held));
+	remappr_mouse_set_buttons(&acc, 0U);
+}
 
 /* Coalesced report sink. With the host-link arbiter compiled in, the report
  * rides the single highest-priority ready transport (USB -> 2.4 GHz -> BLE),
@@ -160,6 +185,10 @@ static uint32_t loop_wait_us(void)
 {
 	uint32_t wait = held_back ? pace_wait_us(now_us()) : REMAPPR_APP_LOOP_FOREVER_US;
 
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	wait = node_engine_wait_us(wait); /* tap-hold, macro steps */
+#endif
+
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	if (remappr_cluster_fwd_pending() || remappr_cluster_uplink_settling()) {
 		wait = MIN(wait, report_period_us());
@@ -175,7 +204,7 @@ static uint32_t loop_wait_us(void)
 static void route_pointer(const struct remappr_output_descriptor *d)
 {
 	if (d->u.pointer.op == REMAPPR_MOUSE_KEY) {
-		remappr_mouse_button(&acc, d->u.pointer.code, d->pressed);
+		hold_button(d->u.pointer.code, d->pressed);
 	}
 }
 
@@ -223,18 +252,44 @@ static bool bound_edge(uint8_t physical, bool pressed)
 	return true;
 }
 
-/* A physical button edge: its bound action, else the button the config maps
- * it to. */
+/* The button's native control: the button the config maps it to. */
+static void native_edge(uint16_t physical, bool pressed)
+{
+	int to = remappr_mouse_map_button(mouse_config_motion(), (uint8_t)physical);
+
+	if (to >= 0) {
+		hold_button((uint8_t)to, pressed);
+	}
+}
+
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+/* &mouse from the engine: a KEY presses one of this mouse's buttons. Motion
+ * and scroll keys have no repeat driver on a mouse node yet. */
+static void engine_mouse(void *user, enum remappr_mouse_op op, uint8_t code, bool pressed)
+{
+	ARG_UNUSED(user);
+	if (op == REMAPPR_MOUSE_KEY) {
+		hold_button(code, pressed);
+	} else if (pressed) {
+		LOG_WRN("Pointer op %d on a mouse button: not supported here", (int)op);
+	}
+}
+#endif
+
+/* A physical button edge (plan §1 button contract): its direct action, else
+ * the engine when the keymap binds it, else its native control. */
 static void button_edge(int physical, bool pressed)
 {
 	if (physical < 0 || bound_edge((uint8_t)physical, pressed)) {
 		return;
 	}
-	int to = remappr_mouse_map_button(mouse_config_motion(), (uint8_t)physical);
-
-	if (to >= 0) {
-		remappr_mouse_button(&acc, (uint8_t)to, pressed);
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	if (node_engine_owns((uint16_t)physical)) {
+		node_engine_edge((uint16_t)physical, pressed);
+		return;
 	}
+#endif
+	native_edge((uint16_t)physical, pressed);
 }
 
 /* End of an input report: transform its deltas, accumulate, send. */
@@ -274,7 +329,7 @@ static void follow_settings(void)
 	}
 	memcpy(seen_map, m->button_map, sizeof(seen_map));
 	seen_applied = mouse_config_applied();
-	remappr_mouse_set_buttons(&acc, 0U);
+	release_buttons();
 	flush();
 }
 
@@ -471,7 +526,14 @@ static int boot_hal(void)
 	}
 #endif
 
+#if defined(CONFIG_REMAPPR_HID)
+	/* The board also declares the keyboard interface (keys, media keys and
+	 * system control from the engine): it registers the pointer with its
+	 * own and enables the device once. */
+	err = remappr_hid_init();
+#else
 	err = remappr_hid_mouse_init();
+#endif
 	if (err) {
 		LOG_ERR("HID mouse init failed (%d)", err);
 	}
@@ -490,6 +552,14 @@ static int boot_pipelines(const struct remappr_role_output *role)
 {
 	ARG_UNUSED(role);
 
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	/* Before the config: applying it loads the keymap. */
+	node_engine_init(&(const struct node_engine_desc){
+		.positions = REMAPPR_MOUSE_BUTTONS,
+		.native = native_edge,
+		.mouse = engine_mouse,
+	});
+#endif
 	/* Before the radio: the config's radio settings are kept until it starts. */
 	int err = mouse_config_init();
 
@@ -556,6 +626,11 @@ static const struct remappr_boot_ops boot_ops = {
 static void step(void)
 {
 	wait_events(loop_wait_us());
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	if (node_engine_poll()) {
+		flush(); /* a decision or macro step that fell due */
+	}
+#endif
 	if (held_back) {
 		flush();
 	}

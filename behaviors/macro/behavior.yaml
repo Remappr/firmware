@@ -9,4 +9,6 @@ params: []
 recommended_for: [keyboard, mouse, joystick]
 requires: []
 token: false
+editor: definition
+table: macros
 handlers: { press: macro_press }

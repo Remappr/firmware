@@ -9,4 +9,5 @@ params:
   - { name: window, type: ms, slot: tap }
 recommended_for: [keyboard]
 requires: []
+table: leaderSequences
 handlers: { press: leader_press }

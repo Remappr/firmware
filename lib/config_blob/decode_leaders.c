@@ -66,6 +66,12 @@ int kmd_decode_leaders(const uint8_t *buf, size_t len,
 			return REMAPPR_CONFIG_ERR_BOUNDS;
 		}
 
+		if (pools->leaders == NULL) { /* check only */
+			off += num_usages;
+			u_used = (uint16_t)(u_used + num_usages);
+			continue;
+		}
+
 		uint8_t *ulist = &pools->leader_usages[u_used];
 
 		for (uint8_t k = 0; k < num_usages; k++) {

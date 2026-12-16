@@ -536,6 +536,12 @@ struct remappr_name_entry {
  * cell[layer * num_positions + position]) plus combos and timing defaults.
  */
 struct remappr_keymap {
+#if CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS > 0
+	/* An explicit empty list disables all pairs. Omission uses defaults. */
+	bool custom_alt_repeat;
+	uint8_t num_alt_pairs;
+	uint8_t alt_pairs[CONFIG_REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS][2];
+#endif
 	const struct remappr_behavior *cells;
 	uint8_t  num_layers;
 	uint16_t num_positions;

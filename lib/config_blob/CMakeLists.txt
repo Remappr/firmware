@@ -5,13 +5,15 @@ zephyr_library_sources(config_blob.c keymap_decode.c keymap_encode.c
 		       personality_decode.c action_decode.c config_check.c)
 # keymap_decode is split per blob table for navigability; cross-TU decoders are
 # the kmd_* declarations in keymap_decode_internal.h.
-zephyr_library_sources(decode_macros.c decode_combos.c decode_conditionals.c
+zephyr_library_sources(decode_alt_repeat.c decode_macros.c decode_combos.c decode_conditionals.c
 		       decode_key_overrides.c decode_leaders.c decode_poshold.c
 		       decode_encoders.c decode_sliders.c decode_mouse.c decode_cluster.c
 		       decode_autocorrect.c decode_dongle.c
 		       decode_radio.c decode_power.c decode_display.c decode_update.c)
 # Link/latency profile resolver + constraint table + its blob decoder (§8, N6).
 zephyr_library_sources(link_profile.c decode_link_profile.c)
+# GET_TABLE_LIMITS / GET_OP_SUPPORT page encoders (behavior-editing plan §2-3).
+zephyr_library_sources(table_limits.c)
 
 # Compiled-in recovery (safe) blob — links into the config_blob library so it can
 # reuse remappr_crc32() / the wire constants (§G, Phase G).
