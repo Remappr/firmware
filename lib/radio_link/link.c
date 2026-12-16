@@ -27,11 +27,25 @@ int rl_set_state(struct remappr_link *link, enum remappr_link_state s)
 	 * window (supervision trip, rekey, dongle REVOKE, unpair). Drop it so a
 	 * re-established/re-keyed session never TXes a frame the dongle cannot open
 	 * — which would burn its §17 abuse budget and tear the link down. */
-	if (link->state == REMAPPR_LINK_LINKED) {
+	/* A sync loss that may resume on the same session keeps the staged replies
+	 * until the hunt ends: LINKED again sends them, anything else drops them. */
+	const bool keep_ctrl = link->state == REMAPPR_LINK_LINKED &&
+			       s == REMAPPR_LINK_SEARCHING && link->fast_resume;
+
+	if (link->state == REMAPPR_LINK_SEARCHING && s != REMAPPR_LINK_LINKED) {
+		link->fast_resume = false;
 		if (link->ctrl_pend_len > 0U) {
 			link->stat_relay[REMAPPR_RELAY_TX_LINK_LOST]++;
 		}
 		rl_ctrl_clear(link);
+	}
+	if (link->state == REMAPPR_LINK_LINKED) {
+		if (!keep_ctrl) {
+			if (link->ctrl_pend_len > 0U) {
+				link->stat_relay[REMAPPR_RELAY_TX_LINK_LOST]++;
+			}
+			rl_ctrl_clear(link);
+		}
 		rl_kbd_collapse(link);
 		/* A kept mouse frame is sealed under the ending session too. */
 		link->mouse_resend = false;

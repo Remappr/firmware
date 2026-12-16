@@ -860,8 +860,9 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	int acts = 0;
 
 	/* Beacon supervision (§15): silence -> back to the channel hunt.
-	 * The session is torn by re-establishment, not here — the dongle's
-	 * failsafe already released our keys.
+	 * The session is kept: the dongle holds it across silence (its failsafe
+	 * only releases our held HID keys), so a short loss resumes on it
+	 * (fast_resume); a longer one re-establishes.
 	 *
 	 * Held off while a §6 relay reply is in flight (ctrl_pend_len > 0): during
 	 * a control burst the node is deaf to beacons in its own reply-TX windows,
@@ -892,6 +893,9 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 		link->synced = false;
 		rl_clear_handshake(link);
 		if (link->bonded) {
+			link->fast_resume = link->state == REMAPPR_LINK_LINKED &&
+					    link->session.established;
+			link->sync_lost_us = now_us;
 			acts |= rl_set_state(link, REMAPPR_LINK_SEARCHING);
 		} else {
 			remappr_pair_dev_reset(&link->pair);

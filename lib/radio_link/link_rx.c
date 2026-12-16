@@ -49,6 +49,21 @@ static int session_watch(struct remappr_link *link,
 	return (err < 0) ? err : acts;
 }
 
+/* Back to LINKED (a session resume, or a short hunt on the kept session). */
+static void rl_link_resumed(struct remappr_link *link)
+{
+	/* Push the current full keyboard state once linked — the dongle's
+	 * failsafe released it while we were silent (§15). */
+	link->kbd_acked = false;
+	remappr_kbd_tx_change(&link->kbd_tx);
+	/* Re-send the §5 role on every resume too (radio_proto.h REPORT_ROLE
+	 * contract): a ROLE uplink is cleared when emitted, ACKed or not, so
+	 * this is what repairs a lost one without waiting for a role change. */
+	if (link->cfg.node_role != 0U) {
+		link->role_pending = link->cfg.node_role;
+	}
+}
+
 static int rx_beacon(struct remappr_link *link, const uint8_t *data,
 		     size_t len, uint32_t now_us, struct remappr_link_out *out)
 {
@@ -79,9 +94,21 @@ static int rx_beacon(struct remappr_link *link, const uint8_t *data,
 	}
 	acts |= rl_chanmem_adopt(link);
 
-	/* Coming out of the channel hunt: a bonded device owes a session
-	 * resume before any input may flow (§17). */
-	if (link->state == REMAPPR_LINK_SEARCHING) {
+	/* Coming out of a short hunt: the dongle still holds our session (it keeps
+	 * one across silence), so go on with it — counters continue, the replies
+	 * staged under it still open. Else a bonded device owes a session resume
+	 * before any input may flow (§17). Should the dongle have dropped it after
+	 * all, session_watch sees our frames go untaken and re-establishes. */
+	if (link->state == REMAPPR_LINK_SEARCHING && link->fast_resume &&
+	    link->session.established && !remappr_session_needs_rekey(&link->session) &&
+	    /* Signed: a beacon received just before the trip carries an earlier
+	     * RX stamp than sync_lost_us. */
+	    (int32_t)(now_us - link->sync_lost_us) < (int32_t)REMAPPR_LINK_FAST_RESUME_US) {
+		link->fast_resume = false;
+		link->session_miss = 0U;
+		rl_link_resumed(link);
+		acts |= rl_set_state(link, REMAPPR_LINK_LINKED);
+	} else if (link->state == REMAPPR_LINK_SEARCHING) {
 		acts |= rl_set_state(link, REMAPPR_LINK_SESSION);
 		err = rl_issue_handshake(link);
 		if (err < 0) {
@@ -172,17 +199,7 @@ static int rx_handshake(struct remappr_link *link, const uint8_t *payload,
 		}
 		rl_clear_handshake(link);
 		link->resume_fail = 0U; /* resume succeeded — reset §17 re-arm counter */
-
-		/* Push the current full keyboard state once linked — the
-		 * dongle starts from nothing after a resume (§15). */
-		link->kbd_acked = false;
-		remappr_kbd_tx_change(&link->kbd_tx);
-		/* Re-send the §5 role on every resume too (radio_proto.h REPORT_ROLE
-		 * contract): a ROLE uplink is cleared when emitted, ACKed or not, so
-		 * this is what repairs a lost one without waiting for a role change. */
-		if (link->cfg.node_role != 0U) {
-			link->role_pending = link->cfg.node_role;
-		}
+		rl_link_resumed(link);
 		return rl_set_state(link, REMAPPR_LINK_LINKED);
 	}
 
