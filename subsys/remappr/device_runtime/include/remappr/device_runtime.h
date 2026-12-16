@@ -90,13 +90,6 @@ void remappr_device_runtime_control_serve(enum remappr_device_runtime_transport 
 bool remappr_device_runtime_current(const uint8_t **req, size_t *len,
 				    remappr_device_runtime_send_fn *send);
 
-/**
- * True while a control session is live and held by a transport other than
- * @p from: a handshake from @p from would be refused (identity link-busy flag).
- * Always false in an image without control auth.
- */
-bool remappr_device_runtime_link_busy(enum remappr_device_runtime_transport from);
-
 #else /* an image without the control protocol has nothing to serve */
 
 static inline void remappr_device_runtime_control_attach(struct remappr_control *c, bool presence)
@@ -109,13 +102,22 @@ static inline void remappr_device_runtime_control_poll(void)
 {
 }
 
+#endif /* CONFIG_REMAPPR_CONTROL */
+
+/**
+ * True while a control session is live and held by a transport other than
+ * @p from: a handshake from @p from would be refused (identity link-busy flag).
+ * Always false in an image without the runtime's control auth (a dongle).
+ */
+#if defined(CONFIG_REMAPPR_DEVICE_RUNTIME) && defined(CONFIG_REMAPPR_CONTROL)
+bool remappr_device_runtime_link_busy(enum remappr_device_runtime_transport from);
+#else
 static inline bool remappr_device_runtime_link_busy(enum remappr_device_runtime_transport from)
 {
 	(void)from;
 	return false;
 }
-
-#endif /* CONFIG_REMAPPR_CONTROL */
+#endif
 
 /**
  * Forget the bonded dongle and re-arm for a fresh pair. @return 0 when queued,
