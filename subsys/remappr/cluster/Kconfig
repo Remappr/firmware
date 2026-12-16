@@ -119,8 +119,15 @@ config REMAPPR_CLUSTER_RELAY
 config REMAPPR_CLUSTER_RELAY_QUEUE
 	int "Relayed frames queued for the dispatch thread"
 	depends on REMAPPR_CLUSTER_RELAY
-	default 3
+	default 6
 	range 1 8
+	help
+	  A member sends its whole reply chain at once: up to 6 frames (a
+	  320-byte reply in 64-byte frames, device_runtime DISPATCH_CAP).
+	  Hold one whole chain, since the dispatch thread may be busy sending
+	  the frames before it on a slow host path (the radio via the
+	  coprocessor); a frame dropped here costs the requester its relay
+	  timeout.
 
 choice REMAPPR_CLUSTER_PEER_LINK
 	prompt "Peer cluster link"
