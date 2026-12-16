@@ -632,8 +632,11 @@ def cmd_recover(args: argparse.Namespace) -> None:
 
 def cmd_update_status(ctrl: Control) -> None:
     dev, cached = fw_update.status(ctrl)
-    print(f"  device: {FW_XFER_STATES.get(dev['state'], dev['state'])}, "
-          f"{dev['received']}/{dev['size']} B (id {dev['id']})")
+    if "state" in dev:  # no FW_STATUS on a unit without the remappr-slot route
+        print(f"  device: {FW_XFER_STATES.get(dev['state'], dev['state'])}, "
+              f"{dev['received']}/{dev['size']} B (id {dev['id']})")
+    else:
+        print("  device: no in-app slot (bootloader routes only)")
     slot = dev["info"].get("slot")
     if slot:
         print(f"  running {slot['running']}, flags 0x{slot['flags']:02x}, max {slot['max']} B")

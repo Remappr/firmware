@@ -1115,7 +1115,8 @@ product hand overlays are deleted; bench fixtures stay.
      odd length failed the bootloader's CRC). The stick's MCUboot USB DFU
      is unreachable by hand: its Open Bootloader enters its own DFU on SW1
      at power-up and on RESET, and it already covers manual and software
-     recovery, so the stick builds without it (ruled 2026-12-14). Linux
+     recovery, so the stick builds without it (ruled 2026-12-14). Later
+     (2026-12-16) the stick dropped MCUboot altogether: see D2. Linux
      needs a udev rule for `1209:0005` (dfu-util opens the USB device).
 5. **Sub-chips.** SPI `FW_*` into the coprocessor; paired apply and confirm, and
    the ordering rules. HIL: break either image, both revert.
@@ -1151,7 +1152,15 @@ Ruled 2026-10-13:
 - **D1 Transfer protocol:** the `FW` verbs on RUCP, not mcumgr SMP. In v0.2
   they serve the `remappr-slot` and `remappr-forward` routes.
 - **D2 The stick:** MCUboot behind its Nordic bootloader, installed once; the
-  Nordic bootloader stays as recovery.
+  Nordic bootloader stays as recovery. Amended 2026-12-16 (user): no MCUboot on
+  the stick. Its Open Bootloader CRC-checks the image it installed (MCUboot +
+  slot 0) on every reset and ignores `NO_VALIDATION`; every MCUboot swap or
+  revert rewrites slot 0, so the stick stayed in the Nordic DFU after a
+  `remappr-slot` update. The app links from 0x1000 and the stick updates over
+  `nordic-dfu` only (entered by software through the reset pin). HIL
+  2026-12-16: one nordic-dfu install moved the stick off MCUboot (config v28
+  and both bonds kept); a second update, a 70 s soak and a replug all came back
+  to the app.
 - **D3 Wireless:** USB first; through the dongle in a later phase.
 - **D4 Signing key:** ECDSA P-256, one key per device type. In v0.3 "device
   type" is the image class, set by build config.
