@@ -1325,6 +1325,42 @@ ZTEST(dongle_hub, test_relay_frag_chain_keeps_pending)
 	remappr_hub_reset(&hub);
 }
 
+/* A coordinator answers CLUSTER.RELAY with one reply per member frame on the same
+ * request_id: the entry stays while the member frame says more follow. */
+ZTEST(dongle_hub, test_relay_cluster_member_chain_keeps_pending)
+{
+	struct remappr_hub hub;
+	uint8_t reply[32] = {0};
+	uint8_t origin = 0xFF;
+	/* tag | UCH | cmd RELAY, seq, OK, 0, u16 len | member frame (tag | UCH ...) */
+	const size_t at = 1U + REMAPPR_HUB_UCH_LEN + 6U;
+	const size_t rlen = at + 1U + REMAPPR_HUB_UCH_LEN;
+
+	hub_init(&hub);
+	hub.pipe[3].bonded = true;
+	hub.pipe[3].short_id = 7;
+	zassert_equal(remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_USB, 7, 0x30, 0x0C, 0),
+		      REMAPPR_RP_OK);
+
+	reply[0] = REMAPPR_HUB_UNIVERSAL_TAG;
+	reply[REMAPPR_HUB_F_NS] = 0x0C;
+	reply[REMAPPR_HUB_F_FLAGS] = 0x01; /* a whole outer reply */
+	reply[REMAPPR_HUB_F_REQUEST_ID] = 0x30;
+	reply[1U + REMAPPR_HUB_UCH_LEN] = 0x07; /* CLUSTER.RELAY */
+	reply[at] = REMAPPR_HUB_UNIVERSAL_TAG;
+	reply[at + REMAPPR_HUB_F_FLAGS] = 0x01 | REMAPPR_HUB_UCH_FLAG_FRAG_MORE;
+
+	zassert_equal(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin), REMAPPR_RP_OK,
+		      "member frame 2 still routes home");
+
+	reply[at + REMAPPR_HUB_F_FLAGS] = 0x01; /* the member's last frame */
+	zassert_equal(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin), REMAPPR_RP_OK);
+	zassert_true(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin) < 0,
+		     "retired after the member's last frame");
+	remappr_hub_reset(&hub);
+}
+
 ZTEST(dongle_hub, test_relay_pending_full_and_expire)
 {
 	struct remappr_hub hub;
@@ -1561,6 +1597,10 @@ ZTEST(dongle_hub, test_node_uid_roster)
 	zassert_equal(remappr_hub_identity_nodes(&hub, nodes, ARRAY_SIZE(nodes)), 1U);
 	zassert_mem_equal(nodes[0].uid, bonds[0].uid, REMAPPR_NODE_UID_LEN);
 	zassert_equal(nodes[0].personality, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+#if REMAPPR_HUB_NODE_MEMBERS > 0
+	/* Each loaded node is asked once: its reply says if it coordinates. */
+	zassert_equal(hub.coord_pipes, (uint8_t)(BIT(3) | BIT(4)));
+#endif
 	remappr_hub_reset(&hub);
 }
 

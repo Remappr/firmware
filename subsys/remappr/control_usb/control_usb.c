@@ -118,7 +118,9 @@ static int ctrl_get_report(const struct device *dev, const uint8_t type,
 		return 0;
 	}
 
-	uint8_t block[ID_LEN];
+	/* Static: up to 255 B, and the USB thread (its only caller) has a small
+	 * stack that identity_fn's own locals also use. */
+	static uint8_t block[ID_LEN];
 	int n;
 
 	if (identity_fn != NULL) {

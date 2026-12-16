@@ -294,6 +294,7 @@ int remappr_hub_pending_add(struct remappr_hub *hub, uint8_t origin,
 			 * deadline + namespace, keep the one slot. */
 			e->ns = ns;
 			e->deadline_ms = now_ms + REMAPPR_HUB_RELAY_TIMEOUT_MS;
+			e->member_more = false;
 			return REMAPPR_RP_OK;
 		}
 		if (!e->in_use && free_slot < 0) {
@@ -329,6 +330,27 @@ bool remappr_hub_pending_clash(const struct remappr_hub *hub, uint8_t origin,
 		}
 	}
 	return false;
+}
+
+/* A coordinator answers CLUSTER.RELAY with one reply per member reply frame, all
+ * on the host's request_id (§7.4): a fragmented member reply is several relay
+ * replies. True when this relay reply's member frame says more follow, read from
+ * the frame that opens the reply (tag | UCH | response header | member frame).
+ * A sealed body does not parse and reads as false. */
+#define HUB_NS_CLUSTER      0x0CU /* REMAPPR_NS_CLUSTER (control.h) */
+#define HUB_CLUSTER_RELAY   0x07U /* REMAPPR_CLUSTER_RELAY (cluster_ns.h) */
+#define HUB_RESP_HDR_LEN    6U    /* cmd | seq | status | 0 | u16 len */
+#define HUB_MEMBER_AT       (1U + REMAPPR_HUB_UCH_LEN + HUB_RESP_HDR_LEN)
+
+static bool member_frame_more(const uint8_t *frame, size_t len)
+{
+	const uint8_t *hdr = &frame[1U + REMAPPR_HUB_UCH_LEN];
+	const uint8_t *m = &frame[HUB_MEMBER_AT];
+
+	return len > HUB_MEMBER_AT + REMAPPR_HUB_F_FLAGS &&
+	       frame[REMAPPR_HUB_F_NS] == HUB_NS_CLUSTER && hdr[0] == HUB_CLUSTER_RELAY &&
+	       hdr[2] == 0U /* OK */ && m[0] == REMAPPR_HUB_UNIVERSAL_TAG &&
+	       (m[REMAPPR_HUB_F_FLAGS] & REMAPPR_HUB_UCH_FLAG_FRAG_MORE) != 0U;
 }
 
 int remappr_hub_match_reply(struct remappr_hub *hub, const uint8_t *frame,
@@ -368,7 +390,10 @@ int remappr_hub_match_reply(struct remappr_hub *hub, const uint8_t *frame,
 			if (out_origin != NULL) {
 				*out_origin = e->origin;
 			}
-			if (!more) {
+			if (frame[REMAPPR_HUB_F_FRAG_IDX] == 0U) {
+				e->member_more = member_frame_more(frame, len);
+			}
+			if (!more && !e->member_more) {
 				e->in_use = false; /* last/only frame retires the entry */
 			}
 			return REMAPPR_RP_OK;

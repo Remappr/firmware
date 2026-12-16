@@ -125,6 +125,11 @@ int remappr_hub_init(struct remappr_hub *hub,
 			memcpy(hub->node_uid[b->pipe], b->uid, REMAPPR_NODE_UID_LEN);
 			hub->uid_known |= (uint8_t)(1U << b->pipe);
 		}
+#if REMAPPR_HUB_NODE_MEMBERS > 0
+		/* Asked once even with its UID stored: only its reply says whether
+		 * it coordinates a cluster (and is asked every round after). */
+		hub->coord_pipes |= (uint8_t)(1U << b->pipe);
+#endif
 	}
 
 	/* §6.4: zero-init left every ctrl_owner == 0 == REMAPPR_ORIGIN_USB (a valid
