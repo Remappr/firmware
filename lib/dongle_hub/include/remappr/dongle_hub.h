@@ -221,6 +221,8 @@ struct remappr_hub_pending {
 				*   but ns rides the cleartext outer UCH, so a timed-out
 				*   node still yields a correctly-namespaced ERR_STATE. */
 	uint32_t deadline_ms;  /**< now_ms + relay timeout (§10) */
+	bool     member_more;  /**< the CLUSTER.RELAY reply in flight carries a member
+				*   frame with more to follow (§7.4) */
 };
 
 struct remappr_hub {
@@ -396,6 +398,7 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
 #define REMAPPR_HUB_F_FLAGS          3U    /**< frame[3] = UCH flags          */
 #define REMAPPR_HUB_F_REQUEST_ID     4U    /**< frame[4] = UCH request_id     */
 #define REMAPPR_HUB_F_TARGET         5U    /**< frame[5..6] = UCH target LE   */
+#define REMAPPR_HUB_F_FRAG_IDX       7U    /**< frame[7] = UCH fragment index */
 #define REMAPPR_HUB_REQUEST_ID_NONE  REMAPPR_WIRE_UCH_REQUEST_ID_NONE
 /* §9.2 FRAG-chain marker in the UCH flags byte: set on every fragment of a
  * multi-frame reply except the last, so the relay keeps the pending entry alive

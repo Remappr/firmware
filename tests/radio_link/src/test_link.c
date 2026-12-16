@@ -1039,6 +1039,61 @@ ZTEST(radio_link, test_beacon_loss_and_resync)
 	air_teardown(&a);
 }
 
+/* A short sync loss resumes on the session the dongle still holds: no
+ * handshake (the session counters continue), and typing works at once. */
+ZTEST(radio_link, test_short_loss_resumes_on_session)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	air_run(&a, 8);
+	const uint32_t tx_before =
+		a.link.session.dir[REMAPPR_SESSION_INPUT].tx_counter;
+
+	zassert_true(tx_before > 0U, "the link sent input frames");
+	a.beacons_jammed = true;
+	air_run(&a, 32);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_SEARCHING);
+	a.beacons_jammed = false;
+	for (uint32_t p = 0; p < SCAN_PERIODS &&
+			     remappr_link_state_get(&a.link) != REMAPPR_LINK_LINKED; p++) {
+		air_run(&a, 1);
+		zassert_not_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_SESSION,
+				  "a short loss resumes without a handshake");
+	}
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+	zassert_true(a.link.session.dir[REMAPPR_SESSION_INPUT].tx_counter >= tx_before,
+		     "same session: its counters went on, no handshake reset them");
+
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+	nkro[2] = 0x01;
+	zassert_equal(remappr_link_input_kbd(&a.link, nkro), REMAPPR_RP_OK);
+	air_run(&a, 2);
+	zassert_mem_equal(a.last_kbd, nkro, sizeof(nkro), "the dongle took it");
+	air_teardown(&a);
+}
+
+/* Past REMAPPR_LINK_FAST_RESUME_US the node re-establishes its session. */
+ZTEST(radio_link, test_long_loss_reestablishes_session)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	air_run(&a, 8);
+	const uint32_t tx_before =
+		a.link.session.dir[REMAPPR_SESSION_INPUT].tx_counter;
+
+	a.beacons_jammed = true;
+	air_run(&a, REMAPPR_LINK_FAST_RESUME_US / PERIOD_US + 8U);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_SEARCHING);
+	a.beacons_jammed = false;
+	run_until_linked(&a, SCAN_PERIODS);
+	zassert_true(a.link.session.dir[REMAPPR_SESSION_INPUT].tx_counter < tx_before,
+		     "a fresh session started its counters over");
+	air_teardown(&a);
+}
+
 ZTEST(radio_link, test_session_req_retry)
 {
 	struct air a;

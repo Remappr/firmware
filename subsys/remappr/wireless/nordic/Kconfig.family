@@ -34,4 +34,16 @@ config ESB_MAX_PAYLOAD_LENGTH
 config SOC_FLASH_NRF_PARTIAL_ERASE
 	default y
 
+config REMAPPR_ESB_TX_POWER_DBM
+	int "ESB transmit power (dBm)"
+	default 8 if SOC_NRF52840
+	default 0
+	range -40 8
+	help
+	  Output power for every ESB frame (beacons, uplinks, ACKs). The
+	  nRF52840 reaches +8 dBm; the extra margin keeps the link up next to
+	  a strong 2.4 GHz transmitter (a Wi-Fi access point blocks the
+	  receiver on every channel, not just its own). Must be a value the
+	  SoC supports (nRF52840: -40, -20, -16, -12, -8, -4, 0, 2..8).
+
 endif # REMAPPR_WIRELESS_FAMILY_NORDIC

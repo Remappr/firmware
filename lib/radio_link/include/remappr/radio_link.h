@@ -156,6 +156,11 @@ struct remappr_link_out {
  *  read like GET_KEY_LAYOUT never completes over the relay. 600 ms rides the gap
  *  yet stays under the 1 s relay timeout, so real link loss is still caught. */
 #define REMAPPR_LINK_BEACON_LOSS_US_DEFAULT 600000U
+/** A sync loss shorter than this resumes on the session the dongle still holds
+ *  (it keeps a node's session across silence): no handshake, and the control
+ *  replies staged under it still go out. Longer, or with a rekey due, the node
+ *  re-establishes as before. */
+#define REMAPPR_LINK_FAST_RESUME_US 2000000U
 /** Handshake retry default: re-send REQ after this many beacon periods
  *  without the expected response. */
 #define REMAPPR_LINK_RETRY_PERIODS_DEFAULT  10U
@@ -300,6 +305,8 @@ struct remappr_link {
 	bool     synced;
 	uint32_t epoch_offset;         /**< epoch = local + offset */
 	uint32_t last_beacon_us;       /**< local time of last beacon */
+	uint32_t sync_lost_us;         /**< local time a LINKED link lost sync */
+	bool     fast_resume;          /**< that loss may resume on the session */
 	uint32_t beacon_epoch;         /**< epoch_us the last beacon carried —
 					*   beacon-window (hop) boundaries are
 					*   anchored here, NOT at epoch zero */
