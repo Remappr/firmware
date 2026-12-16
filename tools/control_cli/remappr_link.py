@@ -97,7 +97,7 @@ CONTROL_DESC = bytes((0x06, CONTROL_USAGE_PAGE & 0xFF, CONTROL_USAGE_PAGE >> 8,
                       0x09, CONTROL_USAGE))
 LEGACY_DESC = bytes((0x06, CONTROL_USAGE_PAGE_LEGACY & 0xFF, CONTROL_USAGE_PAGE_LEGACY >> 8))
 FEATURE_ITEM = 0xB1      # report descriptor Feature main item (1-byte data)
-IDENTITY_READ_LEN = 64   # identity Feature report fits (REMAPPR_IDENTITY_MAX_LEN)
+IDENTITY_READ_LEN = 256  # a dongle's report grows with its nodes (REMAPPR_IDENTITY_MAX_LEN)
 _HID_ID = re.compile(r"HID_ID=([0-9A-F]+):([0-9A-F]{8}):([0-9A-F]{8})")
 
 # Where the persistent host identity lived before (world-readable, RAM tmpfs).
