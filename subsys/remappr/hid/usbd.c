@@ -28,8 +28,13 @@
 #if defined(CONFIG_REMAPPR_POWER)
 #include <remappr/power_svc.h>
 #endif
-#if defined(CONFIG_REMAPPR_USBD_CLASS_TOGGLE) && defined(CONFIG_UDC_NRF)
+#if defined(CONFIG_UDC_NRF)
 #include <nrfx_power.h>
+/* The NRF_POWER_HAS_USBREG guards below read 0 when the header is missing,
+ * compiling the USB enable workarounds out without a word. */
+#if !defined(NRF_POWER_HAS_USBREG)
+#error "nrfx_power.h did not define NRF_POWER_HAS_USBREG"
+#endif
 #endif
 LOG_MODULE_REGISTER(remappr_usbd, CONFIG_REMAPPR_HID_LOG_LEVEL);
 
@@ -228,7 +233,10 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 	}
 
 	if (msg->type == USBD_MSG_VBUS_READY) {
-		if (usbd_enable(ctx)) {
+		/* -EALREADY: enabled at start, VBUS being there already. */
+		const int err = usbd_enable(ctx);
+
+		if (err != 0 && err != -EALREADY) {
 			LOG_ERR("Failed to enable device on VBUS ready");
 		}
 	} else if (msg->type == USBD_MSG_VBUS_REMOVED) {
@@ -244,6 +252,36 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 #endif
 }
 
+#if defined(CONFIG_UDC_NRF) && NRF_POWER_HAS_USBREG
+/* Zephyr's udc_nrf acts on two POWER events, each raised once on the cable's
+ * edge: USBDETECTED (-> the VBUS-ready message) and USBPWRRDY (it asserts
+ * USBPULLUP). A bootloader that ran USB itself (the Adafruit UF2 one) jumps to
+ * the image with both spent and VBUS still on: neither comes again, and the
+ * device stays invisible to the host. Enable at once, then re-trigger
+ * USBPWRRDY as usbd_rebuild() does. */
+static bool usb_enable_on_present_vbus(struct usbd_context *ctx)
+{
+	if (nrfx_power_usbstatus_get() != NRFX_POWER_USB_STATE_READY) {
+		return false;
+	}
+
+	const int err = usbd_enable(ctx);
+
+	if (err != 0 && err != -EALREADY) {
+		LOG_ERR("Failed to enable USB device on present VBUS (%d)", err);
+		return false;
+	}
+	NRF_POWER->EVENTS_USBPWRRDY = 1U;
+	return true;
+}
+#else
+static bool usb_enable_on_present_vbus(struct usbd_context *ctx)
+{
+	ARG_UNUSED(ctx);
+	return false;
+}
+#endif
+
 int remappr_usbd_start(void)
 {
 	struct usbd_context *ctx = remappr_usbd_init_device(usbd_msg_cb);
@@ -253,13 +291,16 @@ int remappr_usbd_start(void)
 		return -ENODEV;
 	}
 
-	/* A VBUS-aware controller is enabled from usbd_msg_cb on VBUS ready. */
+	/* A VBUS-aware controller is enabled from usbd_msg_cb on VBUS ready, or
+	 * here when VBUS was on before the image started. */
 	if (!usbd_can_detect_vbus(ctx)) {
 		err = usbd_enable(ctx);
 		if (err) {
 			LOG_ERR("Failed to enable USB device (%d)", err);
 			return err;
 		}
+	} else {
+		(void)usb_enable_on_present_vbus(ctx);
 	}
 #if defined(CONFIG_REMAPPR_USBD_CLASS_TOGGLE)
 	k_mutex_lock(&class_lock, K_FOREVER);
