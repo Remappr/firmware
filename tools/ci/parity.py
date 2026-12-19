@@ -130,7 +130,7 @@ def config_lines(path):
 def dts_lines(path, build):
     with open(path) as f:
         text = f.read()
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
     text = re.sub(r"\bhw-hash = \[[^\]]*\];", "hw-hash = <expected>;", text)
     text = text.replace(build, "<build>")
     return [line.rstrip() for line in text.splitlines() if line.strip()]
