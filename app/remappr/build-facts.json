@@ -8,6 +8,7 @@
   "snippets": [
     "remappr-ble",
     "remappr-ble-peer",
+    "remappr-dongle-radio",
     "remappr-esb-peer",
     "remappr-failover-degrade",
     "remappr-failover-election",

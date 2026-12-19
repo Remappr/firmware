@@ -140,6 +140,7 @@ Snippets add transports and roles. They go **before** `--`.
 | --- | --- |
 | `remappr-radio-local` | 2.4 GHz on the SoC's own radio (single-chip; the radio family follows the SoC) |
 | `remappr-radio-spi` | 2.4 GHz through an external radio coprocessor over SPI |
+| `remappr-dongle-radio` | The dongle's radio family and pairing crypto (every dongle) |
 | `remappr-esb-peer` | The other half of a split over ESB (with `remappr-radio-local` and an esb-peer cluster port) |
 | `remappr-ble-peer` | The other half of a split over BLE (with `remappr-ble` and a ble-peer cluster port) |
 | `remappr-ble` | BLE HID with multi-host profiles and the BLE control service |

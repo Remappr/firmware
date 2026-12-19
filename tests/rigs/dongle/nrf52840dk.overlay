@@ -8,8 +8,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
-#include <remappr/dongle.dtsi>
-
 /* Status LEDs (dts/bindings/remappr,status-led.yaml): which board LED shows
  * what. Nothing in the image hardcodes an LED. */
 / {
