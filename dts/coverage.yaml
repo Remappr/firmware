@@ -28,7 +28,7 @@ remappr,power-off:       {kind: hardware, emitter: board-gen}
 remappr,extra-input:     {kind: hardware, emitter: board-gen}
 gpio-keys:               {kind: hardware, emitter: board-gen}
 remappr,slider:          {kind: hardware, emitter: board-gen}
-analog-axis:             {kind: hardware, emitter: todo J2}
+analog-axis:             {kind: hardware, emitter: board-gen}
 gpio-qdec:               {kind: hardware, emitter: board-gen}
 worldsemi,ws2812-spi:    {kind: hardware, emitter: board-gen}
 remappr,led-zone:        {kind: hardware, emitter: board-gen}
@@ -39,7 +39,7 @@ sinowealth,sh1106:       {kind: hardware, emitter: board-gen}
 gooddisplay,il0323:      {kind: hardware, emitter: board-gen}
 sharp,ls0xx:             {kind: hardware, emitter: board-gen}
 remappr,capabilities:    {kind: hardware, emitter: todo J2}
-remappr,input-layout:    {kind: hardware, emitter: todo J2}
+remappr,input-layout:    {kind: hardware, emitter: board-gen}
 remappr,side-parts:      {kind: hardware, emitter: board-gen}
 remappr,mouse:           {kind: hardware, emitter: board-gen}
 pixart,paw3395:          {kind: hardware, emitter: board-gen}

@@ -2,4 +2,3 @@
 # build from their JSON yet, one per line: the device, then why. user-build.yml
 # lets these fail and fails a listed device that builds, so the list only
 # shrinks. docs/plans/json-config-coverage-plan.md names the gaps.
-remappr/pointer  G8: the JSON cannot turn the USB mouse interface on ("Mouse image has no pointer HID interface")

@@ -63,6 +63,7 @@ tests:
   app.remappr.dongle.nrf52840dongle:
     build_only: true
     extra_args:
+      - remappr_SNIPPET=remappr-dongle-radio
       - FILE_SUFFIX=dongle
       - REMAPPR_FLASHMAP=nrf52840dongle
       - SB_CONFIG_REMAPPR_MCUBOOT=n
@@ -73,6 +74,7 @@ tests:
   app.remappr.dongle.nrf52840dk:
     build_only: true
     extra_args:
+      - remappr_SNIPPET=remappr-dongle-radio
       - FILE_SUFFIX=dongle
       - REMAPPR_FLASHMAP=nrf52840dk
       - remappr_EXTRA_CONF_FILE=../../tests/rigs/dongle/nrf52840dk.conf
@@ -86,6 +88,7 @@ tests:
   app.remappr.dongle.nrf52840dongle.release:
     build_only: true
     extra_args:
+      - remappr_SNIPPET="remappr-dongle-radio;remappr-release"
       - FILE_SUFFIX=dongle
       - REMAPPR_FLASHMAP=nrf52840dongle
       - SB_CONFIG_REMAPPR_MCUBOOT=n
@@ -97,6 +100,7 @@ tests:
   app.remappr.dongle.nrf52840dk.release:
     build_only: true
     extra_args:
+      - remappr_SNIPPET="remappr-dongle-radio;remappr-release"
       - FILE_SUFFIX=dongle
       - REMAPPR_FLASHMAP=nrf52840dk
       - remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
