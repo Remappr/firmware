@@ -284,6 +284,10 @@ static const struct bt_data ad[] = {
 		      BT_UUID_16_ENCODE(BT_UUID_BAS_VAL)),
 };
 
+/* A legacy scan response holds 31 bytes: the name's AD header takes 2. */
+BUILD_ASSERT(sizeof(CONFIG_BT_DEVICE_NAME) - 1 <= 29,
+	     "CONFIG_BT_DEVICE_NAME is longer than a scan response holds (29 bytes)");
+
 static const struct bt_data sd[] = {
 	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME,
 		sizeof(CONFIG_BT_DEVICE_NAME) - 1),

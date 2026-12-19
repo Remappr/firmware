@@ -11,6 +11,10 @@ name: build-user-config
 #       uses: Remappr/firmware/.github/workflows/build-user-config.yml@main
 #       with: { mode: json, path: device.json }
 #
+# A release build (release: true) adds the remappr-release snippet. Its checks
+# refuse MCUboot's published dev key, so a device with MCUboot also passes its
+# own key: `secrets: { signing_key: ${{ secrets.MCUBOOT_KEY }} }` (PEM text).
+#
 # Thin on purpose: every step calls board-gen, west-setup, build_from_json.py
 # or fwpkg, so a user whose case does not fit can write their own job from the
 # same calls. The board-gen version comes from tools/ci/board-gen.ref in the
@@ -30,6 +34,14 @@ on:
         description: Remappr/firmware ref to build. A called workflow cannot read its own ref, so keep it equal to the ref in `uses:`.
         type: string
         default: main
+      release:
+        description: Release build (remappr-release snippet). A device with MCUboot needs the signing_key secret.
+        type: boolean
+        default: false
+    secrets:
+      signing_key:
+        description: MCUboot signing key (PEM text) for a release build.
+        required: false
 
 permissions:
   contents: read
@@ -38,10 +50,11 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     concurrency:
-      group: remappr-build-${{ github.workflow }}-${{ github.ref }}-${{ inputs.path }}
+      group: remappr-build-${{ github.workflow }}-${{ github.ref }}-${{ inputs.path }}-${{ inputs.release }}
       cancel-in-progress: true
     env:
       MODE: ${{ inputs.mode }}
+      RELEASE: ${{ inputs.release }}
       REL: ${{ inputs.path }}
       INPUT: user/${{ inputs.path }}
       ZEPHYR_BASE: ${{ github.workspace }}/zephyr
@@ -121,7 +134,20 @@ jobs:
             ccache-${{ inputs.firmware_ref }}-
 
       - name: Build
-        run: python3 remappr-firmware/tools/recipe/build_from_json.py bundle --out build --run
+        env:
+          SIGNING_KEY: ${{ secrets.signing_key }}
+        run: |
+          args=()
+          if [ "$RELEASE" = true ]; then
+            args+=(--release)
+            # Outside dist/ and bundle/: the key never reaches the artifact.
+            if [ -n "$SIGNING_KEY" ]; then
+              key="$RUNNER_TEMP/signing-key.pem"
+              (umask 077; printf '%s\n' "$SIGNING_KEY" > "$key")
+              args+=(--signing-key "$key")
+            fi
+          fi
+          python3 remappr-firmware/tools/recipe/build_from_json.py bundle --out build --run "${args[@]}"
 
       - name: Update package
         run: |
@@ -160,7 +186,7 @@ jobs:
                   board_gen: (if $bg_ref == "" then null else {ref: $bg_ref} end),
                   source: {repo: $repo, sha: $sha}, date: $date}' > dist/build-info.json
           (cd dist && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS)
-          echo "name=firmware-$device-$version$([ "$MODE" = bundle ] && echo -bundle)" >> "$GITHUB_OUTPUT"
+          echo "name=firmware-$device-$version$([ "$MODE" = bundle ] && echo -bundle)$([ "$RELEASE" = true ] && echo -release)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:

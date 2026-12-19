@@ -111,6 +111,15 @@ source "subsys/logging/Kconfig.template.log_config"
 
 endif # REMAPPR_BLE
 
+# GAP identity advertised to hosts: the USB product name, so a device has one
+# name (a shield's .conf sets it). Appearance 961 (0x03C1) = HID Keyboard.
+config BT_DEVICE_NAME
+	default REMAPPR_USBD_PRODUCT if REMAPPR_BLE && REMAPPR_USBD
+	default "Remappr Keyboard" if REMAPPR_BLE
+
+config BT_DEVICE_APPEARANCE
+	default 961 if REMAPPR_BLE
+
 # Bluetooth sizing for the host link and the BLE peer link (§8.5). One identity
 # and one bond per host profile slot (5 by default; ble.c asserts the fit), and
 # a host may hold the active link while another reconnects mid-switch. A BLE

@@ -43,6 +43,23 @@ jobs:
 | `mode` | `json` or `bundle` | required |
 | `path` | `json`: the `device.json` file. `bundle`: the folder holding `build.json`. Relative to the repo root | required |
 | `firmware_ref` | The firmware branch, tag or commit to build. A called workflow cannot read its own ref, so set it whenever the ref after `@` is not `main` | `main` |
+| `release` | Release build: adds the `remappr-release` snippet (watchdog on, no shell, control auth on). Its checks refuse MCUboot's published dev key, so a device with MCUboot also needs the `signing_key` secret | `false` |
+
+A release build of a device with MCUboot signs with your own key. Store the PEM
+text as a repository secret and pass it on:
+
+```yaml
+    uses: Remappr/firmware/.github/workflows/build-user-config.yml@main
+    with:
+      mode: json
+      path: device.json
+      release: true
+    secrets:
+      signing_key: ${{ secrets.MCUBOOT_KEY }}
+```
+
+The key is written outside the artifact and never uploaded. The artifact name
+ends in `-release`.
 
 To build another firmware version, change both:
 
