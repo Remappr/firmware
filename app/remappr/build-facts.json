@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "configBytes": {
+    "default": 1024,
+    "keyboard": 8192,
+    "keyboard+node-bus": 16384
+  }
+}
