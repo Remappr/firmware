@@ -140,7 +140,7 @@ config JSON ──(Remappr app: schema + compiler)──► RMBC blob ──(USB
 - **The Remappr app** edits the JSON, validates it against the device's
   reported capabilities, compiles it and pushes the blob. The schema and the
   JSON→RMBC compiler live in the client package
-  ([`remapprClientFirmware`](https://github.com/Wolffyx/remapprClientFirmware),
+  ([`remapprClientFirmware`](https://github.com/Remappr/clientFirmware),
   `src/config/`).
 - **The device** stages the blob into its inactive config slot and switches
   only when the blob is complete and valid. A failed push leaves the old config

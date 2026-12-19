@@ -17,5 +17,5 @@
 
 **More**
 
-- [Repository](https://github.com/Wolffyx/Ramappr-firmware)
-- [In-repo docs](https://github.com/Wolffyx/Ramappr-firmware/blob/main/docs/README.md)
+- [Repository](https://github.com/Remappr/firmware)
+- [In-repo docs](https://github.com/Remappr/firmware/blob/main/docs/README.md)

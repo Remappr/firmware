@@ -82,12 +82,12 @@ On-chip 2.4 GHz for a node adds a fragment from the app directory:
 -Dremappr_SNIPPET=remappr-radio-local   # on-chip 2.4 GHz, any preset
 ```
 
-Each image's README has more: [keyboard](https://github.com/Wolffyx/Ramappr-firmware/blob/main/app/remappr/src/node/keyboard/README.md),
-[mouse](https://github.com/Wolffyx/Ramappr-firmware/blob/main/app/remappr/src/node/mouse/README.md),
-[joystick](https://github.com/Wolffyx/Ramappr-firmware/blob/main/app/remappr/src/node/joystick/README.md),
-[dongle](https://github.com/Wolffyx/Ramappr-firmware/blob/main/app/remappr/src/dongle/README.md),
-[coproc](https://github.com/Wolffyx/Ramappr-firmware/blob/main/app/remappr/src/coproc/README.md),
-[sim](https://github.com/Wolffyx/Ramappr-firmware/blob/main/app/remappr/src/sim/README.md).
+Each image's README has more: [keyboard](https://github.com/Remappr/firmware/blob/main/app/remappr/src/node/keyboard/README.md),
+[mouse](https://github.com/Remappr/firmware/blob/main/app/remappr/src/node/mouse/README.md),
+[joystick](https://github.com/Remappr/firmware/blob/main/app/remappr/src/node/joystick/README.md),
+[dongle](https://github.com/Remappr/firmware/blob/main/app/remappr/src/dongle/README.md),
+[coproc](https://github.com/Remappr/firmware/blob/main/app/remappr/src/coproc/README.md),
+[sim](https://github.com/Remappr/firmware/blob/main/app/remappr/src/sim/README.md).
 
 ## 3. Shield (`-Dremappr_SHIELD`)
 
@@ -305,7 +305,7 @@ layer 0 its default actions (`&key <HID usage>`):
 ```
 
 The default keymap is only the starting point: a pushed config replaces it at
-run time. The keymap syntax is in the [keymap DSL](https://github.com/Wolffyx/Ramappr-firmware/blob/main/docs/protocols/keymap-dsl.md),
+run time. The keymap syntax is in the [keymap DSL](https://github.com/Remappr/firmware/blob/main/docs/protocols/keymap-dsl.md),
 and every matrix property (debounce, poll period, ghost-key check) is in
 `dts/bindings/input/remappr,kbd-matrix.yaml`.
 
@@ -346,9 +346,9 @@ the ADC channel on the ADC node as usual, then:
 
 Motion sensors (PAW3395 over SPI), joystick axes (Zephyr `analog-axis`),
 LEDs and displays each have a binding in `dts/bindings/`. The parts and their
-drivers are listed in [input drivers and parts](https://github.com/Wolffyx/Ramappr-firmware/blob/main/docs/firmware/drivers-and-parts.md); the
-[mouse](https://github.com/Wolffyx/Ramappr-firmware/blob/main/app/remappr/src/node/mouse/README.md) and
-[joystick](https://github.com/Wolffyx/Ramappr-firmware/blob/main/app/remappr/src/node/joystick/README.md) READMEs show their
+drivers are listed in [input drivers and parts](https://github.com/Remappr/firmware/blob/main/docs/firmware/drivers-and-parts.md); the
+[mouse](https://github.com/Remappr/firmware/blob/main/app/remappr/src/node/mouse/README.md) and
+[joystick](https://github.com/Remappr/firmware/blob/main/app/remappr/src/node/joystick/README.md) READMEs show their
 hardware nodes.
 
 ### Status LED, safe-boot button and watchdog
@@ -447,4 +447,4 @@ is off in an image that wires it. The full list is in
 
 - Flash the image and push a config:
   [Flashing and configuration](Flashing-and-Configuration).
-- Run the unit tests: [building and testing](https://github.com/Wolffyx/Ramappr-firmware/blob/main/docs/firmware/building-and-testing.md#unit-tests).
+- Run the unit tests: [building and testing](https://github.com/Remappr/firmware/blob/main/docs/firmware/building-and-testing.md#unit-tests).

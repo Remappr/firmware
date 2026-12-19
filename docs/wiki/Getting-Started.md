@@ -26,7 +26,7 @@ Remappr boards catalog (`modules/remappr-boards`).
 
 ```sh
 mkdir remappr-ws && cd remappr-ws
-git clone https://github.com/Wolffyx/Ramappr-firmware.git remappr-firmware
+git clone https://github.com/Remappr/firmware.git remappr-firmware
 west init -l remappr-firmware
 west update
 ```

@@ -247,7 +247,7 @@ config JSON ──(Remappr app / compiler)──► cfg.rmbc ──(USB, BLE or 
 1. **Edit and compile.** The Remappr app edits the config JSON, validates it
    against the device's capabilities and compiles it into an `RMBC` blob. The
    schema and the JSON→RMBC compiler live in the client package
-   ([`remapprClientFirmware`](https://github.com/Wolffyx/remapprClientFirmware),
+   ([`remapprClientFirmware`](https://github.com/Remappr/clientFirmware),
    `src/config/`).
 2. **Push.** The app pushes the blob over the control plane. From a terminal,
    `tools/control_cli` does the same with a compiled blob:

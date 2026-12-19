@@ -247,7 +247,7 @@ config JSON ──(Remappr app / compiler)──► cfg.rmbc ──(USB, BLE or 
 1. **Edit and compile.** The Remappr app edits the config JSON, validates it
    against the device's capabilities and compiles it into an `RMBC` blob. The
    schema and the JSON→RMBC compiler live in the client package
-   ([`remapprClientFirmware`](https://github.com/Wolffyx/remapprClientFirmware),
+   ([`remapprClientFirmware`](https://github.com/Remappr/clientFirmware),
    `src/config/`).
 2. **Push.** The app pushes the blob over the control plane. From a terminal,
    `tools/control_cli` does the same with a compiled blob:
@@ -268,7 +268,7 @@ is complete and valid, so a failed push leaves the old config running. A blob
 that asks for hardware the device lacks is refused. If a config crash-loops
 the device, safe mode brings up a recovery keymap and the control channel so
 you can push a good one
-([safe mode and config slots](https://github.com/Wolffyx/Ramappr-firmware/blob/main/docs/standards/safe-mode-and-config-slots.md)).
+([safe mode and config slots](https://github.com/Remappr/firmware/blob/main/docs/standards/safe-mode-and-config-slots.md)).
 
 ## Troubleshooting
 
@@ -287,8 +287,8 @@ you can push a good one
   from a repo holding only `device.json`.
 - [Building without JSON](Building-Without-JSON): the same builds with plain
   `west build`, and a hand-written shield.
-- [Building and testing](https://github.com/Wolffyx/Ramappr-firmware/blob/main/docs/firmware/building-and-testing.md): workspace, unit tests, the
+- [Building and testing](https://github.com/Remappr/firmware/blob/main/docs/firmware/building-and-testing.md): workspace, unit tests, the
   cluster simulator.
-- [`app/remappr/README.md`](https://github.com/Wolffyx/Ramappr-firmware/blob/main/app/remappr/README.md): presets, bootloader and
+- [`app/remappr/README.md`](https://github.com/Remappr/firmware/blob/main/app/remappr/README.md): presets, bootloader and
   memory map.
 - [Release builds](Release-Builds).

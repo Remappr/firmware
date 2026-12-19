@@ -9,7 +9,7 @@
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Zephyr RTOS](https://img.shields.io/badge/RTOS-Zephyr%20(NCS%203.3)-7829dd.svg)](west.yml)
-[![Wiki](https://img.shields.io/badge/Docs-GitHub%20Wiki-2ea44f.svg)](https://github.com/Wolffyx/Ramappr-firmware/wiki)
+[![Wiki](https://img.shields.io/badge/Docs-GitHub%20Wiki-2ea44f.svg)](https://github.com/Remappr/firmware/wiki)
 
 [Quick Start](#quick-start) · [Build with JSON](docs/firmware/building-with-json.md) · [Build without JSON](docs/firmware/building-without-json.md) · [Documentation](#documentation) · [Contributing](#contributing--license)
 
@@ -117,7 +117,7 @@ python3 remappr-firmware/tools/control_cli/control_cli.py info
 ## Ecosystem
 
 - **Remappr Firmware** *(this repo)* — Board-agnostic Zephyr firmware and pure-C core libraries.
-- **[Remappr](https://github.com/Wolffyx/remappr)** — Desktop and web app for editing JSON configs, compiling `RMBC` blobs, and pushing live configurations and updates.
+- **[Remappr](https://github.com/Remappr/remappr)** — Desktop and web app for editing JSON configs, compiling `RMBC` blobs, and pushing live configurations and updates.
 
 ---
 
