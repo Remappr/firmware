@@ -48,13 +48,16 @@ west build -p always -b <board> --sysbuild remappr-firmware/app/remappr \
   app share. Without it the board's own map is used.
 - **Image-scoped options**: sysbuild names the app image `remappr`, so pass
   them as `-Dremappr_<VAR>` (for example
-  `-Dremappr_EXTRA_CONF_FILE=radio_local_keyboard.conf` for on-chip 2.4 GHz).
+  `-Dremappr_SNIPPET=remappr-radio-local` for on-chip 2.4 GHz).
 
 **Snippets** add transports and roles:
 
 | Snippet | Adds |
 | --- | --- |
+| `remappr-radio-local` | 2.4 GHz on the SoC's own radio (single-chip; the radio family follows the SoC) |
 | `remappr-radio-spi` | 2.4 GHz through an external radio coprocessor over SPI |
+| `remappr-esb-peer` | The other half of a split over ESB (with `remappr-radio-local` and an esb-peer cluster port) |
+| `remappr-ble-peer` | The other half of a split over BLE (with `remappr-ble` and a ble-peer cluster port) |
 | `remappr-ble` | BLE HID with multi-host profiles and the BLE control service |
 | `remappr-node-bus-main` | This node is the fixed node-bus coordinator |
 | `remappr-failover-degrade` | Followers go standalone when the coordinator is lost |

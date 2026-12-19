@@ -50,17 +50,17 @@ devicetree overlay (on the nRF52840 DK the bench rig
   (`-DREMAPPR_FLASHMAP`; `nrf52840dk` on the DK).
 
 On the nRF52840 DK the four buttons are left, right, middle and back.
-`radio_local_mouse.conf` (in `app/remappr`) adds an on-chip 2.4 GHz radio. Where it has been built:
+The `remappr-radio-local` snippet adds an on-chip 2.4 GHz radio. Where it has been built:
 [tested microcontrollers](../../../../README.md#tested-microcontrollers).
 
 ## Build
 
 ```sh
 west build -p always -b <board> --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=mouse \
-	-DREMAPPR_FLASHMAP=<memory map overlay> [-Dremappr_EXTRA_CONF_FILE=radio_local_mouse.conf]
+	-DREMAPPR_FLASHMAP=<memory map overlay> [-Dremappr_SNIPPET=remappr-radio-local]
 ```
 
-`radio_local_mouse.conf` (in `app/remappr`) adds the in-process 2.4 GHz radio (ESB) and its crypto. App
+The `remappr-radio-local` snippet adds the in-process 2.4 GHz radio (ESB) and its crypto. App
 options: `REMAPPR_MOUSE_EVENT_QUEUE_DEPTH` (see `Kconfig` next to this file). Bench fixtures (a shell to inject motion on a board with no
 sensor): [`tests/hil/mouse`](../../../../tests/hil/mouse).
 

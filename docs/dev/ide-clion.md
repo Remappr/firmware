@@ -52,7 +52,7 @@ checked in and verified.
 | remappr | `kbd-native_sim` (preset `keyboard`) | host build — run and debug in CLion |
 | | `kbd-u5a5-bench14` | `nucleo_u5a5zj_q` + `remappr_bench14` shield |
 | | `kbd-u5a5-radio-spi` | `nucleo_u5a5zj_q` + matrix + `remappr-radio-spi` snippet |
-| | `kbd-52840-radio` | `nrf52840dk` + matrix + `radio_local_keyboard.conf` |
+| | `kbd-52840-radio` | `nrf52840dk` + matrix + snippet `remappr-radio-local` |
 | remappr | `dongle-native_sim`, `dongle-52840dongle`, `dongle-52840dk` | preset `dongle` |
 | remappr | `coproc-52840dk` | preset `coproc` (`FILE_SUFFIX`) |
 | remappr | `mouse-native_sim`, `mouse-52840-radio` | preset `mouse` |

@@ -2,7 +2,7 @@
  * nRF52840 DK as a BLE peer half (D6, docs/plans/universal-device-model.md §8.5):
  * its one cluster port is the BLE peer link, no bus and no pins. direction is
  * auto: the elected half is the central, the other the peripheral. Apply with
- * ble_peer.conf and the remappr-ble snippet.
+ * the remappr-ble and remappr-ble-peer snippets.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */

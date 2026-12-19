@@ -2,7 +2,7 @@
  * nRF52840 DK as an ESB peer half (D6, docs/plans/universal-device-model.md §8.4):
  * its one cluster port is the radio itself, no bus and no pins. direction is
  * auto: the elected half runs the mini-hub, the other its device link. Apply
- * with esb_peer.conf.
+ * with the remappr-radio-local and remappr-esb-peer snippets.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */

@@ -12,7 +12,7 @@ the `mouse` preset of [`app/remappr`](../../../app/remappr/src/node/mouse/README
 ```sh
 HIL=$PWD/remappr-firmware/tests/hil/mouse
 west build -b nrf52840dk/nrf52840 remappr-firmware/app/remappr -- -DFILE_SUFFIX=mouse \
-	-Dremappr_EXTRA_CONF_FILE="radio_local_mouse.conf;$HIL/shell.conf" \
+	-Dremappr_SNIPPET=remappr-radio-local -Dremappr_EXTRA_CONF_FILE=$HIL/shell.conf \
 	-Dremappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/mouse/nrf52840dk.overlay
 ```
 

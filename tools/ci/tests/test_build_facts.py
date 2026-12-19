@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
-"""app/remappr/build-facts.json says what the Kconfig says.
+"""app/remappr/build-facts.json says what the Kconfig and snippets/ say.
 
 board-gen reads the file to pick a memory map whose config slot holds the
 largest config the image accepts (CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES,
@@ -35,3 +35,11 @@ def test_config_bytes_match_kconfig():
         (facts["configBytes"]["keyboard+node-bus"], "REMAPPR_NODE_BUS"),
         (facts["configBytes"]["keyboard"], None),
     ]
+
+
+def test_snippets_match_the_tree():
+    with open(os.path.join(FW, "app/remappr/build-facts.json")) as f:
+        facts = json.load(f)
+    root = os.path.join(FW, "snippets")
+    assert facts["snippets"] == sorted(
+        d for d in os.listdir(root) if os.path.isfile(os.path.join(root, d, "snippet.yml")))

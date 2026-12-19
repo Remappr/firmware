@@ -1362,8 +1362,8 @@ each with its own size budget:
 - `app.remappr.mouse.nrf52840dk.esb_peer`: a mouse member over the peer link,
   so CI also compiles the radio mouse uplink.
 
-`esb_peer.conf` (node bus + `CLUSTER_ESB_PEER`) goes on top of the image's
-`radio_local_<preset>.conf`; the port is a bench overlay
+The `remappr-esb-peer` snippet (node bus + `CLUSTER_ESB_PEER`; was `esb_peer.conf`) goes on top of the
+`remappr-radio-local` snippet; the port is a bench overlay
 (`tests/rigs/peer/esb.overlay`), and board-gen learns the
 `esb-peer` port with real hardware. A node-bus keyboard holds a 16 KiB config,
 so the DK's config slots grew to 16 KiB each. Against the radio keyboard the
@@ -1740,12 +1740,10 @@ takes the link value, `REMAPPR_CLUSTER_LINK_BLE_PEER` is 3, and `control_cli`
 names it `ble-peer`; the binding's `transport` enum gains `ble-peer`.
 
 *Built (part 5).* The preset scenario `app.remappr.keyboard.nrf52840dk.ble_peer`
-(the D6 BLE peer HIL image): `app/remappr/ble_peer.conf` with the `remappr-ble`
+(the D6 BLE peer HIL image): the `remappr-ble-peer` snippet (was `app/remappr/ble_peer.conf`) with the `remappr-ble`
 snippet, `election_keyboard.conf`, and the `ble-peer` port in
-`tests/rigs/peer/ble.overlay`. Like
-`radio_local_keyboard.conf`, `ble_peer.conf` turns on the flash config store and
-the control core; the DK's config slots for either fragment come from the
-memory map input (`REMAPPR_FLASHMAP=nrf52840dk:store`). The image has its size budget, and the BLE peer symbol rules
+`tests/rigs/peer/ble.overlay`. The flash config store and the control core follow from the config slots of
+the memory map input (`REMAPPR_FLASHMAP=nrf52840dk:store`). The image has its size budget, and the BLE peer symbol rules
 now match a CI image.
 
 *HIL (part 6, 2026-12-09).* Two nRF52840 DKs on the J-Link consoles, the

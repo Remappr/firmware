@@ -111,7 +111,7 @@ coprocessor has one per chip.
 | `board` | Zephyr board target | `-b <board>` |
 | `preset` | Which image: `keyboard`, `mouse`, `joystick`, `dongle`, `coproc` | `-DFILE_SUFFIX=<preset>` |
 | `shield` | The generated shield's name | `-Dremappr_SHIELD=<shield>` |
-| `snippets` | Build add-ons (transports, roles, release profile) | `-S <snippet>` each |
+| `snippets` | Build add-ons (transports, roles, release profile) | `-D<image>_SNIPPET=<a;b>` (the app image only) |
 | `extraConf` | Kconfig fragments, relative to the bundle | `-Dremappr_EXTRA_CONF_FILE=<a;b>` |
 | `sysbuild` | Sysbuild options without the `SB_CONFIG_` prefix: `"y"`, `"n"`, a number or a string | `-DSB_CONFIG_<NAME>=<value>` |
 | `flashmap` | Memory map overlay, relative to the bundle | `-DREMAPPR_FLASHMAP=<path>` |
@@ -193,7 +193,10 @@ them:
 
 | Snippet | Adds |
 | --- | --- |
+| `remappr-radio-local` | 2.4 GHz on the SoC's own radio (single-chip; the radio family follows the SoC) |
 | `remappr-radio-spi` | 2.4 GHz through an external radio coprocessor over SPI |
+| `remappr-esb-peer` | The other half of a split over ESB (with `remappr-radio-local` and an esb-peer cluster port) |
+| `remappr-ble-peer` | The other half of a split over BLE (with `remappr-ble` and a ble-peer cluster port) |
 | `remappr-ble` | BLE HID with multi-host profiles and the BLE control service |
 | `remappr-node-bus-main` | This node is the fixed node-bus coordinator |
 | `remappr-failover-degrade` | Followers go standalone when the coordinator is lost |
@@ -206,17 +209,20 @@ Rules:
 
 - `remappr-radio-spi` and `remappr-ble` are mutually exclusive: a radio
   coprocessor runs one personality at a time.
+- `remappr-radio-local` and `remappr-radio-spi` are mutually exclusive: the
+  radio is on the SoC or on a coprocessor.
 - `remappr-failover-degrade` and `remappr-failover-election` are mutually
   exclusive.
 - Put `remappr-release` **last**, so its settings win.
 
-To try a snippet once without editing the recipe, print the commands, add
-`-S <snippet>` before the `--`, and run the result yourself. Snippets always go
-before `--`; anything after it is a CMake option.
+To try a snippet once without editing the recipe, print the commands, add it to
+the `-Dremappr_SNIPPET=` list (or add `-Dremappr_SNIPPET=<snippet>` after the
+`--`), and run the result yourself. Snippets are scoped to the app image: `-S`
+would apply them to MCUboot as well.
 
 ## 5. Release builds from JSON
 
-A release build needs `-S remappr-release` and your own MCUboot signing key.
+A release build needs the `remappr-release` snippet and your own MCUboot signing key.
 Add both to the recipe:
 
 ```json

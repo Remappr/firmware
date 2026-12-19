@@ -29,7 +29,8 @@ device has is described in devicetree, not in this app's code:
   `remappr-radio-spi` (2.4 GHz through a radio coprocessor), `remappr-ble`,
   `remappr-node-bus-main`, `remappr-failover-degrade`,
   `remappr-failover-election`, `remappr-hid-mouse`, `remappr-onboard-btn`.
-  `radio_local.conf` enables an on-chip 2.4 GHz radio instead.
+  `remappr-radio-local` enables an on-chip 2.4 GHz radio instead;
+  `remappr-esb-peer` / `remappr-ble-peer` link two halves over ESB / BLE.
 
 Where it has run: [tested microcontrollers](../../../../README.md#tested-microcontrollers).
 
@@ -46,18 +47,16 @@ west build -p always -b <board> remappr-firmware/app/remappr \
 
 # The same, with an on-chip 2.4 GHz radio
 west build -p always -b <board> remappr-firmware/app/remappr \
-	-- -DFILE_SUFFIX=keyboard -Dremappr_SHIELD=<shield> -Dremappr_EXTRA_CONF_FILE=radio_local_keyboard.conf
+	-- -DFILE_SUFFIX=keyboard -Dremappr_SHIELD=<shield> -Dremappr_SNIPPET=remappr-radio-local
 ```
 
 Boards with an MCUboot flash map (see `app/remappr/sysbuild/`) build through sysbuild:
 flash `mcuboot` once, then `remappr/zephyr/zephyr.signed.hex`. CLion
 presets are in `CMakePresets.json` (app image only, no MCUboot).
 
-Extra config files in this directory:
+Extra config file in `app/remappr`:
 
-- `radio_local.conf` — in-process 2.4 GHz radio (ESB) with the config store and
-  control plane, so the node answers relayed reads.
-- `election.conf` — node-bus main election (opt-in).
+- `election_keyboard.conf` — node-bus main election (opt-in).
 
 ## Configure and control
 
