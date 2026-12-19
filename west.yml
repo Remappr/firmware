@@ -50,7 +50,7 @@ manifest:
       remote: remappr
       repo-path: boards
       path: modules/remappr-boards
-      revision: 592f4868ab1805448fd9d230baeadb54021cc3f2
+      revision: 9bb55a1e9bd1ab5cdd67d068fb26afc80ab6676c
 
   self:
     path: remappr-firmware
