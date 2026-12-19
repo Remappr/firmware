@@ -1,10 +1,12 @@
 name: user-build
 
-# Rot guard for build-user-config.yml (docs/plans/github-build-plan.md, phase 3):
-# this repo calls it the way a user repo does, once per mode, so a change that
-# breaks user builds fails its own pull request. tests/user-config/ holds the
-# inputs: a board-gen device.json (the catalog's nrf52840-test) and a committed
-# bundle standing in for a hand-written one.
+# Rot guard for user builds. `json` and `bundle` call build-user-config.yml
+# the way a user repo does (docs/plans/github-build-plan.md, phase 3), on the
+# inputs in tests/user-config/. `catalog` builds every board-gen device of the
+# boards catalog this firmware pins in west.yml from its device.json alone
+# (docs/plans/json-config-coverage-plan.md, phase 2); the devices listed in
+# tools/ci/catalog-known-failures.txt may fail, and must, until their gap is
+# closed.
 on:
   pull_request:
   push:
@@ -28,3 +30,89 @@ jobs:
       mode: bundle
       path: tests/user-config/bundle
       firmware_ref: ${{ github.sha }}
+
+  catalog-list:
+    runs-on: ubuntu-24.04
+    outputs:
+      devices: ${{ steps.list.outputs.devices }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: west.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Catalog revision
+        id: rev
+        run: |
+          echo "rev=$(awk '/name: remappr_boards/ {f=1} f && /revision:/ {print $2; exit}' west.yml)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Remappr/boards
+          ref: ${{ steps.rev.outputs.rev }}
+          path: boards
+
+      # Board-gen configs only; the flat catalog form (devices/_examples) is not board-gen input.
+      - name: List devices
+        id: list
+        run: |
+          cd boards/devices
+          echo "devices=$(for f in */*/device.json; do jq -e '.kind == "remappr.keymap"' "$f" > /dev/null && dirname "$f"; done | jq -Rsc 'split("\n") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
+
+  catalog:
+    needs: catalog-list
+    name: catalog / ${{ matrix.device }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        device: ${{ fromJson(needs.catalog-list.outputs.devices) }}
+    env:
+      DEVICE: ${{ matrix.device }}
+      ZEPHYR_BASE: ${{ github.workspace }}/zephyr
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: remappr-firmware
+
+      - name: Board-gen version
+        id: boardgen
+        run: echo "ref=$(cat remappr-firmware/tools/ci/board-gen.ref)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Remappr/clientFirmware
+          ref: ${{ steps.boardgen.outputs.ref }}
+          path: board-gen
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: cd board-gen && pnpm install
+
+      - uses: ./remappr-firmware/.github/actions/west-setup
+        with:
+          sdk: "true"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-catalog-${{ matrix.device }}-${{ github.run_id }}
+          restore-keys: ccache-catalog-${{ matrix.device }}-
+
+      - name: Board-gen and build
+        run: |
+          known=$(awk -v d="$DEVICE" '$1 == d' remappr-firmware/tools/ci/catalog-known-failures.txt)
+          if node board-gen/dist/cli/boardGen.js "modules/remappr-boards/devices/$DEVICE/device.json" --out bundle \
+                --source modules/remappr-boards --source-class official --fw remappr-firmware \
+              && python3 remappr-firmware/tools/recipe/build_from_json.py bundle --out build --run; then
+            [ -z "$known" ] || { echo "::error::$DEVICE builds now: remove it from tools/ci/catalog-known-failures.txt"; exit 1; }
+          else
+            [ -n "$known" ] || exit 1
+            echo "::warning::$DEVICE fails as listed: $(echo "$known" | sed 's/^[^ ]* *//')"
+          fi
