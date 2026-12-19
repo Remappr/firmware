@@ -17,8 +17,9 @@ def test_one_image_with_the_known_traps():
     (cmd,) = b.commands(recipe, "/bundle", "/fw", "out")
     assert cmd == [
         "west", "build", "-p", "always", "--sysbuild", "-b", "nucleo_u5a5zj_q/stm32u5a5xx",
-        "-d", "out/main", "/fw/app/remappr", "-S", "remappr-radio-spi", "--",
+        "-d", "out/main", "/fw/app/remappr", "--",
         "-DFILE_SUFFIX=keyboard", "-DBOARD_ROOT=/bundle", "-Dremappr_SHIELD=my_kbd",
+        "-Dremappr_SNIPPET=remappr-radio-spi",
         "-Dremappr_EXTRA_CONF_FILE=/bundle/extra.conf",
         "-DREMAPPR_FLASHMAP=/bundle/memory.overlay", "-DSB_CONFIG_REMAPPR_MCUBOOT=y"]
 
@@ -39,3 +40,12 @@ def test_sysbuild_strings_are_quoted():
         '-DSB_CONFIG_ALREADY="q"', '-DSB_CONFIG_REMAPPR_HW_HASH="0011223344556677"',
         '-DSB_CONFIG_REMAPPR_HW_ID="acme/pad/main@2"', "-DSB_CONFIG_REMAPPR_MCUBOOT=n",
         "-DSB_CONFIG_SOME_INT=3"]
+
+
+def test_snippets_are_one_image_scoped_list():
+    recipe = {"format": 1, "images": [{
+        "name": "main", "app": "app/remappr", "board": "b", "preset": "keyboard",
+        "snippets": ["remappr-radio-local", "remappr-esb-peer"]}]}
+    (cmd,) = b.commands(recipe, "/bundle", "/fw", "out")
+    assert "-S" not in cmd
+    assert "-Dremappr_SNIPPET=remappr-radio-local;remappr-esb-peer" in cmd

@@ -1,0 +1,20 @@
+# Remappr on-chip 2.4 GHz radio (single-chip tier, M7.4b / M9c): the in-process
+# link to the Remappr dongle, next to USB HID. For a keyboard, mouse or joystick:
+#   west build -b nrf52840dk/nrf52840 app/remappr -S remappr-radio-local -- -DFILE_SUFFIX=keyboard ...
+# board-gen names it for a device.json whose communication.wireless.protocols
+# has "esb" (json-config-coverage-plan, phase 3).
+#
+# The base conf is vendor-neutral: the radio link, bond storage and the PSA
+# crypto lib/radio_crypto uses. The radio family and its crypto backend are
+# per SoC: the boards entries match the SoC in the board target
+# (nrf52840dk/nrf52840, promicro_nrf52840/nrf52840/uf2, ...).
+#
+# Mutually exclusive with remappr-radio-spi (the radio is on a coprocessor
+# there). native_sim has no radio: hardware only.
+name: remappr-radio-local
+append:
+  EXTRA_CONF_FILE: remappr-radio-local.conf
+boards:
+  /.*nrf5.*/:
+    append:
+      EXTRA_CONF_FILE: boards/nordic.conf

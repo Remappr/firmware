@@ -5,8 +5,9 @@
 
 The bundle is board-gen's output: build.json beside boards/shields/<shield>/.
 Prints one `west build` command per image (or runs them with --run). The traps
-live here once: the shield is image-scoped (-D<image>_SHIELD), snippets go
-before `--`, and the bundle is a BOARD_ROOT so Zephyr finds its shield.
+live here once: the shield and the snippets are image-scoped (-D<image>_SHIELD,
+-D<image>_SNIPPET: `-S` would apply a snippet to MCUboot too), and the bundle is
+a BOARD_ROOT so Zephyr finds its shield.
 
 build.json (format 1):
   {"format": 1, "images": [{"name": "main", "app": "app/remappr",
@@ -47,11 +48,11 @@ def commands(recipe, bundle, fw, out):
         image = os.path.basename(img["app"])
         cmd = ["west", "build", "-p", "always", "--sysbuild", "-b", img["board"],
                "-d", os.path.join(out, img["name"]), app_dir]
-        for s in img.get("snippets", []):
-            cmd += ["-S", s]
         cmd += ["--", f"-DFILE_SUFFIX={img['preset']}", f"-DBOARD_ROOT={bundle}"]
         if img.get("shield"):
             cmd.append(f"-D{image}_SHIELD={img['shield']}")
+        if img.get("snippets"):
+            cmd.append(f"-D{image}_SNIPPET={';'.join(img['snippets'])}")
         if img.get("extraConf"):
             confs = ";".join(os.path.join(bundle, c) for c in img["extraConf"])
             cmd.append(f"-D{image}_EXTRA_CONF_FILE={confs}")

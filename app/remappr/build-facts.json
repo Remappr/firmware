@@ -4,5 +4,18 @@
     "default": 1024,
     "keyboard": 8192,
     "keyboard+node-bus": 16384
-  }
+  },
+  "snippets": [
+    "remappr-ble",
+    "remappr-ble-peer",
+    "remappr-esb-peer",
+    "remappr-failover-degrade",
+    "remappr-failover-election",
+    "remappr-hid-mouse",
+    "remappr-node-bus-main",
+    "remappr-onboard-btn",
+    "remappr-radio-local",
+    "remappr-radio-spi",
+    "remappr-release"
+  ]
 }

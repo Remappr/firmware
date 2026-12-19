@@ -79,7 +79,7 @@ The preset picks the image. Zephyr then takes `prj_<preset>.conf`,
 On-chip 2.4 GHz for a node adds a fragment from the app directory:
 
 ```sh
--Dremappr_EXTRA_CONF_FILE=radio_local_keyboard.conf   # or radio_local_mouse.conf, radio_local_joystick.conf
+-Dremappr_SNIPPET=remappr-radio-local   # on-chip 2.4 GHz, any preset
 ```
 
 Each image's README has more: [keyboard](../../app/remappr/src/node/keyboard/README.md),
@@ -138,7 +138,10 @@ Snippets add transports and roles. They go **before** `--`.
 
 | Snippet | Adds |
 | --- | --- |
+| `remappr-radio-local` | 2.4 GHz on the SoC's own radio (single-chip; the radio family follows the SoC) |
 | `remappr-radio-spi` | 2.4 GHz through an external radio coprocessor over SPI |
+| `remappr-esb-peer` | The other half of a split over ESB (with `remappr-radio-local` and an esb-peer cluster port) |
+| `remappr-ble-peer` | The other half of a split over BLE (with `remappr-ble` and a ble-peer cluster port) |
 | `remappr-ble` | BLE HID with multi-host profiles and the BLE control service |
 | `remappr-node-bus-main` | This node is the fixed node-bus coordinator |
 | `remappr-failover-degrade` | Followers go standalone when the coordinator is lost |
@@ -181,7 +184,7 @@ MCUboot, using the DK's `store` memory map:
 ```sh
 west build -p always --sysbuild -b nrf52840dk/nrf52840 -d builds/kbd_52840_radio remappr-firmware/app/remappr -- \
 	-DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_proto_matrix_nrf52840dk \
-	-Dremappr_EXTRA_CONF_FILE=radio_local_keyboard.conf \
+	-Dremappr_SNIPPET=remappr-radio-local \
 	-DREMAPPR_FLASHMAP=nrf52840dk:store -DSB_CONFIG_REMAPPR_MCUBOOT=n
 ```
 

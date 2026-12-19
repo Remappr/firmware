@@ -57,7 +57,7 @@
       "inherits": "nrf52840dk",
       "cacheVariables": {
         "FILE_SUFFIX": "mouse",
-        "EXTRA_CONF_FILE": "radio_local_mouse.conf",
+        "SNIPPET": "remappr-radio-local",
         "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/mouse/nrf52840dk.overlay",
         "CONFIG_REMAPPR_NO_CONFIG_STORE": "y"
       }
@@ -86,7 +86,7 @@
       "inherits": "nrf52840dk",
       "cacheVariables": {
         "FILE_SUFFIX": "joystick",
-        "EXTRA_CONF_FILE": "radio_local_joystick.conf",
+        "SNIPPET": "remappr-radio-local",
         "EXTRA_DTC_OVERLAY_FILE": "../../tests/rigs/joystick/nrf52840dk.overlay",
         "CONFIG_REMAPPR_NO_CONFIG_STORE": "y"
       }
@@ -126,7 +126,7 @@
       "inherits": "nrf52840dk",
       "cacheVariables": {
         "SHIELD": "remappr_proto_matrix_nrf52840dk",
-        "EXTRA_CONF_FILE": "radio_local_keyboard.conf",
+        "SNIPPET": "remappr-radio-local",
         "REMAPPR_FLASHMAP": "nrf52840dk:store",
         "FILE_SUFFIX": "keyboard"
       }

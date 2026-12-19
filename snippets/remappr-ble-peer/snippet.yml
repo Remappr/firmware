@@ -1,0 +1,12 @@
+# Remappr BLE peer (docs/plans/universal-device-model.md §8.5, D6): a
+# single-chip half that reaches the other half over BLE while it keeps its own
+# BLE host link. The elected half is the central, the follower the peripheral;
+# node-bus frames ride the peer GATT service. Goes with remappr-ble and a
+# ble-peer cluster port in the devicetree (bench rig tests/rigs/peer/ble.overlay;
+# board-gen writes it from board.clusterPorts). A keyboard also takes
+# election_keyboard.conf. No ESB, so no dongle link. The link adds at least
+# 7.5 ms: not for gaming. The config store and control core come from the
+# memory map's config slots (Kconfig.hw).
+name: remappr-ble-peer
+append:
+  EXTRA_CONF_FILE: remappr-ble-peer.conf

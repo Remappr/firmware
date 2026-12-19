@@ -1,0 +1,12 @@
+# Remappr ESB peer (docs/plans/universal-device-model.md §8.4, D6): a
+# single-chip half that reaches the other half over ESB, not a wire. The
+# elected half runs the mini-hub, the follower its device link; inputs ride the
+# native radio packets, node-bus control the CTRL pipe. Goes with
+# remappr-radio-local and an esb-peer cluster port in the devicetree (bench rig
+# tests/rigs/peer/esb.overlay; board-gen writes it from board.clusterPorts). A
+# keyboard also takes election_keyboard.conf (either half may coordinate); a
+# mouse takes node_bus_member.conf (it is always a member). A peer image does
+# not pair with a dongle.
+name: remappr-esb-peer
+append:
+  EXTRA_CONF_FILE: remappr-esb-peer.conf
