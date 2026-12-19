@@ -7,12 +7,22 @@ name: ci
 # manual: trigger it from the Actions tab (it is the expensive part); a release
 # runs it too (hardware.yml, RELEASING.md).
 #
+# The twister jobs run as parallel shards and keep their ccache between runs
+# (pushes to dev seed it).
+#
 # Locally (tools/dev/twister.sh = twister -p native_sim with the workspace venv):
 #   tools/dev/twister.sh tests app                         # native job
 #   tools/dev/twister.sh -- --enable-asan --enable-ubsan --disable-warnings-as-errors
 #   twister -T remappr-firmware/app --all --build-only --disable-warnings-as-errors
 on:
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  # A push to dev runs it too, so the ccache the PR jobs restore from exists
+  # (a PR's cache is its own; it falls back to the base branch's).
+  push:
+    branches: [dev]
     paths-ignore:
       - "docs/**"
       - "**/*.md"
@@ -23,12 +33,19 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Every twister job keeps its compiler cache: west-setup installs ccache and
+# Zephyr uses it, so a rerun compiles only what changed. One cache per job
+# and shard (the shards build different suites).
+env:
+  CCACHE_DIR: /home/runner/.cache/ccache
+  CCACHE_MAXSIZE: 600M
+
 jobs:
-  native:
-    # Unit suites (tests/) + native_sim app scenarios (app/): keyboard, mouse,
-    # joystick and dongle boot and print their banner (console harness); the
-    # sim-preset (cluster simulator) images build. Then cluster_sim wires those
-    # images together end to end. No Zephyr SDK: native_sim builds with the host gcc.
+  native-apps:
+    # native_sim app scenarios (app/): keyboard, mouse, joystick and dongle boot
+    # and print their banner (console harness); the sim-preset (cluster
+    # simulator) images build. Then cluster_sim wires those images together end
+    # to end. No Zephyr SDK: native_sim builds with the host gcc.
     runs-on: ubuntu-24.04
     env:
       ZEPHYR_TOOLCHAIN_VARIANT: host
@@ -39,10 +56,14 @@ jobs:
 
       - uses: ./remappr-firmware/.github/actions/west-setup
 
-      - name: Twister — unit suites + native_sim apps
-        run: |
-          west twister -p native_sim --inline-logs -O twister-out \
-            -T remappr-firmware/tests -T remappr-firmware/app
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-native-apps-${{ github.run_id }}
+          restore-keys: ccache-native-apps-
+
+      - name: Twister — native_sim apps
+        run: west twister -p native_sim --inline-logs -O twister-out -T remappr-firmware/app
 
       - name: cluster_sim end-to-end (§35 / §12 / §6 / §19)
         run: remappr-firmware/tools/ci/cluster_sim.sh twister-out
@@ -51,7 +72,47 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: twister-native
+          name: twister-native-apps
+          path: |
+            twister-out/twister.json
+            twister-out/**/build.log
+            twister-out/**/handler.log
+          retention-days: 7
+
+  native:
+    # The unit suites (tests/), in four shards on four runners. A fixed shuffle
+    # seed spreads the heavy suites over the shards and keeps every shard's
+    # list the same on each run, so its ccache stays warm.
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      ZEPHYR_TOOLCHAIN_VARIANT: host
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: remappr-firmware
+
+      - uses: ./remappr-firmware/.github/actions/west-setup
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-native-${{ matrix.shard }}-${{ github.run_id }}
+          restore-keys: ccache-native-${{ matrix.shard }}-
+
+      - name: Twister — unit suites, shard ${{ matrix.shard }}/4
+        run: |
+          west twister -p native_sim --inline-logs -O twister-out -T remappr-firmware/tests \
+            --subset ${{ matrix.shard }}/4 --shuffle-tests --shuffle-tests-seed 1
+
+      - name: Upload twister report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: twister-native-${{ matrix.shard }}
           path: |
             twister-out/twister.json
             twister-out/**/build.log
@@ -64,7 +125,12 @@ jobs:
     # fails here even when the assertion it feeds still passes. Warnings are the
     # native job's to catch: under -fsanitize GCC raises -Wmaybe-uninitialized
     # false positives in Zephyr's own drivers (uart_emul.c), so not as errors.
+    # Four shards, as the native job.
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       ZEPHYR_TOOLCHAIN_VARIANT: host
     steps:
@@ -74,11 +140,17 @@ jobs:
 
       - uses: ./remappr-firmware/.github/actions/west-setup
 
-      - name: Twister — unit suites, ASan + UBSan
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-sanitizers-${{ matrix.shard }}-${{ github.run_id }}
+          restore-keys: ccache-sanitizers-${{ matrix.shard }}-
+
+      - name: Twister — unit suites, ASan + UBSan, shard ${{ matrix.shard }}/4
         run: |
-          west twister -p native_sim --inline-logs -O twister-san \
-            -T remappr-firmware/tests --enable-asan --enable-ubsan \
-            --disable-warnings-as-errors
+          west twister -p native_sim --inline-logs -O twister-san -T remappr-firmware/tests \
+            --enable-asan --enable-ubsan --disable-warnings-as-errors \
+            --subset ${{ matrix.shard }}/4 --shuffle-tests --shuffle-tests-seed 1
 
   hardware:
     # Every hardware preset, build only, plus the size and symbol gates
