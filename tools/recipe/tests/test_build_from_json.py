@@ -49,3 +49,31 @@ def test_snippets_are_one_image_scoped_list():
     (cmd,) = b.commands(recipe, "/bundle", "/fw", "out")
     assert "-S" not in cmd
     assert "-Dremappr_SNIPPET=remappr-radio-local;remappr-esb-peer" in cmd
+
+
+def _shield(root, name, files=("Kconfig.shield",)):
+    d = os.path.join(root, "boards", "shields", name)
+    os.makedirs(d)
+    for f in files + (f"{name}.overlay",):
+        open(os.path.join(d, f), "w").close()
+    return d
+
+
+def test_bundle_shield_named_like_a_module_shield_clashes(tmp_path):
+    bundle, module = str(tmp_path / "bundle"), str(tmp_path / "module")
+    _shield(bundle, "remappr_radio_nrf")
+    _shield(bundle, "mine")
+    theirs = _shield(module, "remappr_radio_nrf")
+    _shield(module, "other")
+    assert b.shield_clashes(bundle, [module]) == [("remappr_radio_nrf", theirs)]
+
+
+def test_shield_yml_names_and_the_bundle_itself_as_a_root(tmp_path):
+    bundle, module = str(tmp_path / "bundle"), str(tmp_path / "module")
+    _shield(bundle, "kbd")
+    d = os.path.join(module, "boards", "shields", "x")
+    os.makedirs(d)
+    with open(os.path.join(d, "shield.yml"), "w") as f:
+        f.write("shields:\n  - name: kbd\n  - name: kbd_right\n")
+    assert b.shield_clashes(bundle, [bundle]) == []
+    assert b.shield_clashes(bundle, [module]) == [("kbd", d)]

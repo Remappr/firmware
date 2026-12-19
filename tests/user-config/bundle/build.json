@@ -6,7 +6,7 @@
       "app": "app/remappr",
       "board": "promicro_nrf52840/nrf52840/uf2",
       "preset": "keyboard",
-      "shield": "nrf52840_test",
+      "shield": "user_config_test",
       "snippets": [],
       "extraConf": [],
       "sysbuild": {

@@ -90,7 +90,7 @@
         "spi": "spi3"
       }
     },
-    "id": "nrf52840_test",
+    "id": "user_config_test",
     "keys": [
       {
         "x": 0,
