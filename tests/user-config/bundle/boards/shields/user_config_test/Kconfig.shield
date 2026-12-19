@@ -1,0 +1,2 @@
+config SHIELD_USER_CONFIG_TEST
+	def_bool $(shields_list_contains,user_config_test)

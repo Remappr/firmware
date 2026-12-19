@@ -1,4 +1,4 @@
-if SHIELD_NRF52840_TEST
+if SHIELD_USER_CONFIG_TEST
 
 # The matrix + keymap drivers auto-enable from devicetree; the input
 # subsystem itself must be on.
@@ -13,4 +13,4 @@ config SPI
 config WS2812_STRIP_SPI
 	default y
 
-endif # SHIELD_NRF52840_TEST
+endif # SHIELD_USER_CONFIG_TEST

@@ -108,7 +108,13 @@ jobs:
       - name: Board-gen and build
         run: |
           known=$(awk -v d="$DEVICE" '$1 == d' remappr-firmware/tools/ci/catalog-known-failures.txt)
-          if node board-gen/dist/cli/boardGen.js "modules/remappr-boards/devices/$DEVICE/device.json" --out bundle \
+          # board-gen names the shield after keyboard.id, and the catalog module ships
+          # its own generated shield of that name, which Zephyr would build instead
+          # (build_from_json.py refuses). A ci_ prefix makes the build use this output.
+          src="modules/remappr-boards/devices/$DEVICE"
+          jq '.keyboard.id = "ci_" + ([.keyboard.id, .meta.name, "remappr"] | map(select(. != null and . != "")) | first)' \
+            "$src/device.json" > "$src/device.ci.json"
+          if node board-gen/dist/cli/boardGen.js "$src/device.ci.json" --out bundle \
                 --source modules/remappr-boards --source-class official --fw remappr-firmware \
               && python3 remappr-firmware/tools/recipe/build_from_json.py bundle --out build --run; then
             [ -z "$known" ] || { echo "::error::$DEVICE builds now: remove it from tools/ci/catalog-known-failures.txt"; exit 1; }
