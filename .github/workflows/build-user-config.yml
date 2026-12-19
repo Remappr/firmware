@@ -65,8 +65,8 @@ jobs:
           esac
 
       # board-gen is the schema check too: a bad device.json fails here, before
-      # the toolchain. shortcut: built from source until @remappr/firmware is on
-      # npm (plan phase 5), then one npx line.
+      # the toolchain. Built from the public client repo at the pinned commit:
+      # no npm package, by decision (github-build-plan, phase 5).
       - name: Board-gen version
         if: inputs.mode == 'json'
         id: boardgen
