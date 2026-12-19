@@ -1,0 +1,8 @@
+/*
+ * The joystick preset on native_sim: the CI boot smoke test, headless. No USB
+ * interfaces. native_sim does have a USB/IP device controller, so without this
+ * file it would take app_joystick.overlay, declare the HID interfaces and turn the
+ * USB joystick on. This file exists so that it does not; it is empty on purpose.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */

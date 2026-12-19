@@ -1,0 +1,64 @@
+/*
+ * The joystick preset's USB HID interfaces, in interface order: the gamepad, the
+ * keyboard, media and system-control outputs its behaviors bind, and the
+ * control interface last. app_joystick.overlay includes it, so every joystick
+ * image enumerates them, a board-gen one included; board-gen turns off the
+ * ones a board's USB endpoints cannot fit (board.usb.interfaces).
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */
+
+/ {
+	/*
+	 * Gamepad HID interface (input-layout plan §4): 32 buttons, an 8-way
+	 * hat, six 16-bit axes — a 17-byte report, no report id. 1 ms IN
+	 * polling; no OUTPUT report.
+	 */
+	hid_gamepad: hid_gamepad {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Joystick";
+		protocol-code = "none";
+		in-report-size = <17>;
+		in-polling-period-us = <1000>;
+	};
+
+	/*
+	 * Keyboard, media and system-control interfaces: the outputs the Standard
+	 * behavior preset binds (&key, &mods, &consumer; &syscontrol in All).
+	 * Same reports as remappr/keyboard-hid.dtsi. Every declared interface
+	 * must be registered, so they enumerate in every preset (idle in
+	 * Minimal, whose buttons stay native).
+	 */
+	hid_kbd: hid_kbd {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Joystick Keys";
+		protocol-code = "keyboard";
+		in-report-size = <8>;
+		in-polling-period-us = <1000>;
+	};
+
+	hid_consumer: hid_consumer {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Joystick Consumer";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
+
+	hid_sysctrl: hid_sysctrl {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Joystick System Control";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
+
+	/* Control interface (vendor 0xFF00, 64-byte in/out): config push and the
+	 * JOYSTICK verbs from the app (subsys/remappr/control_usb). */
+	hid_ctrl: hid_ctrl {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Joystick Control";
+		in-report-size = <64>;
+		in-polling-period-us = <1000>;
+		out-report-size = <64>;
+		out-polling-period-us = <1000>;
+	};
+};

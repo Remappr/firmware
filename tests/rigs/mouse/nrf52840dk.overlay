@@ -10,59 +10,6 @@
 #include <dt-bindings/remappr/input_layout.h>
 
 / {
-	/*
-	 * Mouse HID interface (architecture plan §29). 8 buttons, 16-bit X/Y
-	 * deltas, wheel + AC pan — a 7-byte report (= the §15 radio mouse
-	 * payload). 1 ms IN polling (1 kHz tier); no OUTPUT report.
-	 */
-	hid_mouse: hid_mouse {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Mouse";
-		protocol-code = "mouse";
-		in-report-size = <7>;
-		in-polling-period-us = <1000>;
-	};
-
-	/*
-	 * Keyboard, media and system-control interfaces: the outputs the Standard
-	 * behavior preset binds (&key, &mods, &consumer; &syscontrol in All).
-	 * Same reports as remappr/keyboard-hid.dtsi. Every declared interface
-	 * must be registered, so they enumerate in every preset (idle in
-	 * Minimal, whose buttons stay native).
-	 */
-	hid_kbd: hid_kbd {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Mouse Keys";
-		protocol-code = "keyboard";
-		in-report-size = <8>;
-		in-polling-period-us = <1000>;
-	};
-
-	hid_consumer: hid_consumer {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Mouse Consumer";
-		in-report-size = <2>;
-		in-polling-period-us = <1000>;
-	};
-
-	hid_sysctrl: hid_sysctrl {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Mouse System Control";
-		in-report-size = <2>;
-		in-polling-period-us = <1000>;
-	};
-
-	/* Control interface (vendor 0xFF00, 64-byte in/out): config push and the
-	 * MOUSE verbs from the app (subsys/remappr/control_usb). */
-	hid_ctrl: hid_ctrl {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Mouse Control";
-		in-report-size = <64>;
-		in-polling-period-us = <1000>;
-		out-report-size = <64>;
-		out-polling-period-us = <1000>;
-	};
-
 	/* The DPI range the config and SET_DPI may pick. The PAW3395 below runs
 	 * at the DPI in force (50..26000 in 50s), so the report loop reads it
 	 * 1:1; native-cpi is its boot resolution, the paw3395 res-cpi. Without

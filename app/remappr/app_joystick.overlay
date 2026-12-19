@@ -1,0 +1,11 @@
+/*
+ * The joystick preset (FILE_SUFFIX=joystick) on a board with no overlay of its own in
+ * boards/: Zephyr reads this file only when boards/<board>_joystick.overlay does
+ * not exist. It carries what every joystick needs and no board carries: its USB
+ * HID interfaces and the control interface. Everything else is hardware, and
+ * comes from the shield (a board-gen one) or a rig overlay.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */
+
+#include <remappr/joystick-hid.dtsi>
