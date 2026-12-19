@@ -1,0 +1,34 @@
+# JSON parity (json-config-coverage-plan approach 4). Each real-device scenario
+# in app/remappr/sample.yaml is paired with a catalog device.json: tools/ci/parity.py
+# builds both (cmake only) and diffs every image's .config and zephyr.dts. The
+# only differences allowed are the ones the plan rules expected: build paths, the
+# shield's name (the JSON build uses a ci_ copy), the hardware hash and generated
+# comments.
+#
+# Every hardware scenario that names a shield and no test rig is either paired
+# or skipped here with its reason: tools/ci/tests/test_parity.py fails otherwise.
+#
+# device: a folder under the catalog's devices/. set: device.json fields to set
+# first, dotted path -> value.
+pairs:
+  - scenario: app.remappr.keyboard.nucleo_u5a5.bench14
+    device: remappr/bench14
+  - scenario: app.remappr.keyboard.nucleo_u5a5.matrix
+    device: remappr/proto-matrix-u5a5
+  - scenario: app.remappr.keyboard.nrf54lm20dk.matrix
+    device: remappr/proto-matrix-nrf54lm20dk
+  - scenario: app.remappr.keyboard.nrf52840dk.radio
+    device: remappr/proto-matrix-nrf52840dk
+    set:
+      communication.wireless.protocols: [esb]
+
+skip:
+  app.remappr.keyboard.nrf52840dk.matrix: no config store (REMAPPR_NO_CONFIG_STORE), a build variant; JSON gives a keyboard its config slots (the .radio pair covers this device)
+  app.remappr.keyboard.nucleo_u5a5.radio_spi: radio coprocessor link; no catalog device declares board.radioLink
+  app.remappr.keyboard.nucleo_u5a5.bench14.node_bus_main: test variant (node-bus coordinator with an onboard button snippet)
+  app.remappr.keyboard.nucleo_u5a5.bench14.no_families: test variant (behavior families off through extra_configs)
+  app.remappr.keyboard.nucleo_u5a5.bench14.hid_mouse: test variant (remappr-hid-mouse on a keyboard)
+  app.remappr.keyboard.nucleo_u5a5.failover_election: test variant (failover snippet without a node bus member)
+  app.remappr.keyboard.nucleo_u5a5.control_auth: test variant (control auth forced on)
+  app.remappr.keyboard.nrf52840dk.release: release build (remappr-release); the base pair covers the device
+  app.remappr.keyboard.nucleo_u5a5.release: release build (remappr-release); the base pair covers the device

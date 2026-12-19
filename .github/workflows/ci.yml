@@ -177,7 +177,7 @@ jobs:
         run: pip install ruff pytest cryptography pyelftools pyyaml intelhex
 
       - name: Lint
-        run: ruff check tools/control_cli tools/behaviors tools/fwpkg tools/recipe tools/ci/coverage_check.py tools/ci/wire_mirror.py
+        run: ruff check tools/control_cli tools/behaviors tools/fwpkg tools/recipe tools/ci/coverage_check.py tools/ci/wire_mirror.py tools/ci/parity.py
 
       - name: Tests
         working-directory: tools/control_cli
