@@ -7,6 +7,7 @@
 **Build**
 
 - [[Building With JSON|Building-With-JSON]]
+- [[Building On GitHub|Building-On-GitHub]]
 - [[Building Without JSON|Building-Without-JSON]]
 - [[Release Builds|Release-Builds]]
 

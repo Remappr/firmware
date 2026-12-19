@@ -24,6 +24,7 @@ how configuration flows, and the repo layout. Then pick from below.
 | [firmware/transports-and-clusters.md](firmware/transports-and-clusters.md) | USB, BLE and 2.4 GHz host links, arbitration, clusters (node bus, wireless peers, election and failover) and the control plane |
 | [firmware/building-and-testing.md](firmware/building-and-testing.md) | Workspace setup, building presets with boards, shields and snippets, unit tests, the cluster simulator and `control_cli` |
 | [firmware/building-with-json.md](firmware/building-with-json.md) | Building a device from its JSON: board-gen bundles, `build.json`, `tools/recipe/build_from_json.py`, catalog devices, snippets, and pushing the runtime JSON→RMBC config |
+| [firmware/building-on-github.md](firmware/building-on-github.md) | Building a device on GitHub Actions from a repo holding one `device.json` (or a bundle): the reusable workflow, its inputs, the zip, the template repo |
 | [firmware/building-without-json.md](firmware/building-without-json.md) | Building with plain `west build`: board, preset, shield, memory map, snippets, a hand-written shield (matrix, encoders, sliders) and release builds |
 
 ## Start here
