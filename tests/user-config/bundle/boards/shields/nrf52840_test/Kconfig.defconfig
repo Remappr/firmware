@@ -1,0 +1,16 @@
+if SHIELD_NRF52840_TEST
+
+# The matrix + keymap drivers auto-enable from devicetree; the input
+# subsystem itself must be on.
+config INPUT
+	default y
+
+# WS2812 per-key RGB (chain-length 14) over spi3.
+config REMAPPR_RGB_LED
+	default y
+config SPI
+	default y
+config WS2812_STRIP_SPI
+	default y
+
+endif # SHIELD_NRF52840_TEST
