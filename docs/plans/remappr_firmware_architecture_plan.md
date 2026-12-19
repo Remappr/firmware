@@ -1850,7 +1850,7 @@ Wire/blob ABI cannot drift silently.
 
 > **As built (2026-11-14):** the schema (zod, with a JSON Schema derived from
 > it) and the compiler are in
-> [`remapprClientFirmware`](https://github.com/Wolffyx/remapprClientFirmware)
+> [`remapprClientFirmware`](https://github.com/Remappr/clientFirmware)
 > (`src/config/`). This repo has neither: the June prototypes (`schema/`,
 > `tools/config_compiler/`) were removed once nothing consumed them. The golden
 > pairs are in `tests/config_blob/golden/`: blobs the firmware encoder writes and
@@ -2707,7 +2707,7 @@ Division of labor: the firmware repo owns the schema + compiler + golden fixture
 owns UI, transports, and adapter glue. The compiler package is the only shared artifact.
 
 > **As built (2026-10-12):** the schema (Zod) and the `remappr` compiler live in
-> their own package, [`remapprClientFirmware`](https://github.com/Wolffyx/remapprClientFirmware)
+> their own package, [`remapprClientFirmware`](https://github.com/Remappr/clientFirmware)
 > (`src/config/`), which the app consumes. This repo owns the blob format
 > (`lib/config_blob/include/remappr/config_blob.h`) and the decoder. The early prototypes
 > (`tools/config_compiler`, `schema/`) were removed in November 2026.

@@ -44,8 +44,8 @@ nRF54LM20A and nRF54L15 build in CI.
 
 ## Where things live
 
-- Source: the [firmware repository](https://github.com/Wolffyx/Ramappr-firmware).
-- In-repo docs: [`docs/README.md`](https://github.com/Wolffyx/Ramappr-firmware/blob/main/docs/README.md)
+- Source: the [firmware repository](https://github.com/Remappr/firmware).
+- In-repo docs: [`docs/README.md`](https://github.com/Remappr/firmware/blob/main/docs/README.md)
   (architecture, protocols, design records, developer how-tos).
 - This wiki's source pages are `docs/wiki/` in the repository; edits go
   through pull requests there.
@@ -56,6 +56,6 @@ Remappr Firmware is licensed `GPL-3.0-or-later WITH GPL-3.0-linking-exception`.
 The exception lets you link the firmware with Zephyr, the nRF Connect SDK, STM32
 HAL and other silicon-vendor SDK, HAL or radio libraries from a Zephyr or vendor
 west workspace and convey the result. See
-[LICENSE](https://github.com/Wolffyx/Ramappr-firmware/blob/main/LICENSE),
-[LICENSE-EXCEPTION](https://github.com/Wolffyx/Ramappr-firmware/blob/main/LICENSE-EXCEPTION)
-and [NOTICE](https://github.com/Wolffyx/Ramappr-firmware/blob/main/NOTICE).
+[LICENSE](https://github.com/Remappr/firmware/blob/main/LICENSE),
+[LICENSE-EXCEPTION](https://github.com/Remappr/firmware/blob/main/LICENSE-EXCEPTION)
+and [NOTICE](https://github.com/Remappr/firmware/blob/main/NOTICE).

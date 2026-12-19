@@ -113,4 +113,4 @@ has a control plane without auth (today, the dongle).
 - MCUboot downgrade prevention and BLE privacy (resolvable private addresses).
 
 The full reference is
-[`docs/dev/release-builds.md`](https://github.com/Wolffyx/Ramappr-firmware/blob/main/docs/dev/release-builds.md).
+[`docs/dev/release-builds.md`](https://github.com/Remappr/firmware/blob/main/docs/dev/release-builds.md).
