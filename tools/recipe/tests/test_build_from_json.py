@@ -49,3 +49,13 @@ def test_snippets_are_one_image_scoped_list():
     (cmd,) = b.commands(recipe, "/bundle", "/fw", "out")
     assert "-S" not in cmd
     assert "-Dremappr_SNIPPET=remappr-radio-local;remappr-esb-peer" in cmd
+
+
+def test_release_adds_the_snippet_last_and_the_key():
+    recipe = {"format": 1, "images": [{"name": "main", "app": "app/remappr", "board": "b",
+                                       "preset": "keyboard", "snippets": ["remappr-ble"]}]}
+    (cmd,) = b.commands(recipe, "/bundle", "/fw", "out", release=True, signing_key="/k/key.pem")
+    assert "-Dremappr_SNIPPET=remappr-ble;remappr-release" in cmd
+    assert '-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE="/k/key.pem"' in cmd
+    (cmd,) = b.commands(recipe, "/bundle", "/fw", "out")
+    assert not any("release" in c or "SIGNATURE" in c for c in cmd)
