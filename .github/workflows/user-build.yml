@@ -122,3 +122,43 @@ jobs:
             [ -n "$known" ] || exit 1
             echo "::warning::$DEVICE fails as listed: $(echo "$known" | sed 's/^[^ ]* *//')"
           fi
+
+  # JSON parity (json-config-coverage-plan approach 4): each real-device scenario
+  # and its catalog device.json configure the same image (tools/ci/parity.yaml).
+  parity:
+    runs-on: ubuntu-24.04
+    env:
+      ZEPHYR_BASE: ${{ github.workspace }}/zephyr
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: remappr-firmware
+
+      - name: Board-gen version
+        id: boardgen
+        run: echo "ref=$(cat remappr-firmware/tools/ci/board-gen.ref)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Remappr/clientFirmware
+          ref: ${{ steps.boardgen.outputs.ref }}
+          path: board-gen
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: cd board-gen && pnpm install
+
+      - uses: ./remappr-firmware/.github/actions/west-setup
+        with:
+          sdk: "true"
+
+      - name: Parity
+        run: |
+          python3 remappr-firmware/tools/ci/parity.py --boardgen board-gen/dist/cli/boardGen.js \
+            --catalog modules/remappr-boards --out parity
