@@ -1,0 +1,50 @@
+/*
+ * Remappr memory map, promicro_nrf52840/nrf52840/uf2 (nice!nano-class, 1 MiB,
+ * 4 KiB pages, Adafruit nRF52 UF2 bootloader). Config input, not firmware: a
+ * build passes it as REMAPPR_FLASHMAP. Taken from the firmware's
+ * app/remappr/boards/promicro_nrf52840_nrf52840_uf2_keyboard.overlay (main
+ * 22761c5), where it was mixed with bench wiring.
+ *
+ * Carve the dual config slots (§19/§22) out of the UF2 Application partition.
+ * The stock uf2_sdv6 map has no config_a/config_b; shrink Application from
+ * 0xc6000 to 0xb6000 and place two config slots before Storage.
+ *
+ *   0x026000 Application (728 KiB)
+ *   0x0dc000 config-a    (8 KiB)
+ *   0x0de000 config-b    (8 KiB)
+ *   0x0ec000 storage     (32 KiB, board default)
+ *   0x0f4000 UF2 boot    (48 KiB, board default, read-only)
+ *
+ * The UF2 bootloader boots the app at its own address, so no MCUboot.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+/delete-node/ &code_partition;
+/delete-node/ &storage_partition;
+
+&flash0 {
+	partitions {
+		code_partition: partition@26000 {
+			label = "Application";
+			reg = <0x00026000 0x000b6000>;
+		};
+
+		/* Sized to a single keyboard's config cap
+		 * (CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES 8 KiB, asserted in
+		 * device_config.c). 0xe0000-0xec000 is unallocated. */
+		config_a_partition: partition@dc000 {
+			label = "config-a";
+			reg = <0x000dc000 0x00002000>;
+		};
+
+		config_b_partition: partition@de000 {
+			label = "config-b";
+			reg = <0x000de000 0x00002000>;
+		};
+
+		storage_partition: partition@ec000 {
+			label = "storage";
+			reg = <0x000ec000 0x00008000>;
+		};
+	};
+};

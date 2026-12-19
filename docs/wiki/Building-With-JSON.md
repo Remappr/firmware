@@ -276,6 +276,8 @@ you can push a good one
 
 ## See also
 
+- [Building on GitHub](Building-On-GitHub): the same build on GitHub Actions,
+  from a repo holding only `device.json`.
 - [Building without JSON](Building-Without-JSON): the same builds with plain
   `west build`, and a hand-written shield.
 - [Building and testing](https://github.com/Wolffyx/Ramappr-firmware/blob/main/docs/firmware/building-and-testing.md): workspace, unit tests, the

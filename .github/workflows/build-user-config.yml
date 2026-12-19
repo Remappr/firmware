@@ -1,0 +1,184 @@
+name: build-user-config
+
+# Builds the firmware for a user's device from their own repo
+# (docs/plans/github-build-plan.md). The user's repo holds one device.json
+# (mode json: board-gen turns it into a bundle here) or a hand-written bundle
+# (mode bundle: build.json beside boards/shields/<shield>/). The user's
+# workflow is three lines:
+#
+#   jobs:
+#     build:
+#       uses: Remappr/firmware/.github/workflows/build-user-config.yml@main
+#       with: { mode: json, path: device.json }
+#
+# Thin on purpose: every step calls board-gen, west-setup, build_from_json.py
+# or fwpkg, so a user whose case does not fit can write their own job from the
+# same calls. The board-gen version comes from tools/ci/board-gen.ref in the
+# firmware checkout: the two agree on build.json's format.
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "json: path is a device.json. bundle: path is the folder holding build.json."
+        type: string
+        required: true
+      path:
+        description: The device.json (mode json) or bundle folder (mode bundle), relative to the repo root.
+        type: string
+        required: true
+      firmware_ref:
+        description: Remappr/firmware ref to build. A called workflow cannot read its own ref, so keep it equal to the ref in `uses:`.
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: remappr-build-${{ github.workflow }}-${{ github.ref }}-${{ inputs.path }}
+      cancel-in-progress: true
+    env:
+      MODE: ${{ inputs.mode }}
+      REL: ${{ inputs.path }}
+      INPUT: user/${{ inputs.path }}
+      ZEPHYR_BASE: ${{ github.workspace }}/zephyr
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: user
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Remappr/firmware
+          ref: ${{ inputs.firmware_ref }}
+          path: remappr-firmware
+
+      - name: Check the mode and path
+        run: |
+          case "$MODE" in
+            json)   [ -f "$INPUT" ] || { echo "::error::mode json needs path to be a device.json file; '$REL' is not one (a bundle folder is mode: bundle)"; exit 1; } ;;
+            bundle) [ -f "$INPUT/build.json" ] || { echo "::error::mode bundle needs path to be a folder holding build.json; '$REL' is not one (a device.json is mode: json)"; exit 1; } ;;
+            *)      echo "::error::mode must be json or bundle, not '$MODE'"; exit 1 ;;
+          esac
+
+      # board-gen is the schema check too: a bad device.json fails here, before
+      # the toolchain. Built from the public client repo at the pinned commit:
+      # no npm package, by decision (github-build-plan, phase 5).
+      - name: Board-gen version
+        if: inputs.mode == 'json'
+        id: boardgen
+        run: echo "ref=$(cat remappr-firmware/tools/ci/board-gen.ref)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: inputs.mode == 'json'
+        with:
+          repository: Remappr/clientFirmware
+          ref: ${{ steps.boardgen.outputs.ref }}
+          path: board-gen
+
+      - uses: pnpm/action-setup@v4
+        if: inputs.mode == 'json'
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        if: inputs.mode == 'json'
+        with:
+          node-version: 22
+
+      - name: Board-gen (device.json -> bundle)
+        if: inputs.mode == 'json'
+        run: |
+          (cd board-gen && pnpm install)
+          if ! node board-gen/dist/cli/boardGen.js "$INPUT" --out bundle 2> boardgen.err; then
+            cat boardgen.err
+            # One annotation on the file; %0A keeps its lines.
+            echo "::error file=$REL,title=device.json::$(sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' boardgen.err)"
+            exit 1
+          fi
+          cat boardgen.err
+
+      - name: Bundle
+        run: |
+          [ "$MODE" = json ] || cp -r "$INPUT" bundle
+          v=$(jq -r .format bundle/build.json)
+          [ "$v" = 1 ] || { echo "::error file=$REL/build.json::build.json format $v; firmware ${{ inputs.firmware_ref }} reads format 1"; exit 1; }
+
+      - uses: ./remappr-firmware/.github/actions/west-setup
+        with:
+          sdk: "true"
+
+      # west-setup installs ccache and Zephyr uses it; this keeps its cache.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ inputs.firmware_ref }}-${{ hashFiles('bundle/**') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ inputs.firmware_ref }}-${{ hashFiles('bundle/**') }}-
+            ccache-${{ inputs.firmware_ref }}-
+
+      - name: Build
+        run: python3 remappr-firmware/tools/recipe/build_from_json.py bundle --out build --run
+
+      - name: Update package
+        run: |
+          python3 remappr-firmware/tools/fwpkg/fwpkg.py pack build pkg
+          python3 remappr-firmware/tools/fwpkg/fwpkg.py verify pkg/*.remappr-fw
+
+      # dist/ is the zip: flash files, update package, bundle, input, build info.
+      - name: Collect
+        id: collect
+        env:
+          FW_REF: ${{ inputs.firmware_ref }}
+          BG_REF: ${{ steps.boardgen.outputs.ref }}
+        run: |
+          device=$(jq -r '.images[0].shield // .images[0].name' bundle/build.json)
+          version=$(unzip -p "$(ls pkg/*.remappr-fw | head -1)" manifest.json | jq -r .identity.version)
+          mkdir dist
+          cp -r bundle dist/bundle
+          [ "$MODE" = json ] && cp "$INPUT" dist/device.json
+          for pkg in pkg/*.remappr-fw; do cp "$pkg" "dist/$device-$(basename "$pkg")"; done
+          echo "| Image | Board | ROM | RAM |" > sizes.md
+          echo "|---|---|---|---|" >> sizes.md
+          for img in $(jq -r '.images[].name' bundle/build.json); do
+            app=build/$img/$(sed -n 's/^default: //p' "build/$img/domains.yaml")/zephyr
+            # MCUboot images: merged.hex is boot + app, what a blank chip needs.
+            if [ -f "build/$img/merged.hex" ]; then cp "build/$img/merged.hex" "dist/$img.hex"; else cp "$app/zephyr.hex" "dist/$img.hex"; fi
+            [ -f "$app/zephyr.uf2" ] && cp "$app/zephyr.uf2" "dist/$img.uf2"
+            size=$(sed -n 's/^CMAKE_OBJCOPY:FILEPATH=\(.*\)objcopy$/\1size/p' "$app/../CMakeCache.txt")
+            read -r text data bss _ < <("$size" "$app/zephyr.elf" | tail -1)
+            board=$(jq -r --arg n "$img" '.images[] | select(.name == $n) | .board' bundle/build.json)
+            echo "| $img | \`$board\` | $(( (text + data) / 1024 )) KiB | $(( (data + bss) / 1024 )) KiB |" >> sizes.md
+          done
+          jq -n --arg mode "$MODE" --arg fw_ref "$FW_REF" --arg fw_sha "$(git -C remappr-firmware rev-parse HEAD)" \
+                --arg bg_ref "$BG_REF" --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" \
+                --arg device "$device" --arg version "$version" --arg date "$(date -u +%FT%TZ)" \
+                '{mode: $mode, device: $device, firmware: {ref: $fw_ref, sha: $fw_sha, version: $version},
+                  board_gen: (if $bg_ref == "" then null else {ref: $bg_ref} end),
+                  source: {repo: $repo, sha: $sha}, date: $date}' > dist/build-info.json
+          (cd dist && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS)
+          echo "name=firmware-$device-$version$([ "$MODE" = bundle ] && echo -bundle)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.collect.outputs.name }}
+          path: dist
+
+      - name: Summary
+        run: |
+          {
+            echo "## ${{ steps.collect.outputs.name }}"
+            echo
+            cat sizes.md
+            echo
+            echo "Download the **${{ steps.collect.outputs.name }}** artifact below. To flash:"
+            echo
+            echo "- **Remappr app** (device already runs Remappr): open the device, Firmware, install the \`.remappr-fw\` file."
+            echo "- **UF2 board**: double-tap reset, copy the \`.uf2\` to the drive that appears."
+            echo "- **Blank chip / debug probe**: flash the \`.hex\` (\`west flash\`, nrfjprog, STM32CubeProgrammer...)."
+            echo
+            echo "Built from firmware \`${{ inputs.firmware_ref }}\` ($(git -C remappr-firmware rev-parse --short HEAD)); details in \`build-info.json\`."
+          } >> "$GITHUB_STEP_SUMMARY"

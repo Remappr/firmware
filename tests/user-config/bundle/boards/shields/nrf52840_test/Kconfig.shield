@@ -1,0 +1,2 @@
+config SHIELD_NRF52840_TEST
+	def_bool $(shields_list_contains,nrf52840_test)

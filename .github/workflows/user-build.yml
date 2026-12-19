@@ -1,0 +1,30 @@
+name: user-build
+
+# Rot guard for build-user-config.yml (docs/plans/github-build-plan.md, phase 3):
+# this repo calls it the way a user repo does, once per mode, so a change that
+# breaks user builds fails its own pull request. tests/user-config/ holds the
+# inputs: a board-gen device.json (the catalog's nrf52840-test) and a committed
+# bundle standing in for a hand-written one.
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  json:
+    uses: ./.github/workflows/build-user-config.yml
+    with:
+      mode: json
+      path: tests/user-config/device.json
+      firmware_ref: ${{ github.sha }}
+
+  bundle:
+    uses: ./.github/workflows/build-user-config.yml
+    with:
+      mode: bundle
+      path: tests/user-config/bundle
+      firmware_ref: ${{ github.sha }}

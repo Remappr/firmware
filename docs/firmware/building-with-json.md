@@ -276,6 +276,8 @@ you can push a good one
 
 ## See also
 
+- [Building on GitHub](building-on-github.md): the same build on GitHub Actions,
+  from a repo holding only `device.json`.
 - [Building without JSON](building-without-json.md): the same builds with plain
   `west build`, and a hand-written shield.
 - [Building and testing](building-and-testing.md): workspace, unit tests, the
