@@ -103,7 +103,7 @@ def shields_in(root):
 def west_board_roots(cwd):
     import yaml
     try:
-        out = subprocess.run(["west", "list", "-f", "{name} {abspath}"], cwd=cwd,
+        out = subprocess.run(["west", "list", "-f", "{name} {abspath}"], check=False, cwd=cwd,
                              capture_output=True, text=True)
     except OSError:
         return None
