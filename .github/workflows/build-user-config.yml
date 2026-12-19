@@ -93,7 +93,7 @@ jobs:
         if: inputs.mode == 'json'
         run: |
           (cd board-gen && pnpm install)
-          if ! node board-gen/dist/cli/boardGen.js "$INPUT" --out bundle 2> boardgen.err; then
+          if ! node board-gen/dist/cli/boardGen.js "$INPUT" --out bundle --fw remappr-firmware 2> boardgen.err; then
             cat boardgen.err
             # One annotation on the file; %0A keeps its lines.
             echo "::error file=$REL,title=device.json::$(sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' boardgen.err)"
