@@ -160,7 +160,7 @@ jobs:
                   board_gen: (if $bg_ref == "" then null else {ref: $bg_ref} end),
                   source: {repo: $repo, sha: $sha}, date: $date}' > dist/build-info.json
           (cd dist && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS)
-          echo "name=firmware-$device-$version" >> "$GITHUB_OUTPUT"
+          echo "name=firmware-$device-$version$([ "$MODE" = bundle ] && echo -bundle)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
