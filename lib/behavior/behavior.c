@@ -782,6 +782,9 @@ void remappr_engine_init(struct remappr_engine *e,
 		memset(pos, 0, (size_t)pos_cap * sizeof(*pos));
 	}
 	e->km = km;
+	if (km != NULL) {
+		eng_unicode_set_mode(e, km->unicode_mode);
+	}
 	e->report_cb = cb;
 	e->user = user;
 	e->base_layer = 0U;
@@ -1395,6 +1398,11 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 {
 	remappr_engine_quiesce(e);
 	e->km = km;
+	/* The config's unicode mode; the node re-applies a mode set on the
+	 * device after this (keyboard kb_unicode_mode_restore). */
+	if (km != NULL) {
+		eng_unicode_set_mode(e, km->unicode_mode);
+	}
 	e->generation++;
 }
 

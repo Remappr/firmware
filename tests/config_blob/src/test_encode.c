@@ -9,6 +9,7 @@
  */
 
 #include "blob_builder.h"
+#include <remappr/behavior.h> /* REMAPPR_UNICODE_* */
 #include <zephyr/ztest.h>
 
 #include <string.h>
@@ -68,6 +69,8 @@ ZTEST(config_encode, test_roundtrip_all_tables)
 		.caps_word_idle_ms = 2000, .sticky_release_default_ms = 1000,
 		.macro_default_wait_ms = 10, .macro_default_tap_ms = 5,
 		.matrix_poll_period_ms = 2,
+		.mouse_move_step = 12, .mouse_scroll_step = 2,
+		.unicode_mode = REMAPPR_UNICODE_MACOS,
 	};
 	uint8_t buf[1024];
 	int n = remappr_config_encode_keymap(&km, buf, sizeof(buf), 7);
@@ -104,6 +107,9 @@ ZTEST(config_encode, test_roundtrip_all_tables)
 	zassert_equal(km2.press_debounce_ms, 3);
 	zassert_equal(km2.matrix_press_debounce_ms, 4);
 	zassert_equal(km2.matrix_release_debounce_ms, 8);
+	zassert_equal(km2.mouse_move_step, 12);
+	zassert_equal(km2.mouse_scroll_step, 2);
+	zassert_equal(km2.unicode_mode, REMAPPR_UNICODE_MACOS);
 
 	zassert_equal(km2.num_macros, 1);
 	zassert_equal(km2.macros[0].num_steps, 3);
@@ -295,3 +301,24 @@ ZTEST(config_encode, test_alt_repeat_table)
 #endif
 
 ZTEST_SUITE(config_encode, NULL, NULL, NULL, NULL, NULL);
+
+/* A unicode mode this firmware does not know (a newer compiler's) decodes as
+ * none rather than typing an unknown sequence into the host. */
+ZTEST(config_encode, test_unknown_unicode_mode_reads_none)
+{
+	struct remappr_keymap km = {
+		.cells = cells_in, .num_layers = 2, .num_positions = 3,
+		.subs = subs_in, .num_subs = 2,
+		.macros = macros_in, .num_macros = 1,
+		.default_tapping_term_ms = 200,
+		.unicode_mode = REMAPPR_UNICODE_WINCOMPOSE + 1,
+	};
+	uint8_t buf[1024];
+	int n = remappr_config_encode_keymap(&km, buf, sizeof(buf), 1);
+	struct remappr_keymap km2;
+
+	zassert_true(n > 0, "encode failed: %d", n);
+	zassert_equal(remappr_config_decode_keymap(buf, n, &pools, &km2),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(km2.unicode_mode, REMAPPR_UNICODE_NONE);
+}
