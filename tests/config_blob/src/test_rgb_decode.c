@@ -117,3 +117,60 @@ ZTEST(rgb_decode, test_map_exceeds_pool)
 	zassert_equal(remappr_config_decode_rgb(b.buf, b.len, rgb_pool, 3, &map),
 		      REMAPPR_CONFIG_ERR_BOUNDS);
 }
+
+/* ---- TBL_LIGHTING: boot state per target (device JSON v2 F6) -------------- */
+
+ZTEST(rgb_decode, test_lighting_defaults)
+{
+	struct bb b;
+	struct remappr_lighting_default ld[4];
+	uint8_t n = 0xFF;
+
+	/* Absent: nothing to apply. */
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_ALT_REPEAT, 1); /* some other table */
+	bb_put16(&b, 0);
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_lighting(b.buf, b.len, ld, 4, &n), REMAPPR_CONFIG_OK);
+	zassert_equal(n, 0);
+
+	/* Underglow breathing, backlight solid, then a newer firmware's target
+	 * and a newer effect: both skipped, not refused. */
+	static const uint8_t entries[][6] = {
+		{REMAPPR_LIGHT_UNDERGLOW, REMAPPR_RGB_BREATHING, 10, 255, 128, 40},
+		{REMAPPR_LIGHT_BACKLIGHT, REMAPPR_RGB_SOLID, 0, 0, 200, 0},
+		{REMAPPR_LIGHT_TARGET_LAST + 1, REMAPPR_RGB_SOLID, 0, 0, 1, 0},
+		{REMAPPR_LIGHT_UNDERGLOW, REMAPPR_RGB_EFFECT_COUNT, 0, 0, 1, 0},
+	};
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_LIGHTING, 1);
+	bb_put8(&b, ARRAY_SIZE(entries));
+	for (size_t i = 0; i < ARRAY_SIZE(entries); i++) {
+		for (size_t k = 0; k < 6; k++) {
+			bb_put8(&b, entries[i][k]);
+		}
+	}
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_lighting(b.buf, b.len, ld, 4, &n), REMAPPR_CONFIG_OK);
+	zassert_equal(n, 2);
+	zassert_equal(ld[0].target, REMAPPR_LIGHT_UNDERGLOW);
+	zassert_equal(ld[0].effect, REMAPPR_RGB_BREATHING);
+	zassert_equal(ld[0].val, 128);
+	zassert_equal(ld[0].speed, 40);
+	zassert_equal(ld[1].target, REMAPPR_LIGHT_BACKLIGHT);
+	zassert_equal(ld[1].val, 200);
+
+	/* A count past the payload is a frame error. */
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_LIGHTING, 1);
+	bb_put8(&b, 2);
+	for (int i = 0; i < 6; i++) {
+		bb_put8(&b, 0);
+	}
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_lighting(b.buf, b.len, ld, 4, &n),
+		      REMAPPR_CONFIG_ERR_TABLE_FRAME);
+}
