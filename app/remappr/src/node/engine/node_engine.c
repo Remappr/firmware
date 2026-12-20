@@ -342,6 +342,13 @@ uint32_t node_engine_wait_us(uint32_t wait_us)
 	return MIN(wait_us, (left > 0) ? (uint32_t)left : 0U);
 }
 
+void node_engine_pointer_active(uint16_t idle_ms)
+{
+	if (active) {
+		remappr_engine_pointer_active(&eng, now_us(), idle_ms);
+	}
+}
+
 void node_engine_quiesce(void)
 {
 	remappr_engine_quiesce(&eng);

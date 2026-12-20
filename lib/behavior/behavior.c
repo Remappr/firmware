@@ -883,7 +883,8 @@ void remappr_engine_set_autocorrect(struct remappr_engine *e, bool enabled)
 #endif
 
 #if REMAPPR_BH_BUILT_AUTOLAYER
-void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us)
+void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us,
+				   uint16_t idle_ms)
 {
 	if (!e->auto_layer_on) {
 		return;
@@ -894,7 +895,7 @@ void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us)
 		eng_emit(e);
 	}
 	e->auto_layer_deadline_us =
-		now_us + MS_US(REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS);
+		now_us + MS_US(idle_ms != 0U ? idle_ms : REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS);
 }
 #endif
 

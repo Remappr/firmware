@@ -298,6 +298,11 @@ static void sample_done(void)
 	const struct remappr_mouse_motion *m = mouse_config_motion();
 	int32_t out[2];
 
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	if (raw.dx != 0 || raw.dy != 0 || raw.wheel != 0 || raw.hwheel != 0) {
+		node_engine_pointer_active(mouse_config_auto_layer_ms());
+	}
+#endif
 	if (raw.dx != 0 || raw.dy != 0) {
 		remappr_mouse_xform_move(&xform, m, raw.dx, raw.dy, out);
 		remappr_mouse_move(&acc, out[0], out[1]);

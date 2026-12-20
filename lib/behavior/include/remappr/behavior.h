@@ -770,15 +770,19 @@ void remappr_engine_set_autocorrect(struct remappr_engine *e, bool enabled);
 /** Tell the engine the pointer is active (motion / scroll) for the auto
  *  mouse-layer (§5.2-B &autolayer). While the feature is enabled, the first call
  *  pushes the configured layer and arms an idle timeout; the layer pops via
- *  remappr_engine_tick once the pointer is idle past
- *  REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS. No-op until an &autolayer enables it. */
+ *  remappr_engine_tick once the pointer is idle past @p idle_ms (TBL_MOUSE
+ *  auto_layer_timeout_ms; 0 = REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS). No-op until
+ *  an &autolayer enables it. */
 #if REMAPPR_BH_BUILT_AUTOLAYER
-void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us);
+void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us,
+				   uint16_t idle_ms);
 #else
-static inline void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us)
+static inline void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us,
+						 uint16_t idle_ms)
 {
 	(void)e;
 	(void)now_us;
+	(void)idle_ms;
 }
 #endif
 
