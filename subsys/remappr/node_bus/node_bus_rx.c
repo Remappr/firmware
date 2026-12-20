@@ -554,7 +554,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 #endif
 			nb_rx_peer_status(p, payload, h->len); /* §N4b-2 */
 			return;
-#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_XFER)
 		case REMAPPR_PKT_CLUSTER_KEY_REQ:
 			nb_ckey_on_req(p, payload, h->len); /* F7: never forwarded */
 			return;
@@ -726,7 +726,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			}
 			return;
 #endif
-#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_XFER)
 		case REMAPPR_PKT_CLUSTER_KEY:
 			nb_ckey_on_xfer(p, payload, h->len); /* never forwarded */
 			return;

@@ -211,9 +211,12 @@ void nb_forget_service(uint32_t now);
 void nb_forget_on_removed(struct nb_port *p, uint16_t len);
 #endif
 
-#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
-/* Device-made cluster key (device JSON v2 F7, node_bus_cluster_key.c). */
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_XFER)
+/* The cluster key handed down the node bus (device JSON v2 F7,
+ * node_bus_cluster_key.c): made by the device, or by the app (offer). */
 void nb_ckey_init(void);
+void nb_ckey_service_offer(void);
+bool nb_ckey_held(void);
 void nb_ckey_mint_if_none(void);
 void nb_ckey_send_all(void);
 void nb_ckey_on_xfer(struct nb_port *p, const uint8_t *payload, uint16_t len);

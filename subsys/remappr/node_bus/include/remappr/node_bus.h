@@ -362,6 +362,9 @@ int remappr_node_bus_set_fwd_mode(uint8_t mode);
  */
 int remappr_node_bus_set_cluster_psk(const uint8_t *psk, size_t len);
 
+/** Whether this node holds a cluster key (CLUSTER.GET_INFO's KEY_HELD flag). */
+bool remappr_node_bus_cluster_psk_present(void);
+
 /**
  * Tell the node bus whether this node holds a RESOLVABLE whole-cluster map (§6
  * N5b): a designated mode-A coordinator does; a follower promoted to main by
@@ -429,6 +432,25 @@ int remappr_node_bus_forget_member(uint16_t short_id);
 static inline int remappr_node_bus_forget_member(uint16_t short_id)
 {
 	(void)short_id;
+	return -ENOTSUP;
+}
+#endif
+
+/**
+ * A cluster key from this node's own config (CLUSTER_KEY_APP, device JSON v2
+ * F7): the coordinator holds it and hands it to the members like a device-made
+ * one. @p committed: the app just committed this config (a different key turns
+ * the key, epoch + 1); false at boot (it only seeds a node with no key). A
+ * member ignores it. Safe from any thread; the node_bus thread applies it.
+ * @return 0, or -ENOTSUP without CONFIG_REMAPPR_CLUSTER_KEY_XFER.
+ */
+#if defined(CONFIG_REMAPPR_CLUSTER_KEY_XFER)
+int remappr_node_bus_offer_cluster_key(const uint8_t psk[16], bool committed);
+#else
+static inline int remappr_node_bus_offer_cluster_key(const uint8_t psk[16], bool committed)
+{
+	(void)psk;
+	(void)committed;
 	return -ENOTSUP;
 }
 #endif

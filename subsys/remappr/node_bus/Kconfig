@@ -192,9 +192,32 @@ config REMAPPR_NODE_BUS_ELECT_MAC
 	  must provide a PSA backend (every board already running the radio/control
 	  crypto has one). Default off.
 
+config REMAPPR_CLUSTER_KEY_XFER
+	bool
+	help
+	  The cluster key is handed down the node bus (device JSON v2 F7):
+	  CLUSTER_KEY on a sealed port, the X25519 exchange on a wired one, kept
+	  in settings (remappr/cluster/key, with an epoch). Selected by
+	  REMAPPR_CLUSTER_KEY_DEVICE and REMAPPR_CLUSTER_KEY_APP, which differ
+	  only in where the coordinator's key comes from.
+
+config REMAPPR_CLUSTER_KEY_APP
+	bool "Cluster key made by the app (node.security.clusterKey: app)"
+	depends on REMAPPR_NODE_BUS_ELECT_MAC && REMAPPR_NODE_BUS_ROSTER && SETTINGS
+	depends on !REMAPPR_CLUSTER_KEY_DEVICE
+	select REMAPPR_CLUSTER_KEY_XFER
+	imply BT_SMP_SC_ONLY
+	help
+	  The app makes the cluster key and writes it to the coordinator in its
+	  config (TBL_CLUSTER_SEC). The coordinator takes a newly committed key
+	  (a new epoch) and hands it to every member like a device-made key, so
+	  the app never writes a member. A member ignores the key in its own
+	  config; a synced config carries none.
+
 config REMAPPR_CLUSTER_KEY_DEVICE
 	bool "Cluster key made by the device (node.security.clusterKey: device)"
 	depends on REMAPPR_NODE_BUS_ELECT_MAC && REMAPPR_NODE_BUS_ROSTER && SETTINGS
+	select REMAPPR_CLUSTER_KEY_XFER
 	imply BT_SMP_SC_ONLY
 	help
 	  Device JSON v2 F7. The coordinator makes the 16-byte cluster key with

@@ -479,6 +479,18 @@ tests:
       - REMAPPR_FLASHMAP=nucleo_u5a5zj_q
     extra_configs:
       - CONFIG_REMAPPR_CLUSTER_KEY_DEVICE=y
+  # ... and with the key made by the app (the coordinator's config hands it on).
+  app.remappr.keyboard.nucleo_u5a5.cluster_key_app:
+    build_only: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    required_snippets: [remappr-node-bus-main, remappr-failover-election]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_bench14
+      - REMAPPR_FLASHMAP=nucleo_u5a5zj_q
+    extra_configs:
+      - CONFIG_REMAPPR_CLUSTER_KEY_APP=y
   # §19 control auth: kb_control.c's handshake + bond-store glue.
   app.remappr.keyboard.nucleo_u5a5.control_auth:
     build_only: true

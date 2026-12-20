@@ -1923,6 +1923,9 @@ static void nb_thread_fn(void *a, void *b, void *c)
 #if NB_FORGET
 		nb_forget_service(now);
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_XFER)
+		nb_ckey_service_offer(); /* an app-made key from a config load */
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
 		/* F7-Q7: a member was removed; the flood carries the new key's MAC,
 		 * which a wired member that missed it answers by asking again. */
@@ -2601,6 +2604,15 @@ void nb_rehello_all(void)
 	}
 }
 #endif
+
+bool remappr_node_bus_cluster_psk_present(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	return nb_cluster_psk_present;
+#else
+	return false;
+#endif
+}
 
 int remappr_node_bus_set_cluster_psk(const uint8_t *psk, size_t len)
 {
