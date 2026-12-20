@@ -203,8 +203,9 @@ config REMAPPR_CLUSTER_KEY_DEVICE
 	  sealed link only (ESB peer, BLE peer); a child stores it and passes it
 	  on to its own sealed children. TBL_CLUSTER_SEC in a config is ignored.
 	  The key never appears in a file, a build or a host read. A wired
-	  (USART) member gets no key yet (part 3). Implies LE Secure Connections
-	  only for a BLE peer.
+	  (USART) child asks for it with an ephemeral X25519 key and gets it
+	  sealed (AES-128-CCM under HKDF(ECDH)); trust on first use, like radio
+	  pairing. Implies LE Secure Connections only for a BLE peer.
 
 endif # REMAPPR_NODE_BUS_ELECTION
 

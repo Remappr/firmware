@@ -554,6 +554,11 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 #endif
 			nb_rx_peer_status(p, payload, h->len); /* §N4b-2 */
 			return;
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
+		case REMAPPR_PKT_CLUSTER_KEY_REQ:
+			nb_ckey_on_req(p, payload, h->len); /* F7: never forwarded */
+			return;
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 		case REMAPPR_PKT_CONFIG_SYNC:
 			/* Source side: answer a child's pull REQ (10-byte payload). */
@@ -685,6 +690,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			if (p->child >= NB_CHILD_ASSIGNED) {
 				p->child = NB_CHILD_READY;
 				p->ready = true;
+				nb_ckey_on_parent_alive(p, now); /* F7: ask for the key */
 			}
 			return;
 		}
@@ -710,6 +716,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			}
 #endif
 			nb_rx_peer_status(p, payload, h->len); /* §N4b-2 */
+			nb_ckey_on_parent_alive(p, now); /* F7: a keyless child re-asks */
 			return; /* liveness only — last_rx already refreshed */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 		case REMAPPR_PKT_CONFIG_SYNC:
@@ -722,6 +729,9 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
 		case REMAPPR_PKT_CLUSTER_KEY:
 			nb_ckey_on_xfer(p, payload, h->len); /* never forwarded */
+			return;
+		case REMAPPR_PKT_CLUSTER_KEY_SEALED:
+			nb_ckey_on_sealed(p, payload, h->len);
 			return;
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
