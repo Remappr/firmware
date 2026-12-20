@@ -34,6 +34,7 @@ enum remappr_cluster_verb {
 	REMAPPR_CLUSTER_RELAY       = 0x07,
 	REMAPPR_CLUSTER_GET_LATENCY = 0x08, /* u16 short_id, u8 flags (§11.1) */
 	REMAPPR_CLUSTER_PEER_PAIR   = 0x09, /* sealed: u8 seconds, 0 = end (§8.4) */
+	REMAPPR_CLUSTER_REKEY       = 0x0A, /* sealed: no args; a member was removed */
 };
 
 /** GET_LATENCY (§11.1, coordinator): one member's capture → arrival histogram.
@@ -169,6 +170,11 @@ struct remappr_control_cluster_ops {
 	/** Pair with the ESB peer for @p seconds (0 ends it). @return 0, or a
 	 *  negative errno. NULL: no peer link in this image. */
 	int (*peer_pair)(void *user, uint8_t seconds);
+	/** A member was removed (F7-Q7): the coordinator makes a new device
+	 *  cluster key and sends it to the members left. @return 0, or -EPERM
+	 *  when this node is not the coordinator. NULL: the key is not made by
+	 *  the device in this image. */
+	int (*rekey)(void *user);
 };
 
 struct remappr_control;

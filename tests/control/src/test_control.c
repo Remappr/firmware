@@ -3765,6 +3765,47 @@ ZTEST(control, test_cluster_peer_pair_verb)
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE);
 }
 
+/* F7-Q7 REKEY: only an image whose key the device makes offers it. */
+static int cl_rekeys;
+
+static int fake_cl_rekey(void *user)
+{
+	ARG_UNUSED(user);
+	cl_rekeys++;
+	return cl_ret;
+}
+
+static const struct remappr_control_cluster_ops fake_cluster_rekey_ops = {
+	.info = fake_cl_info,
+	.members = fake_cl_members,
+	.set_id = fake_cl_set_id,
+	.set_side = fake_cl_set_side,
+	.split = fake_cl_split,
+	.rekey = fake_cl_rekey,
+};
+
+ZTEST(control, test_cluster_rekey_verb)
+{
+	uint8_t resp[400];
+
+	setup_cluster();
+	zassert_false(manifest_has(uni_data(resp), manifest(resp, sizeof(resp)),
+				   REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_REKEY),
+		      "no device key, no verb");
+	req_uch(REMAPPR_NS_CLUSTER, 0x64, REMAPPR_CLUSTER_REKEY, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+
+	remappr_control_set_cluster_ops(&ctrl, &fake_cluster_rekey_ops, NULL);
+	zassert_true(manifest_has(uni_data(resp), manifest(resp, sizeof(resp)),
+				  REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_REKEY));
+	req_uch(REMAPPR_NS_CLUSTER, 0x65, REMAPPR_CLUSTER_REKEY, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(cl_rekeys, 1);
+	cl_ret = -EPERM; /* not the coordinator */
+	req_uch(REMAPPR_NS_CLUSTER, 0x66, REMAPPR_CLUSTER_REKEY, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE);
+}
+
 ZTEST(control, test_cluster_identity_verbs)
 {
 	const uint8_t id[8] = {0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01};

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+name: factoryreset
+id: 0x99
+const: FACTORYRESET
+uses: system
+set: { tap: FACTORY_RESET }
+summary: Wipe the config, bonds and cluster settings, then reboot
+params: []

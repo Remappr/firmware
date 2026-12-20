@@ -126,9 +126,19 @@ static inline bool remappr_device_runtime_link_busy(enum remappr_device_runtime_
 int remappr_device_runtime_unpair(void);
 
 /**
+ * Back to the factory state, short of the reboot (F7-Q8): wipe the config
+ * slots and every setting under "remappr/" (cluster id, key and side, radio
+ * and peer bonds, control-auth bonds, calibrations) and "bt/" (BLE bonds).
+ * Firmware-update state ("rfw/") stays. @return 0, or a negative errno when a
+ * wipe failed (the rest is still done).
+ */
+int remappr_device_runtime_factory_wipe(void);
+
+/**
  * Run a system action (REMAPPR_SYS_*) that needs no host link: show the charge
- * (BATTERY_SHOW), forget the dongle (UNPAIR). @return true when @p action is
- * one of them, false when it is the image's own to route.
+ * (BATTERY_SHOW), forget the dongle (UNPAIR), pair the peer (PEER_PAIR), wipe
+ * and reboot (FACTORY_RESET). @return true when @p action is one of them,
+ * false when it is the image's own to route.
  */
 bool remappr_device_runtime_system_action(uint8_t action);
 

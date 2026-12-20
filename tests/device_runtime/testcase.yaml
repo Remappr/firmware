@@ -18,3 +18,12 @@ tests:
     tags: control_auth crypto
     extra_configs:
       - CONFIG_REMAPPR_CONTROL_NS_CLUSTER=y
+  remappr.device_runtime.factory_reset:
+    # F7-Q8: FACTORY_RESET's settings wipe, on the simulated flash.
+    extra_configs:
+      - CONFIG_SETTINGS=y
+      - CONFIG_SETTINGS_NVS=y
+      - CONFIG_NVS=y
+      - CONFIG_FLASH=y
+      - CONFIG_FLASH_MAP=y
+      - CONFIG_FLASH_SIMULATOR=y

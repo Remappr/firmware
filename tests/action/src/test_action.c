@@ -250,7 +250,8 @@ ZTEST(action, test_system_verbs_after_swap_keys_resolve)
 	static const uint16_t verbs[] = {REMAPPR_SYS_UNPAIR,
 					 REMAPPR_SYS_EXT_POWER_ON,
 					 REMAPPR_SYS_EXT_POWER_OFF,
-					 REMAPPR_SYS_PEER_PAIR};
+					 REMAPPR_SYS_PEER_PAIR,
+					 REMAPPR_SYS_FACTORY_RESET};
 	struct remappr_output_descriptor out;
 
 	for (size_t i = 0; i < ARRAY_SIZE(verbs); i++) {
@@ -454,7 +455,7 @@ ZTEST(action, test_node_system_verbs)
 	static const enum remappr_personality nodes[] = {
 		REMAPPR_PERSONALITY_MOUSE_NODE, REMAPPR_PERSONALITY_JOYSTICK_NODE};
 	static const uint16_t admitted[] = {REMAPPR_SYS_BATTERY_SHOW, REMAPPR_SYS_UNPAIR,
-					    REMAPPR_SYS_PEER_PAIR};
+					    REMAPPR_SYS_PEER_PAIR, REMAPPR_SYS_FACTORY_RESET};
 	struct remappr_output_descriptor out;
 
 	for (size_t i = 0; i < ARRAY_SIZE(nodes); i++) {

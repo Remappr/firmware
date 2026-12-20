@@ -2002,6 +2002,9 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 			MV(REMAPPR_CLUSTER_PEER_PAIR, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 1);
 		}
 #endif
+		if (c->cluster_ops != NULL && c->cluster_ops->rekey != NULL) {
+			MV(REMAPPR_CLUSTER_REKEY, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
+		}
 		break;
 #endif
 	default:

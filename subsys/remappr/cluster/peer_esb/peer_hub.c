@@ -215,6 +215,10 @@ static void execute(int acts, const struct remappr_hub_out *out, const struct ev
 	}
 	if ((acts & REMAPPR_HUB_ACT_BOND_STORE) != 0) {
 		bond_store(out->bond);
+		if (member_pipe != 0U) {
+			/* F7-Q7: the new pairing replaced the bonded member. */
+			(void)remappr_node_bus_request_rekey();
+		}
 		member_pipe = out->bond->pipe;
 		remappr_crypto_zeroize(hub.bond_out.ltk, sizeof(hub.bond_out.ltk));
 		/* The hub shut the window itself; keep the exchange for a PAIR_DONE

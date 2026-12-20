@@ -231,7 +231,7 @@ def test_optional_param_must_come_last():
 def test_repo_aliases():
     behaviors = gen.load_behaviors(ROOT / "behaviors")
     aliases = [b for b in behaviors if b.target]
-    assert [b.id for b in aliases] == list(range(0x80, 0x99))  # through &peerpair 0x98
+    assert [b.id for b in aliases] == list(range(0x80, 0x9A))  # through &factoryreset 0x99
     assert all(gen._lowering(b)[0].startswith("b->type = REMAPPR_BH_") for b in aliases)
     assert next(b for b in behaviors if b.name == "stickykey").token
 

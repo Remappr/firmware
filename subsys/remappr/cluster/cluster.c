@@ -1009,6 +1009,14 @@ static int op_peer_pair(void *user, uint8_t seconds)
 }
 #endif
 
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
+static int op_rekey(void *user)
+{
+	ARG_UNUSED(user);
+	return remappr_node_bus_request_rekey();
+}
+#endif
+
 static const struct remappr_control_cluster_ops cluster_ops = {
 	.info = op_info,
 	.members = op_members,
@@ -1023,6 +1031,9 @@ static const struct remappr_control_cluster_ops cluster_ops = {
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_PEER)
 	.peer_pair = op_peer_pair,
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
+	.rekey = op_rekey,
 #endif
 };
 

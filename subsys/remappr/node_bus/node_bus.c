@@ -687,6 +687,10 @@ K_SEM_DEFINE(nb_wake, 0, 1);
 /* Set by remappr_node_bus_request_rehello() on any thread, consumed here. */
 static atomic_t nb_rehello_req;
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
+/* Set by remappr_node_bus_request_rekey() on any thread, consumed here. */
+static atomic_t nb_rekey_req;
+#endif
 static K_THREAD_STACK_DEFINE(nb_stack, CONFIG_REMAPPR_NODE_BUS_THREAD_STACK_SIZE);
 static struct k_thread nb_thread;
 
@@ -1908,6 +1912,13 @@ static void nb_thread_fn(void *a, void *b, void *c)
 			nb_roster_publish();
 		}
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
+		/* F7-Q7: a member was removed; the flood carries the new key's MAC,
+		 * which a wired member that missed it answers by asking again. */
+		if (atomic_cas(&nb_rekey_req, 1, 0) && nb_ckey_rekey()) {
+			nb_roster_publish();
+		}
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 		/* §5.5: the config source committed, or finished an adoption. */
 		if (atomic_cas(&nb_cfg_changed_req, 1, 0)) {
@@ -2454,6 +2465,18 @@ int remappr_node_bus_request_rehello(void)
 	return -ENOTSUP;
 #endif
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
+int remappr_node_bus_request_rekey(void)
+{
+	if (!nb_role_is_main()) {
+		return -EPERM;
+	}
+	atomic_set(&nb_rekey_req, 1);
+	k_sem_give(&nb_wake);
+	return 0;
+}
+#endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) || IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 /* Re-send HELLO on every port so peers re-negotiate this node's caps after a
