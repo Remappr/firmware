@@ -612,6 +612,15 @@ struct remappr_keymap {
 	 * activation like the matrix debounce above. 0 = keep the devicetree
 	 * value. */
 	uint16_t matrix_poll_period_ms;
+
+	/* LAYER tail v4 (dlen >= 30; device JSON v2 F2/F4). 0 = the firmware
+	 * default, so an older blob keeps today's behavior. */
+	uint16_t mouse_move_step;   /* &mmv counts per tick a binding without
+				     * its own speed moves; 0 = 8           */
+	uint16_t mouse_scroll_step; /* &msc wheel steps per scroll tick; 0 = 1 */
+	uint8_t  unicode_mode;      /* enum remappr_unicode_mode the engine
+				     * starts on; a mode set on the device
+				     * (the unicode control verb) wins     */
 };
 
 /** Look up a cell. Returns NULL for out-of-range indices. */

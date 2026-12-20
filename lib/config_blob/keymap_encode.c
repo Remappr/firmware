@@ -157,6 +157,11 @@ int remappr_config_encode_keymap(const struct remappr_keymap *km, uint8_t *buf,
 	e_u16(&e, km->macro_default_wait_ms);
 	e_u16(&e, km->macro_default_tap_ms);
 	e_u16(&e, km->matrix_poll_period_ms);
+	/* v4 tail (dlen 30): mouse-key steps, unicode mode, reserved. */
+	e_u16(&e, km->mouse_move_step);
+	e_u16(&e, km->mouse_scroll_step);
+	e_u8(&e, km->unicode_mode);
+	e_u8(&e, 0U);
 	table_end(&e, lo);
 
 	/* BEHAVIOR: the cells verbatim (identity binding below indexes them 1:1). */

@@ -15,6 +15,7 @@
 // Pattern check: no GoF pattern (-) — rejected — ztest fixture data plus byte compares; no abstraction needed.
 
 #include <remappr/config_blob.h>
+#include <remappr/behavior.h> /* REMAPPR_UNICODE_* */
 #include <zephyr/sys/printk.h>
 #include <zephyr/ztest.h>
 
@@ -86,6 +87,8 @@ static const struct remappr_keymap rich_km = {
 	.caps_word_idle_ms = 2000, .sticky_release_default_ms = 1000,
 	.macro_default_wait_ms = 10, .macro_default_tap_ms = 5,
 	.matrix_poll_period_ms = 2,
+	.mouse_move_step = 12, .mouse_scroll_step = 2,
+	.unicode_mode = REMAPPR_UNICODE_LINUX,
 };
 
 /* ---- the plain keymap: 1 layer x 3 keys, every timing on its default ----- */
@@ -164,6 +167,9 @@ ZTEST(blob_golden_encode, test_rich_golden_decodes)
 	zassert_equal(km.num_positions, 4);
 	zassert_equal(km.caps_word_idle_ms, 2000);
 	zassert_equal(km.matrix_poll_period_ms, 2);
+	zassert_equal(km.mouse_move_step, 12);
+	zassert_equal(km.mouse_scroll_step, 2);
+	zassert_equal(km.unicode_mode, REMAPPR_UNICODE_LINUX);
 	zassert_equal(km.cells[1].quick_tap_ms, 120);
 	zassert_equal(km.cells[1].num_trigger_positions, 2);
 	zassert_equal(km.cells[3].tap, 0x87);

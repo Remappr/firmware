@@ -13,8 +13,8 @@ suite fails if the encoder output drifts from a file.
 
 | File | Keymap | Tables |
 | --- | --- | --- |
-| `fw_keymap_plain.bin` | 1 layer x 3 keys (A, B, transparent), config version 1 | LAYER (v3 timing tail, all 0 but the 200 ms term), BEHAVIOR, BINDING |
-| `fw_keymap_rich.bin` | 2 layers x 4 keys, config version 5 | LAYER (every v3 tail field set), BEHAVIOR (key, mod-tap with quick-tap, prior-idle and hold-on-release, layer-tap, KBD_EXT usage 0x87, mod-morph, tap-dance, two macros), BINDING, SUBS, MACRO v2 (macro 0 private), POSHOLD, NAMES |
+| `fw_keymap_plain.bin` | 1 layer x 3 keys (A, B, transparent), config version 1 | LAYER (v4 tail, all 0 but the 200 ms term), BEHAVIOR, BINDING |
+| `fw_keymap_rich.bin` | 2 layers x 4 keys, config version 5 | LAYER (every v3 and v4 tail field set), BEHAVIOR (key, mod-tap with quick-tap, prior-idle and hold-on-release, layer-tap, KBD_EXT usage 0x87, mod-morph, tap-dance, two macros), BINDING, SUBS, MACRO v2 (macro 0 private), POSHOLD, NAMES |
 
 The client decodes its copies in `src/config/__tests__/fixtures/firmware/`.
 

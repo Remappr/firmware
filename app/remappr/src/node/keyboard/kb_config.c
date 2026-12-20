@@ -1265,6 +1265,7 @@ static int kb_commit_apply(const uint8_t *blob, size_t len)
 	 * &setbasesaved choice exactly as boot does (the engine refuses a layer
 	 * the new keymap no longer has). */
 	kb_base_layer_restore(&engine);
+	kb_unicode_mode_restore(&engine); /* the swap took the config's mode */
 	kb_apply_matrix_timing(&cfg_keymap);
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	rgb_apply_blob(blob, len); /* the per-key RGB map from the same blob */
@@ -1302,6 +1303,7 @@ static void kb_commit_defaults(void)
 	remappr_rgb_led_set_keymap(NULL);
 #endif
 	kb_base_layer_restore(&engine);
+	kb_unicode_mode_restore(&engine);
 }
 
 /* device_config's apply(): the boot load until the engine exists, then COMMIT. */

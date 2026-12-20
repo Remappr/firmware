@@ -56,6 +56,19 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 static uint8_t kb_ptr_move_held;
 static uint8_t kb_ptr_scroll_held;
 static uint16_t kb_ptr_move_rate = KB_PTR_MOVE_STEP;
+
+/* The config's mouse-key steps (TBL_LAYER tail v4), else the built-in ones. */
+static uint16_t kb_ptr_move_step(void)
+{
+	return (engine.km != NULL && engine.km->mouse_move_step != 0U)
+		       ? engine.km->mouse_move_step : KB_PTR_MOVE_STEP;
+}
+
+static uint16_t kb_ptr_scroll_step(void)
+{
+	return (engine.km != NULL && engine.km->mouse_scroll_step != 0U)
+		       ? engine.km->mouse_scroll_step : KB_PTR_SCROLL_STEP;
+}
 static uint8_t kb_ptr_scroll_div;
 /* Uptime of the last motion step. The run loop calls kb_pointer_tick() on every
  * iteration — after each queued event as well as on the tick timeout — so the
@@ -293,7 +306,7 @@ void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitud
 			/* The latest press sets the rate; a binding without a
 			 * magnitude (and every forwarded edge, which carries none)
 			 * is the built-in default, not whatever ran before it. */
-			kb_ptr_move_rate = (magnitude != 0U) ? magnitude : KB_PTR_MOVE_STEP;
+			kb_ptr_move_rate = (magnitude != 0U) ? magnitude : kb_ptr_move_step();
 		}
 		break;
 	case REMAPPR_MOUSE_SCROLL:
@@ -351,7 +364,7 @@ void kb_pointer_tick(void)
 			kb_ptr_scroll_div = 0U;
 			/* Wheel is +up / -down and pan is +right / -left, the opposite
 			 * sense to pointer Y — a scroll-up key must not send -1. */
-			kb_ptr_dir_delta(kb_ptr_scroll_held, KB_PTR_SCROLL_STEP,
+			kb_ptr_dir_delta(kb_ptr_scroll_held, kb_ptr_scroll_step(),
 					 &dx, &dy);
 			remappr_mouse_wheel(&kb_ptr_acc, -dy, dx);
 		}

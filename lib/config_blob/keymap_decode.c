@@ -17,6 +17,10 @@
  *              [, u16 caps_word_idle_ms, u16 sticky_release_default_ms,
  *                 u16 macro_default_wait_ms, u16 macro_default_tap_ms,
  *                 u16 matrix_poll_period_ms]   (v3 tail, dlen >= 24)
+ *              [, u16 mouse_move_step, u16 mouse_scroll_step,
+ *                 u8 unicode_mode, u8 reserved] (v4 tail, dlen >= 30;
+ *                 0 = the firmware default; an unknown unicode mode
+ *                 reads as 0)
  *              The optional 6-byte tail (dlen >= 14) carries the engine
  *              eager-press debounce and the matrix scan debounce pair
  *              (0 = keep the board's devicetree default). Legacy 8-byte
@@ -218,6 +222,18 @@ static int decode_keymap(const uint8_t *buf, size_t len,
 		macro_default_wait_ms = rd_u16(&data[18]);
 		macro_default_tap_ms = rd_u16(&data[20]);
 		matrix_poll_period_ms = rd_u16(&data[22]);
+	}
+
+	/* Tail v4 (dlen >= 30): mouse-key steps and the unicode input mode. */
+	uint16_t mouse_move_step = 0U;
+	uint16_t mouse_scroll_step = 0U;
+	uint8_t unicode_mode = 0U;
+
+	if (dlen >= 30U) {
+		mouse_move_step = rd_u16(&data[24]);
+		mouse_scroll_step = rd_u16(&data[26]);
+		/* A newer firmware's mode would type garbage here: none instead. */
+		unicode_mode = (data[28] <= REMAPPR_UNICODE_WINCOMPOSE) ? data[28] : 0U;
 	}
 
 	if (num_layers == 0U || num_positions == 0U ||
@@ -448,6 +464,9 @@ static int decode_keymap(const uint8_t *buf, size_t len,
 	out_km->macro_default_wait_ms = macro_default_wait_ms;
 	out_km->macro_default_tap_ms = macro_default_tap_ms;
 	out_km->matrix_poll_period_ms = matrix_poll_period_ms;
+	out_km->mouse_move_step = mouse_move_step;
+	out_km->mouse_scroll_step = mouse_scroll_step;
+	out_km->unicode_mode = unicode_mode;
 
 	return REMAPPR_CONFIG_OK;
 }
