@@ -18,7 +18,7 @@
 #include <string.h>
 
 #define TBL_VERSION_MIN 1U
-#define TBL_VERSION_MAX 3U
+#define TBL_VERSION_MAX 4U
 
 /* What a version-1 (or absent) table means for the version-2 fields. */
 static void v2_identity(struct remappr_mouse_config *cfg)
@@ -73,7 +73,7 @@ static int decode_v3_tail(const uint8_t *tail, struct remappr_mouse_config *cfg)
 	return REMAPPR_CONFIG_OK;
 }
 
-/* The tails of a version-2/3 table, which start at @p tail. On a refusal the
+/* The tails of a version-2/3/4 table, which start at @p tail. On a refusal the
  * tail fields go back to the identity. */
 static int decode_tails(const uint8_t *tail, uint16_t ver,
 			struct remappr_mouse_config *cfg)
@@ -82,6 +82,10 @@ static int decode_tails(const uint8_t *tail, uint16_t ver,
 
 	if (rc == REMAPPR_CONFIG_OK && ver >= 3U) {
 		rc = decode_v3_tail(&tail[REMAPPR_MOUSE_TBL_V2_TAIL_LEN], cfg);
+	}
+	if (rc == REMAPPR_CONFIG_OK && ver >= 4U) {
+		cfg->report_rate_hz = rd_u16(&tail[REMAPPR_MOUSE_TBL_V2_TAIL_LEN +
+						   REMAPPR_MOUSE_TBL_V3_TAIL_LEN]);
 	}
 	if (rc != REMAPPR_CONFIG_OK) {
 		v2_identity(cfg);
@@ -122,7 +126,8 @@ int remappr_config_decode_mouse(const uint8_t *buf, size_t len,
 	uint8_t  flags   = data[5];
 	uint32_t pts_len = (uint32_t)count * 4U;
 	uint32_t tail_len = ((ver >= 2U) ? REMAPPR_MOUSE_TBL_V2_TAIL_LEN : 0U) +
-			    ((ver >= 3U) ? REMAPPR_MOUSE_TBL_V3_TAIL_LEN : 0U);
+			    ((ver >= 3U) ? REMAPPR_MOUSE_TBL_V3_TAIL_LEN : 0U) +
+			    ((ver >= 4U) ? REMAPPR_MOUSE_TBL_V4_TAIL_LEN : 0U);
 
 	/* Acceleration points (and the v2 tail) must fit the table frame, and the
 	 * points the caller pool. */

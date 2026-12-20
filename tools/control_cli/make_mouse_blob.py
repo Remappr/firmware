@@ -97,13 +97,14 @@ def mouse_table(b: BlobBuilder, a: argparse.Namespace) -> None:
     accel = parse_accel(a.accel)
     bmap = parse_map(a.button_map)
     stages = parse_stages(a.dpi_stages)
-    v3 = bool(stages)
+    v4 = a.report_rate is not None
+    v3 = v4 or bool(stages)
     v2 = v3 or flags != 0 or a.scroll_div is not None or bmap is not None
     if stages and not 0 <= a.dpi_stage < len(stages):
         raise SystemExit(f"--dpi-stage {a.dpi_stage}: want 0..{len(stages) - 1}")
     cpi = stages[a.dpi_stage] if stages else (a.cpi or 0)
 
-    b.table_begin(TBL_MOUSE, 3 if v3 else 2 if v2 else 1)
+    b.table_begin(TBL_MOUSE, 4 if v4 else 3 if v3 else 2 if v2 else 1)
     b.u16(cpi)
     b.u16(0)  # auto_layer_timeout_ms (keyboard pointer only)
     b.u8(len(accel))
@@ -121,6 +122,8 @@ def mouse_table(b: BlobBuilder, a: argparse.Namespace) -> None:
         b.u8(a.dpi_stage)
         for dpi in stages + [0] * (DPI_STAGES_MAX - len(stages)):
             b.u16(dpi)
+    if v4:
+        b.u16(a.report_rate)
     b.table_end()
 
 
@@ -176,6 +179,8 @@ def main() -> None:
     ap.add_argument("--swap-xy", action="store_true")
     ap.add_argument("--scroll-div", type=int_in(0, 16), help="wheel counts per step, 1..16")
     ap.add_argument("--button-map", help="8 entries: index 0..7 or 'off'")
+    ap.add_argument("--report-rate", type=int_in(0, 8000),
+                    help="report rate Hz the mouse starts at (0 = unpaced); a rate set live wins")
     ap.add_argument("--dpi-stages", help="1..5 DPIs the DPI buttons step through")
     ap.add_argument("--dpi-stage", type=int, default=0,
                     help="the stage to start on (index into --dpi-stages)")

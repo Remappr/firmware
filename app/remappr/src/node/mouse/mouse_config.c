@@ -425,6 +425,7 @@ static int apply(const uint8_t *blob, size_t len)
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	(void)remappr_radio_apply_settings(&rs);
 #endif
+	mouse_rate_config(cfg.report_rate_hz);
 	rebuild();
 	LOG_INF("Motion: %u cpi (sensor %u), flags 0x%02x, %u curve points, "
 		"wheel /%u, %u DPI stages, %u button actions", motion.cpi,

@@ -57,10 +57,19 @@ void mouse_rate_init(struct remappr_control *control);
 
 /** The report rate the loop paces to, Hz; 0 = unpaced (every report at once). */
 uint16_t mouse_rate_hz(void);
+
+/** The active config's rate (TBL_MOUSE report_rate_hz; 0 = unpaced). A rate
+ *  stored on the unit over SET_REPORT_RATE wins over it. */
+void mouse_rate_config(uint16_t hz);
 #else
 static inline uint16_t mouse_rate_hz(void)
 {
 	return 0U;
+}
+
+static inline void mouse_rate_config(uint16_t hz)
+{
+	(void)hz;
 }
 #endif
 

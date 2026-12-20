@@ -199,8 +199,8 @@ ZTEST(mouse_decode, test_v2_short_tail_and_version)
 		      REMAPPR_CONFIG_ERR_TABLE_FRAME);
 
 	bb_init(&b);
-	bb_table_begin(&b, REMAPPR_TBL_MOUSE, 4);
-	for (int i = 0; i < 28; i++) {
+	bb_table_begin(&b, REMAPPR_TBL_MOUSE, 5); /* newer than this firmware */
+	for (int i = 0; i < 30; i++) {
 		bb_put8(&b, 0);
 	}
 	bb_table_end(&b);
@@ -344,4 +344,42 @@ ZTEST(mouse_decode, test_v3_short_tail)
 	zassert_equal(remappr_config_decode_mouse(b.buf, b.len, accel_pool,
 						  ARRAY_SIZE(accel_pool), &cfg),
 		      REMAPPR_CONFIG_ERR_TABLE_FRAME);
+}
+
+/* ---- TBL_MOUSE version 4: report rate (device JSON v2 F3) ----------------- */
+
+ZTEST(mouse_decode, test_v4_report_rate)
+{
+	static const uint8_t tail[12] = {0};
+	struct bb b;
+	struct remappr_mouse_config cfg;
+
+	v3_blob(&b, 800, tail);
+	zassert_equal(remappr_config_decode_mouse(b.buf, b.len, accel_pool,
+						  ARRAY_SIZE(accel_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(cfg.report_rate_hz, 0, "below v4 the rate is unpaced");
+
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_MOUSE, 4);
+	bb_put16(&b, 800);
+	bb_put16(&b, 0);
+	bb_put8(&b, 0);
+	bb_put8(&b, 0);
+	bb_put8(&b, 0); /* scroll divisor */
+	bb_put8(&b, 0);
+	for (uint8_t i = 0; i < 8; i++) {
+		bb_put8(&b, i);
+	}
+	for (int i = 0; i < 12; i++) {
+		bb_put8(&b, 0); /* no DPI stages */
+	}
+	bb_put16(&b, 500);
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_mouse(b.buf, b.len, accel_pool,
+						  ARRAY_SIZE(accel_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(cfg.report_rate_hz, 500);
+	zassert_equal(cfg.cpi, 800);
 }
