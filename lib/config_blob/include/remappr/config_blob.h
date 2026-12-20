@@ -339,6 +339,23 @@ void remappr_config_redact_private_macros(const uint8_t *blob, size_t blob_len,
 void remappr_config_redact_cluster_psk(const uint8_t *blob, size_t blob_len,
 				       uint32_t off, uint8_t *data, size_t n);
 
+/**
+ * The header CRC32 @p blob would have with every TBL_CLUSTER_SEC payload zeroed:
+ * the config's identity across a cluster, which CONFIG_SYNC serves with the key
+ * blanked and each member fills with its own (device JSON v2 F7). Equal to the
+ * header CRC when the blob holds no key. Computed from the header CRC and the
+ * key bytes alone (CRC32 is affine), so the blob is not re-read in full.
+ */
+uint32_t remappr_config_key_view_crc(const uint8_t *blob, size_t len);
+
+/**
+ * Put the cluster key of @p own (the node's current blob) into the first
+ * TBL_CLUSTER_SEC of @p blob (a pulled, key-blanked blob) and fix @p blob's
+ * header CRC. A no-op when @p own holds no key or the payload sizes differ.
+ */
+void remappr_config_splice_cluster_psk(uint8_t *blob, size_t len, const uint8_t *own,
+				       size_t own_len);
+
 /* ---- per-key RGB decode (§7 per-key RGB, M12.5) -------------------------- */
 
 /*
