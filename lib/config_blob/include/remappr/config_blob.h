@@ -403,8 +403,15 @@ int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
  *     u8  dpi_stage_count      ; 0..REMAPPR_MOUSE_DPI_STAGES_MAX (0 = none)
  *     u8  dpi_stage            ; the stage the mouse starts on (< count)
  *     u16 dpi_stages[5]        ; non-zero for each listed stage, rest 0
+ *   v4, after the v3 tail (REMAPPR_MOUSE_TBL_V4_TAIL_LEN bytes; device JSON v2
+ *   F3):
+ *     u16 report_rate_hz       ; the report rate the mouse starts at; 0 =
+ *                              ; unpaced. A rate set over the control plane
+ *                              ; (SET_REPORT_RATE) is kept on the device and
+ *                              ; wins over this one.
  *
- * Table version 2 carries the v2 tail, version 3 both tails; a compiler writes
+ * Table version 2 carries the v2 tail, version 3 the v2 and v3 tails, version 4
+ * all three; a compiler writes
  * the lowest version its fields need, so a config stays readable by firmware
  * that only knows the older one (it refuses a newer table and keeps its
  * defaults). With stages listed the mouse starts on dpi_stages[dpi_stage]; a
@@ -413,6 +420,7 @@ int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
 #define REMAPPR_MOUSE_TBL_HDR_LEN     6U
 #define REMAPPR_MOUSE_TBL_V2_TAIL_LEN 10U
 #define REMAPPR_MOUSE_TBL_V3_TAIL_LEN 12U
+#define REMAPPR_MOUSE_TBL_V4_TAIL_LEN 2U
 
 /** Decoded TBL_MOUSE pointer settings. @ref accel points into a caller-provided
  *  pool and is NULL when @ref accel_point_count is 0. A version-1 table (or an
@@ -429,6 +437,7 @@ struct remappr_mouse_config {
 	uint8_t  dpi_stage_count;       /* 0 = no stages (v3)                     */
 	uint8_t  dpi_stage;             /* the starting stage (v3)                */
 	uint16_t dpi_stages[REMAPPR_MOUSE_DPI_STAGES_MAX]; /* (v3)                */
+	uint16_t report_rate_hz;        /* 0 = unpaced (v4)                       */
 };
 
 /**

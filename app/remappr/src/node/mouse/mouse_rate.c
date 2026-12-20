@@ -7,9 +7,10 @@
  * leg on the radio). A lower rate paces the reports; the accumulator coalesces
  * what arrives in between (main.c).
  *
- * The rate belongs to this unit, not to the pushed config: it is kept under its
- * own settings key and survives a COMMIT, so changing a button in the app does
- * not reset it.
+ * A rate set over the control plane belongs to this unit, not to the pushed
+ * config: it is kept under its own settings key and survives a COMMIT, so
+ * changing a button in the app does not reset it. Until one is set, the
+ * config's TBL_MOUSE report_rate_hz (v4) is the rate.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
@@ -17,6 +18,8 @@
 
 #include <zephyr/devicetree.h>
 #include <zephyr/logging/log.h>
+
+#include <stdbool.h>
 
 #include <remappr/control.h>
 #include <remappr/report_rate.h>
@@ -40,11 +43,13 @@ LOG_MODULE_DECLARE(remappr_mouse_cfg, LOG_LEVEL_INF);
 #define RADIO_CAP_HZ 0U
 #endif
 
-static uint16_t rate_hz; /* 0 = unpaced */
+static uint16_t rate_hz;   /* the stored (live) rate; 0 = unpaced */
+static bool rate_stored;   /* rate_hz was set on this unit: it wins */
+static uint16_t config_hz; /* TBL_MOUSE report_rate_hz; 0 = unpaced */
 
 uint16_t mouse_rate_hz(void)
 {
-	return rate_hz;
+	return rate_stored ? rate_hz : config_hz;
 }
 
 /* What the mouse delivers unpaced: the highest step every transport takes. */
@@ -79,6 +84,7 @@ static int rate_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 	}
 	/* A rate this build can no longer deliver is re-clamped, not refused. */
 	rate_hz = effective(stored);
+	rate_stored = true;
 	return 0;
 }
 
@@ -93,8 +99,8 @@ static void rate_load(void)
 
 static void rate_store(void)
 {
-	int err = rate_hz != 0U ? settings_save_one(RATE_KEY, &rate_hz, sizeof(rate_hz))
-				: settings_delete(RATE_KEY);
+	/* Unpaced (0) is stored too: it overrides a config rate like any other. */
+	int err = settings_save_one(RATE_KEY, &rate_hz, sizeof(rate_hz));
 
 	if (err) {
 		LOG_WRN("Report rate not saved (%d)", err);
@@ -116,13 +122,13 @@ static void get_caps(void *user, uint16_t *usb_cap_hz, uint16_t *radio_cap_hz,
 	ARG_UNUSED(user);
 	*usb_cap_hz = USB_CAP_HZ;
 	*radio_cap_hz = RADIO_CAP_HZ;
-	*current_hz = rate_hz != 0U ? rate_hz : ceiling_hz();
+	*current_hz = mouse_rate_hz() != 0U ? mouse_rate_hz() : ceiling_hz();
 }
 
 /* Read the sensor once per report: the set rate, else the unpaced ceiling. */
 static void pace_sensor(void)
 {
-	const uint16_t hz = (rate_hz != 0U) ? rate_hz : ceiling_hz();
+	const uint16_t hz = (mouse_rate_hz() != 0U) ? mouse_rate_hz() : ceiling_hz();
 
 	mouse_sensor_set_period_us(hz != 0U ? 1000000U / hz : 0U);
 }
@@ -134,9 +140,10 @@ static int apply_rate(void *user, uint16_t applied_hz)
 	const uint16_t was = rate_hz;
 
 	rate_hz = effective(applied_hz);
-	if (rate_hz != was) {
+	if (rate_hz != was || !rate_stored) {
 		rate_store(); /* only a change reaches flash */
 	}
+	rate_stored = true;
 	pace_sensor();
 	return 0;
 }
@@ -145,6 +152,12 @@ static const struct remappr_control_rate_ops rate_ops = {
 	.get_caps = get_caps,
 	.apply_rate = apply_rate,
 };
+
+void mouse_rate_config(uint16_t hz)
+{
+	config_hz = effective(hz);
+	pace_sensor();
+}
 
 void mouse_rate_init(struct remappr_control *control)
 {
