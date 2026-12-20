@@ -203,6 +203,14 @@ struct nb_port {
 /* The devicetree port table + the upstream-port index (defined in node_bus.c). */
 extern struct nb_port nb_ports[];
 
+/* CLUSTER.FORGET (F7): the coordinator's job and the member's answer. Only a
+ * peer link (ESB, BLE) holds a bond to drop, so only such images build it. */
+#define NB_FORGET IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FORGET)
+#if NB_FORGET
+void nb_forget_service(uint32_t now);
+void nb_forget_on_removed(struct nb_port *p, uint16_t len);
+#endif
+
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
 /* Device-made cluster key (device JSON v2 F7, node_bus_cluster_key.c). */
 void nb_ckey_init(void);
@@ -214,12 +222,14 @@ void nb_ckey_on_req(struct nb_port *p, const uint8_t *payload, uint16_t len);
 void nb_ckey_on_sealed(struct nb_port *p, const uint8_t *payload, uint16_t len);
 bool nb_ckey_rekey(void);
 void nb_ckey_mark_stale(void);
+void nb_ckey_forget(void);
 void nb_ckey_test_forget(void); /* CONFIG_ZTEST only */
 #else
 static inline void nb_ckey_init(void) {}
 static inline void nb_ckey_mint_if_none(void) {}
 static inline void nb_ckey_send_all(void) {}
 static inline void nb_ckey_mark_stale(void) {}
+static inline void nb_ckey_forget(void) {}
 static inline void nb_ckey_on_parent_alive(struct nb_port *p, uint32_t now)
 {
 	(void)p;

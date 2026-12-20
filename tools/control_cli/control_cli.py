@@ -60,6 +60,8 @@ from remappr_proto import (
     CLUSTER_PEER_PAIR,
     CLUSTER_REFUSE_NAMES,
     CLUSTER_REKEY,
+    CLUSTER_FORGET,
+    CLUSTER_FORGET_PEER,
     CLUSTER_SELF,
     CLUSTER_SET_ID,
     CLUSTER_SET_SIDE,
@@ -1098,6 +1100,15 @@ def cmd_cluster_rekey(ctrl: Control, short_id: int = 0) -> None:
     print("  cluster key renewed")
 
 
+def cmd_cluster_forget(ctrl: Control, member: int, short_id: int = 0) -> None:
+    """CLUSTER.FORGET (sealed): remove member `member` (0xFFFF = the peer link's
+    member, linked or not). The coordinator tells it, drops its peer bond and
+    re-keys. ERR_STATE: not the coordinator, or a wired / deeper member still
+    online (unplug it first); ERR_ARG: no such member."""
+    ctrl.mutate(NS_CLUSTER, CLUSTER_FORGET, short_id, struct.pack("<H", member))
+    print(f"  member 0x{member:04x} forgotten")
+
+
 def _show_status(st: dict) -> str:
     state = SENSOR_STATE_NAMES[st["state"]] if st["state"] < 4 else st["state"]
     count = f" {st['progress']}/{st['total']}" if st["total"] else ""
@@ -2074,7 +2085,11 @@ def build_parser() -> argparse.ArgumentParser:
     cpp.add_argument("seconds", type=lambda x: int(x, 0), choices=range(256), metavar="seconds")
     crk = sub.add_parser("cluster-rekey",
                          help="CLUSTER.REKEY: a member was removed; make a new cluster key")
-    for sp in (hk, hs, hc, ci, cm, clat, cid, csd, csp, cpp, crk):
+    cfg = sub.add_parser("cluster-forget",
+                         help="CLUSTER.FORGET <member>: remove a peer member (0xFFFF = the peer)")
+    cfg.add_argument("member", type=lambda x: int(x, 0),
+                     help=f"member short-id, or 0x{CLUSTER_FORGET_PEER:04X} for the peer link")
+    for sp in (hk, hs, hc, ci, cm, clat, cid, csd, csp, cpp, crk, cfg):
         sp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                         help="a node behind the dongle (default: the attached device)")
     sc = sub.add_parser("sensor-cal",
@@ -2265,6 +2280,7 @@ COMMANDS = {
     "cluster-split": lambda c, a: cmd_cluster_split(c, a.short_id),
     "cluster-peer-pair": lambda c, a: cmd_cluster_peer_pair(c, a.seconds, a.short_id),
     "cluster-rekey": lambda c, a: cmd_cluster_rekey(c, a.short_id),
+    "cluster-forget": lambda c, a: cmd_cluster_forget(c, a.member, a.short_id),
     "sensor-cal": lambda c, a: cmd_sensor_cal(c, a.sensor, a.step, a.proc, a.watch,
                                               a.short_id, a.ch),
     "sensor-metrics": lambda c, a: cmd_sensor_metrics(c, a.sensor, a.short_id, ch=a.ch),

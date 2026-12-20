@@ -801,6 +801,27 @@ int remappr_peer_pair(uint8_t seconds)
 	return 0;
 }
 
+int remappr_peer_forget(void)
+{
+	if (!started) {
+		return -ENODEV;
+	}
+	/* Every bond on the peer identity is the peer's (§8.5); a connection to
+	 * it drops with the bond. */
+	int err = bt_unpair(PEER_ID, NULL);
+
+	if (err != 0) {
+		return err;
+	}
+	bond_reload();
+	k_mutex_lock(&core_lock, K_FOREVER);
+	remappr_pble_unbonded(&core);
+	k_mutex_unlock(&core_lock);
+	LOG_INF("Peer forgotten");
+	kick();
+	return 0;
+}
+
 void remappr_peer_ble_start(void)
 {
 	int err;

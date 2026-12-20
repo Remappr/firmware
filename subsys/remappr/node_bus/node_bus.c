@@ -38,6 +38,9 @@
 #if IS_ENABLED(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/host_link.h> /* §6 live score: the own host link's class */
 #endif
+#if defined(CONFIG_REMAPPR_NODE_BUS_FORGET)
+#include <remappr/peer.h> /* CLUSTER.FORGET drops the peer bond */
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 #include <remappr/cluster.h>
 #include <remappr/node_uid.h> /* the election UID on cluster images */
@@ -690,6 +693,11 @@ static atomic_t nb_rehello_req;
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
 /* Set by remappr_node_bus_request_rekey() on any thread, consumed here. */
 static atomic_t nb_rekey_req;
+#endif
+#if NB_FORGET
+/* CLUSTER.FORGET: BIT(16) | short-id from any thread, cleared by this thread
+ * once the bond is dropped, so one forget runs at a time. */
+static atomic_t nb_forget_req;
 #endif
 static K_THREAD_STACK_DEFINE(nb_stack, CONFIG_REMAPPR_NODE_BUS_THREAD_STACK_SIZE);
 static struct k_thread nb_thread;
@@ -1912,6 +1920,9 @@ static void nb_thread_fn(void *a, void *b, void *c)
 			nb_roster_publish();
 		}
 #endif
+#if NB_FORGET
+		nb_forget_service(now);
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
 		/* F7-Q7: a member was removed; the flood carries the new key's MAC,
 		 * which a wired member that missed it answers by asking again. */
@@ -2465,6 +2476,107 @@ int remappr_node_bus_request_rehello(void)
 	return -ENOTSUP;
 #endif
 }
+
+#if NB_FORGET
+/* The direct child @p short_id on a sealed (peer) port, any joined peer child
+ * for REMAPPR_NODE_BUS_FORGET_PEER, or NULL. */
+static struct nb_port *nb_forget_port(uint16_t short_id)
+{
+	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		struct nb_port *p = &nb_ports[i];
+
+		if (p->dir == NB_DOWNSTREAM && p->link != NULL && p->link->sealed &&
+		    p->join.state == REMAPPR_JOIN_READY &&
+		    (short_id == REMAPPR_NODE_BUS_FORGET_PEER || p->join.short_id == short_id)) {
+			return p;
+		}
+	}
+	return NULL;
+}
+
+int remappr_node_bus_forget_member(uint16_t short_id)
+{
+	if (!nb_role_is_main()) {
+		return -EPERM;
+	}
+	/* Read off this thread: a member joining or leaving meanwhile at worst
+	 * turns the answer; the node_bus thread looks again before it acts. */
+	if (short_id != REMAPPR_NODE_BUS_FORGET_PEER && nb_forget_port(short_id) == NULL) {
+		const bool online = short_id != 0U && short_id <= NB_SID_MAX &&
+				    nb_sid_in_use(short_id);
+
+		/* Ruling F-a / F-i: a wired or deeper member would be handed the new
+		 * key again; unplug it first. */
+		return online ? -EBUSY : -EINVAL;
+	}
+	if (!atomic_cas(&nb_forget_req, 0, (atomic_val_t)(BIT(16) | short_id))) {
+		return -EBUSY;
+	}
+	k_sem_give(&nb_wake);
+	return 0;
+}
+
+/* The member hears CLUSTER_REMOVED before its bond goes: the frame waits in the
+ * peer link's queue for the member's next poll. */
+#define NB_FORGET_GRACE_MS 300U
+
+void nb_forget_service(uint32_t now)
+{
+	static uint32_t drop_at;
+	static bool told;
+	const atomic_val_t req = atomic_get(&nb_forget_req);
+
+	if (req == 0) {
+		return;
+	}
+	if (!told) {
+		struct nb_port *p = nb_forget_port((uint16_t)(req & 0xFFFF));
+
+		told = true;
+		drop_at = now;
+		if (p != NULL) {
+			/* Ruling F-b: best effort, nothing waits for it. */
+			(void)nb_send_control(p, REMAPPR_PKT_CLUSTER_REMOVED, p->join.short_id,
+					      NULL, 0U);
+			drop_at = now + NB_FORGET_GRACE_MS;
+		}
+		return;
+	}
+	if ((int32_t)(now - drop_at) < 0) {
+		return;
+	}
+	const int err = remappr_peer_forget();
+
+	if (err != 0) {
+		LOG_WRN("forget: peer bond not dropped (%d)", err);
+	}
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
+	/* Ruling F-d: a device-made key turns now; an app-made one is the app's. */
+	if (nb_ckey_rekey()) {
+		nb_roster_publish();
+	}
+#endif
+	LOG_INF("member 0x%04x forgotten", (unsigned int)(req & 0xFFFF));
+	told = false;
+	atomic_set(&nb_forget_req, 0);
+}
+
+void nb_forget_on_removed(struct nb_port *p, uint16_t len)
+{
+	/* Only from our parent over a link that sealed the frame: a cleartext
+	 * wire must not be a way to split a node off. */
+	if (len != 0U || p->dir != NB_UPSTREAM || p->link == NULL || !p->link->sealed) {
+		return;
+	}
+	LOG_INF("the coordinator removed this node");
+	/* Ruling F-f: the cluster settings only (key, side, id). */
+	nb_ckey_forget();
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0U);
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	remappr_cluster_on_removed();
+#endif
+}
+#endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
 int remappr_node_bus_request_rekey(void)

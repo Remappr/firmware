@@ -104,6 +104,11 @@ enum remappr_pkt_type {
 	 *  HKDF(ECDH). Trust on first use, like radio pairing. Never forwarded. */
 	REMAPPR_PKT_CLUSTER_KEY_REQ     = 0x25,
 	REMAPPR_PKT_CLUSTER_KEY_SEALED  = 0x26,
+	/** CLUSTER.FORGET (F7): the coordinator tells a member it was removed,
+	 *  parent → child on a sealed link only, never forwarded, no payload. The
+	 *  member forgets its cluster key, side and id (and mints a new id). Best
+	 *  effort: the coordinator drops the member's bond either way. */
+	REMAPPR_PKT_CLUSTER_REMOVED     = 0x27,
 };
 
 /** REMAPPR_PKT_CLUSTER_KEY payload length: u32 epoch + 16-byte key. */

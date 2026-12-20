@@ -11,11 +11,14 @@
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/settings/settings.h>
 
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/hid_sink.h>
 #include <remappr/host_link.h>
 #endif
+#include <remappr/peer.h>
+#include <remappr/peer_bond.h>
 #include <remappr/peer_esb.h>
 #include <remappr/radio.h>
 #include <remappr/radio_phy.h>
@@ -121,6 +124,29 @@ int remappr_peer_pair(uint8_t seconds)
 	 * and the queued window opens when the mini-hub starts. */
 	atomic_set(&pair_hub_until, (atomic_val_t)((k_uptime_get_32() + ms) | 1U));
 	return remappr_peer_hub_pair(ms);
+}
+
+int remappr_peer_forget(void)
+{
+	if (remappr_phy_get_role() != REMAPPR_PHY_ROLE_HUB) {
+		return -EPERM; /* the member's side keeps its bond (ruling F-f) */
+	}
+	/* The mini-hub loads its one bond at start: stop it, delete the bond (the
+	 * record shared with the device link), and start it unbonded. */
+	int err = remappr_peer_hub_stop();
+
+	if (err != 0) {
+		remappr_peer_hub_start(); /* keep the hub running, bond and all */
+		return err;
+	}
+	err = settings_delete(REMAPPR_PEER_BOND_KEY);
+	remappr_peer_hub_start();
+	if (err != 0 && err != -ENOENT) {
+		LOG_ERR("Peer bond not deleted (%d)", err);
+		return err;
+	}
+	LOG_INF("Peer forgotten");
+	return 0;
 }
 
 /* Before the app brings the device link up. */

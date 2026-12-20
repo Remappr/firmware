@@ -209,6 +209,17 @@ config REMAPPR_CLUSTER_KEY_DEVICE
 
 endif # REMAPPR_NODE_BUS_ELECTION
 
+config REMAPPR_NODE_BUS_FORGET
+	bool "CLUSTER.FORGET: remove a peer member"
+	default y if REMAPPR_CLUSTER_PEER
+	help
+	  Device JSON v2 F7. The coordinator removes a member on its peer link
+	  (ESB, BLE): it tells the member (CLUSTER_REMOVED, which makes the
+	  member forget its cluster key, side and id), drops the peer bond
+	  (remappr_peer_forget) and, with a device-made key, re-keys. A member
+	  that is online on a wire, or behind another member, is refused: it
+	  would be handed the new key again. On by default with a peer link.
+
 config REMAPPR_NODE_BUS_THREAD_STACK_SIZE
 	int "node_bus thread stack size"
 	default 3072 if REMAPPR_NODE_BUS_ELECT_MAC

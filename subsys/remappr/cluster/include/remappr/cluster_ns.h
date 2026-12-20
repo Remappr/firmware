@@ -35,6 +35,7 @@ enum remappr_cluster_verb {
 	REMAPPR_CLUSTER_GET_LATENCY = 0x08, /* u16 short_id, u8 flags (§11.1) */
 	REMAPPR_CLUSTER_PEER_PAIR   = 0x09, /* sealed: u8 seconds, 0 = end (§8.4) */
 	REMAPPR_CLUSTER_REKEY       = 0x0A, /* sealed: no args; a member was removed */
+	REMAPPR_CLUSTER_FORGET      = 0x0B, /* sealed: u16 short_id (0xFFFF = the peer) */
 };
 
 /** GET_LATENCY (§11.1, coordinator): one member's capture → arrival histogram.
@@ -175,6 +176,13 @@ struct remappr_control_cluster_ops {
 	 *  when this node is not the coordinator. NULL: the key is not made by
 	 *  the device in this image. */
 	int (*rekey)(void *user);
+	/** Remove member @p short_id (F7): tell it, drop its peer bond, then
+	 *  re-key (device-made key). REMAPPR_NODE_BUS_FORGET_PEER forgets the
+	 *  peer link's bond whether it is linked or not. @return 0 (done on the
+	 *  node_bus thread), -EPERM (not the coordinator), -EINVAL (no such
+	 *  member), -EBUSY (online but not a direct peer: a wired or deeper
+	 *  member, or a forget still running). NULL: no peer link in this image. */
+	int (*forget)(void *user, uint16_t short_id);
 };
 
 struct remappr_control;

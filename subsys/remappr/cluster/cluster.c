@@ -824,6 +824,30 @@ void remappr_cluster_set_side_count(uint8_t count)
 }
 
 /* ---- CLUSTER namespace ops (§7.1) ---------------------------------------- */
+void remappr_cluster_on_removed(void)
+{
+	struct remappr_cluster_ident me;
+
+	remappr_cluster_ident_get(&me);
+#if IS_ENABLED(CONFIG_SETTINGS)
+	(void)settings_delete(SIDE_KEY);
+#endif
+	side_inf_store(REMAPPR_SIDE_NONE, 0U);
+	K_SPINLOCK(&lock) {
+		if (claim.source != REMAPPR_SIDE_SRC_STRAP) {
+			claim.side = REMAPPR_SIDE_NONE;
+			claim.source = REMAPPR_SIDE_SRC_NONE;
+			claim.flags &= REMAPPR_SIDE_FLAG_USB;
+		}
+	}
+	if (!me.locked) {
+		mint(); /* a cluster of its own: the old one must not take it back */
+	}
+	LOG_INF("removed from the cluster");
+	side_resolve();
+	(void)remappr_node_bus_request_rehello();
+}
+
 #if IS_ENABLED(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
 
 static remappr_cluster_base_fn base_fn;
@@ -1009,6 +1033,14 @@ static int op_peer_pair(void *user, uint8_t seconds)
 }
 #endif
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FORGET)
+static int op_forget(void *user, uint16_t short_id)
+{
+	ARG_UNUSED(user);
+	return remappr_node_bus_forget_member(short_id);
+}
+#endif
+
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
 static int op_rekey(void *user)
 {
@@ -1034,6 +1066,9 @@ static const struct remappr_control_cluster_ops cluster_ops = {
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
 	.rekey = op_rekey,
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FORGET)
+	.forget = op_forget,
 #endif
 };
 

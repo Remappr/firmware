@@ -148,6 +148,11 @@ void remappr_cluster_relay_poll(void);
  *  none. @return true when minted. */
 bool remappr_cluster_mint_if_none(void);
 
+/** The coordinator removed this node (CLUSTER_REMOVED, F7): forget the side
+ *  and mint a new cluster id (an id fixed at build time stays), so the node
+ *  stands alone. */
+void remappr_cluster_on_removed(void);
+
 #ifdef __cplusplus
 }
 #endif
