@@ -268,6 +268,55 @@ ZTEST(device_runtime, test_system_actions)
 		      "no radio link in this build: nothing to forget");
 }
 
+#if defined(CONFIG_SETTINGS)
+#include <zephyr/settings/settings.h>
+
+static int count_cb(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg,
+		    void *param)
+{
+	ARG_UNUSED(key);
+	ARG_UNUSED(read_cb);
+	ARG_UNUSED(cb_arg);
+	if (len > 0U) {
+		(*(int *)param)++;
+	}
+	return 0;
+}
+
+static int count(const char *tree)
+{
+	int n = 0;
+
+	(void)settings_load_subtree_direct(tree, count_cb, &n);
+	return n;
+}
+
+/* F7-Q8: FACTORY_RESET wipes every remappr and BLE setting, not the update state. */
+ZTEST(device_runtime, test_factory_wipe)
+{
+	static const char *const wiped[] = {
+		"remappr/cluster/id", "remappr/cluster/key", "remappr/cluster/side",
+		"remappr/dev/bond",   "remappr/peer/bond",   "remappr/cauth/host/0",
+		"remappr/bond/1",     "bt/keys/aabbccddeeff0", "bt/id",
+	};
+	const uint8_t v[4] = {1, 2, 3, 4};
+
+	zassert_ok(settings_subsys_init());
+	for (size_t i = 0; i < ARRAY_SIZE(wiped); i++) {
+		zassert_ok(settings_save_one(wiped[i], v, sizeof(v)));
+	}
+	zassert_ok(settings_save_one("rfw/xfer", v, sizeof(v)));
+	zassert_equal(count("remappr"), 7);
+	zassert_equal(count("bt"), 2);
+
+	zassert_ok(remappr_device_runtime_factory_wipe());
+	zassert_equal(count("remappr"), 0, "every remappr setting is gone");
+	zassert_equal(count("bt"), 0, "BLE bonds are gone");
+	zassert_equal(count("rfw"), 1, "the firmware-update state stays");
+	zassert_ok(remappr_device_runtime_factory_wipe(), "nothing left: still fine");
+}
+#endif
+
 /* ---- the input callback's side of an image's queue ---- */
 
 struct in_evt {

@@ -121,6 +121,7 @@ requires. See [README.md](README.md) for the fields.
 | `&rawhid` | `0x95` | code (peripheral_arg) | core | keyboard, mouse, joystick | - | Send a raw HID code (alias of `&peripheral`) |
 | `&unpair` | `0x97` | - | core | keyboard, mouse, joystick | - | Forget the dongle and pair again (alias of `&system`) |
 | `&peerpair` | `0x98` | - | core | keyboard, mouse, joystick | - | Pair the two halves over the peer link (ESB or BLE) (alias of `&system`) |
+| `&factoryreset` | `0x99` | - | core | keyboard, mouse, joystick | - | Wipe the config, bonds and cluster settings, then reboot (alias of `&system`) |
 
 ## Text
 
