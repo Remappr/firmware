@@ -21,6 +21,7 @@
  */
 
 #include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/sys/ring_buffer.h>
@@ -630,6 +631,16 @@ void remappr_node_bus_set_config_src(const struct remappr_node_bus_config_src *s
  * child reaches READY, and tell the cluster (a coordinator's roster names it). */
 static void nb_cfg_set_ident(uint32_t version, uint32_t crc)
 {
+	const uint8_t *blob;
+	size_t blob_len;
+
+	/* F7: the identity is the CRC with the cluster key blanked, so members that
+	 * each hold their own key still name the same config. No key: the header
+	 * CRC, as before. */
+	if (crc != 0U && nb_cfg_src != NULL && nb_cfg_src->active(&blob, &blob_len) == 0 &&
+	    blob_len >= REMAPPR_BLOB_HEADER_LEN && sys_get_le32(&blob[16]) == crc) {
+		crc = remappr_config_key_view_crc(blob, blob_len);
+	}
 	const bool changed = version != nb_cfg_version || crc != nb_cfg_crc;
 
 	nb_cfg_version = version;

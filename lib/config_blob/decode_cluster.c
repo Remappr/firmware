@@ -188,7 +188,12 @@ int remappr_config_decode_cluster_psk(const uint8_t *buf, size_t len,
 	/* Copy exactly the key; trailing reserved bytes (future rotation id, etc.)
 	 * are ignored, keeping the table append-only forward-compatible. */
 	memcpy(out, data, REMAPPR_CLUSTER_PSK_LEN);
-	*present = true;
+	/* An all-zero key is a blanked one (CONFIG_SYNC serves it so, F7): no key. */
+	for (size_t i = 0; i < REMAPPR_CLUSTER_PSK_LEN; i++) {
+		if (out[i] != 0U) {
+			*present = true;
+		}
+	}
 	return REMAPPR_CONFIG_OK;
 }
 
@@ -596,4 +601,81 @@ enum remappr_cluster_validate_status remappr_cluster_validate(
 		}
 	}
 	return REMAPPR_CLUSTER_VALIDATE_OK;
+}
+
+/* Reflected CRC32 register (0xEDB88320) from 0, no final inversion: CRC32 is
+ * affine, so crc(A) ^ crc(B) == raw(A ^ B) for equal-length bodies. */
+static uint32_t crc32_raw_byte(uint32_t reg, uint8_t b)
+{
+	reg ^= b;
+	for (int k = 0; k < 8; k++) {
+		reg = (reg >> 1) ^ (0xEDB88320U & (0U - (reg & 1U)));
+	}
+	return reg;
+}
+
+uint32_t remappr_config_key_view_crc(const uint8_t *blob, size_t len)
+{
+	struct remappr_blob_iter it;
+	const uint8_t *tbl;
+	uint32_t dlen;
+	uint16_t id;
+	uint32_t reg = 0U;
+	size_t pos = 0U; /* next body byte the register has not seen; 0 = not started */
+
+	if (blob == NULL || len < REMAPPR_BLOB_HEADER_LEN) {
+		return 0U;
+	}
+	const uint32_t real = rd_u32(&blob[16]);
+	const size_t end = REMAPPR_BLOB_HEADER_LEN + rd_u32(&blob[12]);
+
+	remappr_blob_iter_init(&it, blob, len);
+	while (remappr_blob_iter_next(&it, &id, NULL, &tbl, &dlen)) {
+		const size_t a = (size_t)(tbl - blob);
+
+		if (id != REMAPPR_TBL_CLUSTER_SEC || dlen == 0U || a + dlen > end) {
+			continue;
+		}
+		for (; pos != 0U && pos < a; pos++) {
+			reg = crc32_raw_byte(reg, 0U); /* unchanged bytes between keys */
+		}
+		for (size_t q = a; q < a + dlen; q++) {
+			reg = crc32_raw_byte(reg, blob[q]);
+		}
+		pos = a + dlen;
+	}
+	for (; pos != 0U && pos < end; pos++) {
+		reg = crc32_raw_byte(reg, 0U);
+	}
+	return real ^ reg;
+}
+
+void remappr_config_splice_cluster_psk(uint8_t *blob, size_t len, const uint8_t *own,
+				       size_t own_len)
+{
+	const uint8_t *src, *dst;
+	uint32_t slen, dlen;
+	uint16_t ver;
+	bool any = false;
+
+	if (!remappr_blob_find_table(own, own_len, REMAPPR_TBL_CLUSTER_SEC, &ver, &src,
+				     &slen) ||
+	    !remappr_blob_find_table(blob, len, REMAPPR_TBL_CLUSTER_SEC, &ver, &dst, &dlen) ||
+	    slen != dlen) {
+		return;
+	}
+	for (uint32_t i = 0; i < slen; i++) {
+		any |= src[i] != 0U;
+	}
+	if (!any) {
+		return;
+	}
+	memcpy((uint8_t *)dst, src, slen);
+	uint32_t crc = remappr_crc32(&blob[REMAPPR_BLOB_HEADER_LEN],
+				     rd_u32(&blob[12]));
+
+	blob[16] = (uint8_t)crc;
+	blob[17] = (uint8_t)(crc >> 8);
+	blob[18] = (uint8_t)(crc >> 16);
+	blob[19] = (uint8_t)(crc >> 24);
 }

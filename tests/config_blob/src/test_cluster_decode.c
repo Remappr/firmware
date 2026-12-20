@@ -11,6 +11,7 @@
 #include "blob_builder.h"
 #include <zephyr/ztest.h>
 #include <string.h>
+#include <zephyr/sys/byteorder.h>
 
 ZTEST_SUITE(cluster_decode, NULL, NULL, NULL, NULL, NULL);
 
@@ -997,4 +998,58 @@ ZTEST(cluster_decode, test_autocorrect_empty_clears)
 		      REMAPPR_CONFIG_OK);
 	zassert_is_null(dict, "empty table -> no dictionary");
 	zassert_equal(dlen, 0, "empty table -> zero length");
+}
+
+/* ---- F7: the cluster key blanked for CONFIG_SYNC ------------------------- */
+
+static void key_blob(struct bb *b, uint8_t fill)
+{
+	bb_init(b);
+	bb_table_begin(b, REMAPPR_TBL_ALT_REPEAT, 1); /* a table before the key */
+	bb_put16(b, 0);
+	bb_table_end(b);
+	bb_table_begin(b, REMAPPR_TBL_CLUSTER_SEC, 1);
+	for (int i = 0; i < REMAPPR_CLUSTER_PSK_LEN; i++) {
+		bb_put8(b, fill == 0U ? 0U : (uint8_t)(fill + i));
+	}
+	bb_table_end(b);
+	bb_table_begin(b, REMAPPR_TBL_ALT_REPEAT, 1); /* and one after */
+	bb_put16(b, 0);
+	bb_table_end(b);
+	bb_finalize(b, 2, 1, 9);
+}
+
+ZTEST(cluster_decode, test_key_view_crc_and_splice)
+{
+	struct bb keyed, blank, other;
+	uint8_t psk[REMAPPR_CLUSTER_PSK_LEN];
+	bool present;
+
+	key_blob(&keyed, 0x40);
+	key_blob(&blank, 0);
+	key_blob(&other, 0x90);
+
+	/* The identity is the CRC of the blanked blob, from any key. */
+	const uint32_t blank_crc = sys_get_le32(&blank.buf[16]);
+
+	zassert_equal(remappr_config_key_view_crc(keyed.buf, keyed.len), blank_crc);
+	zassert_equal(remappr_config_key_view_crc(other.buf, other.len), blank_crc);
+	zassert_equal(remappr_config_key_view_crc(blank.buf, blank.len), blank_crc);
+
+	/* A blanked key decodes as no key. */
+	zassert_ok(remappr_config_decode_cluster_psk(blank.buf, blank.len, psk, &present));
+	zassert_false(present, "an all-zero key is no key");
+
+	/* A member puts its own key back; the result validates and is its blob. */
+	remappr_config_splice_cluster_psk(blank.buf, blank.len, other.buf, other.len);
+	zassert_ok(remappr_blob_validate(blank.buf, blank.len, NULL));
+	zassert_mem_equal(blank.buf, other.buf, other.len);
+
+	/* No own key: nothing changes. */
+	key_blob(&blank, 0);
+	struct bb none;
+
+	key_blob(&none, 0);
+	remappr_config_splice_cluster_psk(blank.buf, blank.len, none.buf, none.len);
+	zassert_mem_equal(blank.buf, none.buf, none.len);
 }

@@ -13,6 +13,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <string.h>
 
 #include <remappr/config_blob.h>
 #include <remappr/config_store.h>
@@ -112,6 +113,7 @@ void nb_cfg_serve_req(struct nb_port *p, const uint8_t *payload,
 	uint32_t avail;
 	struct remappr_cfgsync_chunk chunk;
 	uint8_t out[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint8_t data[REMAPPR_CFGSYNC_CHUNK_MAX_DATA];
 	int n;
 
 	if (remappr_cfgsync_req_decode(payload, len, &req) != REMAPPR_NP_OK) {
@@ -130,7 +132,19 @@ void nb_cfg_serve_req(struct nb_port *p, const uint8_t *payload,
 	chunk.blob_crc = nb_cfg_crc;
 	chunk.len = (uint16_t)MIN(avail, (uint32_t)MIN(req.max_len,
 				  REMAPPR_CFGSYNC_CHUNK_MAX_DATA));
-	chunk.data = blob + req.offset;
+	/* F7: never the cluster key, on any link: its bytes go as zeros and the
+	 * header carries the identity (the CRC of that blanked view), so the
+	 * puller's check holds. Each member keeps its own key (nb_cfg_on_chunk). */
+	memcpy(data, blob + req.offset, chunk.len);
+	remappr_config_redact_cluster_psk(blob, blob_len, req.offset, data, chunk.len);
+	for (uint32_t i = 0; i < 4U; i++) {
+		const uint32_t a = 16U + i; /* header CRC */
+
+		if (a >= req.offset && a < req.offset + chunk.len) {
+			data[a - req.offset] = (uint8_t)(nb_cfg_crc >> (8U * i));
+		}
+	}
+	chunk.data = data;
 
 	n = remappr_cfgsync_chunk_encode(&chunk, out, sizeof(out));
 	if (n > 0) {
@@ -227,6 +241,15 @@ void nb_cfg_on_chunk(struct nb_port *p, const uint8_t *payload,
 			LOG_WRN("%s: pulled config v%u failed its CRC", p->name, chunk.version);
 			nb_cfg_mark_bad(chunk.version, chunk.blob_crc);
 			break;
+		}
+
+		/* F7: the key came blanked; keep ours (a node with none stays keyless
+		 * until it is given one: app push, CLUSTER_KEY, or the wired exchange). */
+		const uint8_t *own;
+		size_t own_len;
+
+		if (nb_cfg_src != NULL && nb_cfg_src->active(&own, &own_len) == 0) {
+			remappr_config_splice_cluster_psk(nb_cfg_reasm, total, own, own_len);
 		}
 
 		int rc = (nb_cfg_src != NULL) ? nb_cfg_src->adopt(nb_cfg_reasm, total)
