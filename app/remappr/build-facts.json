@@ -18,5 +18,148 @@
     "remappr-radio-local",
     "remappr-radio-spi",
     "remappr-release"
-  ]
+  ],
+  "capacities": {
+    "REMAPPR_BEHAVIOR_ALT_REPEAT_PAIRS": {
+      "default": 16,
+      "max": 127
+    },
+    "REMAPPR_BEHAVIOR_COMBO_MAX": {
+      "default": 32,
+      "max": 255
+    },
+    "REMAPPR_KB_CFG_BEHAVIORS": {
+      "default": 128,
+      "max": 65535
+    },
+    "REMAPPR_KB_CFG_COMBOS": {
+      "default": 32,
+      "max": 255
+    },
+    "REMAPPR_KB_CFG_COMBO_POSITIONS": {
+      "default": 128,
+      "max": 65535
+    },
+    "REMAPPR_KB_CFG_CONDITIONALS": {
+      "default": 16,
+      "max": 255
+    },
+    "REMAPPR_KB_CFG_CONDITIONAL_IFS": {
+      "default": 64,
+      "max": 65535
+    },
+    "REMAPPR_KB_CFG_KEY_OVERRIDES": {
+      "default": 32,
+      "max": 255
+    },
+    "REMAPPR_KB_CFG_LEADERS": {
+      "default": 16,
+      "max": 255
+    },
+    "REMAPPR_KB_CFG_LEADER_USAGES": {
+      "default": 80,
+      "max": 65535
+    },
+    "REMAPPR_KB_CFG_MACROS": {
+      "default": 32,
+      "max": 65535
+    },
+    "REMAPPR_KB_CFG_MACRO_STEPS": {
+      "default": 256,
+      "max": 65535
+    },
+    "REMAPPR_KB_CFG_SUBS": {
+      "default": 64,
+      "max": 65535
+    },
+    "REMAPPR_KB_CFG_TRIGGER_POSITIONS": {
+      "default": 128,
+      "max": 65535
+    },
+    "REMAPPR_NODE_ENGINE_CFG_BEHAVIORS": {
+      "default": 48,
+      "max": 1024
+    },
+    "REMAPPR_NODE_ENGINE_CFG_COMBOS": {
+      "default": 8,
+      "max": 255
+    },
+    "REMAPPR_NODE_ENGINE_CFG_COMBO_POSITIONS": {
+      "default": 24,
+      "max": 1024
+    },
+    "REMAPPR_NODE_ENGINE_CFG_CONDITIONALS": {
+      "default": 4,
+      "max": 32
+    },
+    "REMAPPR_NODE_ENGINE_CFG_CONDITIONAL_IFS": {
+      "default": 8,
+      "max": 255
+    },
+    "REMAPPR_NODE_ENGINE_CFG_KEY_OVERRIDES": {
+      "default": 4,
+      "max": 255
+    },
+    "REMAPPR_NODE_ENGINE_CFG_LEADERS": {
+      "default": 4,
+      "max": 255
+    },
+    "REMAPPR_NODE_ENGINE_CFG_LEADER_USAGES": {
+      "default": 16,
+      "max": 1024
+    },
+    "REMAPPR_NODE_ENGINE_CFG_MACROS": {
+      "default": 8,
+      "max": 255
+    },
+    "REMAPPR_NODE_ENGINE_CFG_MACRO_STEPS": {
+      "default": 128,
+      "max": 4096
+    },
+    "REMAPPR_NODE_ENGINE_CFG_SUBS": {
+      "default": 16,
+      "max": 1024
+    },
+    "REMAPPR_NODE_ENGINE_CFG_TRIGGER_POSITIONS": {
+      "default": 16,
+      "max": 1024
+    },
+    "REMAPPR_NODE_ENGINE_LAYERS": {
+      "default": 4,
+      "max": 32
+    },
+    "REMAPPR_SCREEN_DISPLAYS_MAX": {
+      "default": 4,
+      "max": 8
+    }
+  },
+  "presetBehaviors": {
+    "joystick": [
+      "REMAPPR_BH_BLOCK",
+      "REMAPPR_BH_CONSUMER",
+      "REMAPPR_BH_KEY",
+      "REMAPPR_BH_LAYERTAP",
+      "REMAPPR_BH_MACRO",
+      "REMAPPR_BH_MODS",
+      "REMAPPR_BH_MODTAP",
+      "REMAPPR_BH_MOMENTARY",
+      "REMAPPR_BH_PASS",
+      "REMAPPR_BH_SETBASE",
+      "REMAPPR_BH_TOGGLELAYER"
+    ],
+    "mouse": [
+      "REMAPPR_BH_BLOCK",
+      "REMAPPR_BH_CONSUMER",
+      "REMAPPR_BH_KEY",
+      "REMAPPR_BH_LAYERTAP",
+      "REMAPPR_BH_MACRO",
+      "REMAPPR_BH_MODS",
+      "REMAPPR_BH_MODTAP",
+      "REMAPPR_BH_MOMENTARY",
+      "REMAPPR_BH_MOUSE",
+      "REMAPPR_BH_PASS",
+      "REMAPPR_BH_SETBASE",
+      "REMAPPR_BH_TOGGLELAYER"
+    ]
+  }
 }
