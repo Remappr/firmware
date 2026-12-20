@@ -28,7 +28,8 @@ skip:
   app.remappr.keyboard.nucleo_u5a5.bench14.node_bus_main: test variant (node-bus coordinator with an onboard button snippet)
   app.remappr.keyboard.nucleo_u5a5.bench14.no_families: test variant (behavior families off through extra_configs)
   app.remappr.keyboard.nucleo_u5a5.bench14.hid_mouse: test variant (remappr-hid-mouse on a keyboard)
-  app.remappr.keyboard.nucleo_u5a5.failover_election: test variant (failover snippet without a node bus member)
+  app.remappr.keyboard.nucleo_u5a5.failover_election: test variant (node-bus coordinator with the failover-election snippet)
+  app.remappr.keyboard.nucleo_u5a5.cluster_key_device: test variant (failover election with the device-made cluster key)
   app.remappr.keyboard.nucleo_u5a5.control_auth: test variant (control auth forced on)
   app.remappr.keyboard.nrf52840dk.release: release build (remappr-release); the base pair covers the device
   app.remappr.keyboard.nucleo_u5a5.release: release build (remappr-release); the base pair covers the device
