@@ -472,6 +472,9 @@ static void kb_apply_cluster_psk(const uint8_t *buf, size_t len)
 	uint8_t psk[REMAPPR_CLUSTER_PSK_LEN];
 	bool present = false;
 
+	if (IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)) {
+		return; /* F7: the key is the device's own (settings), not the config's */
+	}
 	if (remappr_config_decode_cluster_psk(buf, len, psk, &present) !=
 	    REMAPPR_CONFIG_OK) {
 		return; /* malformed table: keep any previously provisioned key */
@@ -934,7 +937,9 @@ void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
  * (the engine is on the built-in keymap when this runs after a failed COMMIT). */
 static void kb_cluster_defaults(void)
 {
-	(void)remappr_node_bus_set_cluster_psk(NULL, 0U);
+	if (!IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)) {
+		(void)remappr_node_bus_set_cluster_psk(NULL, 0U); /* F7 keeps its own */
+	}
 	kb_link_profile_restore();
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	remappr_cluster_uplink_set_mode(REMAPPR_CLUSTER_MODE_AUTO);

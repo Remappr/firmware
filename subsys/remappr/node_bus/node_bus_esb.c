@@ -253,4 +253,5 @@ const struct remappr_clink_ops nb_esb_ops = {
 	.rx_stop = esb_rx_stop,
 	.present = esb_present,
 	.service = esb_service,
+	.sealed = true, /* CTRL payloads are AES-CCM sealed under the pairing LTK */
 };

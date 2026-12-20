@@ -1904,6 +1904,63 @@ ZTEST(node_bus_elect_mac, test_mac_roundtrip_and_rejects)
 ZTEST_SUITE(node_bus_elect_mac, NULL, NULL, NULL, NULL, NULL);
 #endif /* CONFIG_REMAPPR_NODE_BUS_ELECT_MAC */
 
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
+/* Device JSON v2 F7: the device-made cluster key. Drives the internal hooks
+ * directly, like the elect_mac suite; port 0 is this suite's UART (unsealed). */
+#include "../../../subsys/remappr/node_bus/node_bus_internal.h"
+
+ZTEST(node_bus_key_device, test_mint_and_sealed_only_transfer)
+{
+	const uint8_t *psk;
+	uint8_t minted[REMAPPR_CLUSTER_PSK_LEN];
+	uint8_t rec[REMAPPR_CLUSTER_KEY_WIRE] = {7, 0, 0, 0};
+	struct nb_port *p = &nb_ports[0];
+	const struct remappr_clink_ops *was_link = p->link;
+	const enum nb_direction was_dir = p->dir;
+	static struct remappr_clink_ops sealed;
+
+	memset(&rec[4], 0x5A, REMAPPR_CLUSTER_PSK_LEN);
+
+	/* An uncontested node wins its election, then makes a key, once. */
+	for (int i = 0; i < 50 && !remappr_node_bus_is_main(); i++) {
+		k_sleep(K_MSEC(20));
+	}
+	zassert_true(remappr_node_bus_is_main(), "precondition: coordinator");
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
+	nb_ckey_mint_if_none();
+	zassert_true(nb_cluster_psk_get(&psk), "a coordinator mints a key");
+	memcpy(minted, psk, sizeof(minted));
+	nb_ckey_mint_if_none();
+	zassert_true(nb_cluster_psk_get(&psk));
+	zassert_mem_equal(psk, minted, sizeof(minted), "minted only once");
+
+	/* A key on the cleartext UART is refused, down- or upstream. */
+	nb_ckey_on_xfer(p, rec, sizeof(rec));
+	p->dir = NB_UPSTREAM;
+	nb_ckey_on_xfer(p, rec, sizeof(rec));
+	zassert_true(nb_cluster_psk_get(&psk));
+	zassert_mem_equal(psk, minted, sizeof(minted), "cleartext port refused");
+
+	/* From the parent on a sealed link it is taken; a short one is not. */
+	sealed = *was_link;
+	sealed.sealed = true;
+	p->link = &sealed;
+	nb_ckey_on_xfer(p, rec, sizeof(rec) - 1U);
+	zassert_true(nb_cluster_psk_get(&psk));
+	zassert_mem_equal(psk, minted, sizeof(minted), "short payload refused");
+	nb_ckey_on_xfer(p, rec, sizeof(rec));
+	p->link = was_link;
+	p->dir = was_dir;
+	zassert_true(nb_cluster_psk_get(&psk));
+	zassert_mem_equal(psk, &rec[4], REMAPPR_CLUSTER_PSK_LEN, "sealed parent key adopted");
+
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
+}
+
+/* Named to run after the election suites, which watch the first campaign. */
+ZTEST_SUITE(node_bus_key_device, NULL, nb_setup, NULL, NULL, NULL);
+#endif /* CONFIG_REMAPPR_CLUSTER_KEY_DEVICE */
+
 /* ---- §5.8 cluster power ---------------------------------------------------- */
 
 /* The child's claimed side, sent as a side tail when it advertises SIDE_STATUS. */

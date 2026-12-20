@@ -2699,6 +2699,8 @@ int remappr_node_bus_init(void)
 	nb_cfg_refresh_ident();
 #endif
 
+	nb_ckey_init(); /* F7: the stored device-made key, before any roster */
+
 	k_thread_create(&nb_thread, nb_stack,
 			K_THREAD_STACK_SIZEOF(nb_stack), nb_thread_fn,
 			NULL, NULL, NULL,

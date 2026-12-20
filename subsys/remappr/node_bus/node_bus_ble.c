@@ -102,4 +102,5 @@ const struct remappr_clink_ops nb_ble_ops = {
 	.rx_start = ble_rx_start,
 	.rx_stop = ble_rx_stop,
 	.present = ble_present,
+	.sealed = true, /* the pipe runs only on an encrypted (L2+) connection */
 };

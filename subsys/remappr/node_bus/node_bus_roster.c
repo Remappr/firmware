@@ -103,6 +103,7 @@ static void nb_roster_flood(void)
 	if (rc != 0) {
 		LOG_WRN("roster flood failed (%d)", rc);
 	}
+	nb_ckey_send_all(); /* F7: every roster change re-offers the key */
 }
 
 void nb_roster_on_become_main(void)
@@ -157,6 +158,7 @@ void nb_roster_on_member(uint16_t short_id)
 	/* §5.1: a coordinator with no id mints one at its first member. */
 	changed |= remappr_cluster_mint_if_none();
 #endif
+	nb_ckey_mint_if_none(); /* F7: and its key, sent with the flood below */
 	if (changed) {
 		nb_roster_flood();
 	}

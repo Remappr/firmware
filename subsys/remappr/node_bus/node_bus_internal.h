@@ -90,6 +90,9 @@ struct remappr_clink_ops {
 	int  (*reconfigure)(struct nb_port *p, uint32_t rate);
 	bool (*present)(struct nb_port *p);
 	void (*service)(struct nb_port *p, uint32_t now);
+	/* The link encrypts and authenticates every frame (ESB CTRL session,
+	 * BLE at L2+): only such a port may carry the cluster key (F7). */
+	bool sealed;
 };
 
 extern const struct remappr_clink_ops nb_uart_ops; /* node_bus_uart.c */
@@ -199,6 +202,18 @@ struct nb_port {
 
 /* The devicetree port table + the upstream-port index (defined in node_bus.c). */
 extern struct nb_port nb_ports[];
+
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
+/* Device-made cluster key (device JSON v2 F7, node_bus_cluster_key.c). */
+void nb_ckey_init(void);
+void nb_ckey_mint_if_none(void);
+void nb_ckey_send_all(void);
+void nb_ckey_on_xfer(struct nb_port *p, const uint8_t *payload, uint16_t len);
+#else
+static inline void nb_ckey_init(void) {}
+static inline void nb_ckey_mint_if_none(void) {}
+static inline void nb_ckey_send_all(void) {}
+#endif
 extern int nb_upstream;
 
 /* ---- core helpers shared with the split TUs (defined in node_bus.c) ------- */
