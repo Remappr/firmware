@@ -1909,6 +1909,8 @@ ZTEST_SUITE(node_bus_elect_mac, NULL, NULL, NULL, NULL, NULL);
  * directly, like the elect_mac suite; port 0 is this suite's UART (unsealed). */
 #include "../../../subsys/remappr/node_bus/node_bus_internal.h"
 #include <remappr/crypto_core.h>
+#include <zephyr/settings/settings.h>
+#include <zephyr/sys/byteorder.h>
 
 ZTEST(node_bus_key_device, test_mint_and_sealed_only_transfer)
 {
@@ -2045,6 +2047,175 @@ ZTEST(node_bus_key_device, test_wired_exchange_both_ways)
 
 	p->dir = was_dir;
 	p->join.state = was_join;
+	p->child = was_child;
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
+}
+
+static int ckey_stored_cb(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg,
+			  void *param)
+{
+	ARG_UNUSED(key);
+	if (len == REMAPPR_CLUSTER_KEY_WIRE) {
+		(void)read_cb(cb_arg, param, len);
+	}
+	return 0;
+}
+
+/* F7-Q7: removing a member makes a new key (epoch + 1) and sends it on the
+ * sealed ports; adding a member, or a member's link dropping, does not. */
+ZTEST(node_bus_key_device, test_rekey_on_remove_only)
+{
+	struct nb_port *p = &nb_ports[0];
+	const struct remappr_clink_ops *was_link = p->link;
+	const enum nb_direction was_dir = p->dir;
+	static struct remappr_clink_ops sealed;
+	const uint8_t *psk;
+	uint8_t first[REMAPPR_CLUSTER_PSK_LEN], after_add[REMAPPR_CLUSTER_PSK_LEN];
+	uint8_t second[REMAPPR_CLUSTER_PSK_LEN];
+	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD], stored[REMAPPR_CLUSTER_KEY_WIRE] = {0};
+	uint16_t len = 0;
+	bool rekeyed, sent;
+
+	zassert_true(remappr_node_bus_is_main(), "precondition: coordinator");
+	nb_ckey_test_forget();
+	nb_ckey_mint_if_none();
+	zassert_true(nb_cluster_psk_get(&psk));
+	memcpy(first, psk, sizeof(first));
+
+	/* A new member, then its link dropping: neither is a removal. */
+	nb_roster_on_member(0x42);
+	(void)nb_roster_drop_member(0x42);
+	(void)nb_cluster_psk_get(&psk);
+	memcpy(after_add, psk, sizeof(after_add));
+	zassert_mem_equal(after_add, first, sizeof(first), "an add or a drop keeps the key");
+
+	/* A removal, with port 0 as a sealed joined child. This suite's UART has
+	 * no live peer (its heartbeat departs it), so the port is set and the
+	 * re-key run with the scheduler held. */
+	k_sleep(K_MSEC(50));
+	for (int i = 0; i < 8; i++) {
+		(void)tx_has_control(REMAPPR_PKT_NONE); /* drain the add's flood */
+	}
+	sealed = *was_link;
+	sealed.sealed = true;
+	k_sched_lock();
+	p->link = &sealed;
+	p->dir = NB_DOWNSTREAM;
+	p->join.state = REMAPPR_JOIN_READY;
+	rekeyed = nb_ckey_rekey();
+	p->link = was_link;
+	p->dir = was_dir;
+	k_sched_unlock();
+	k_sleep(K_MSEC(20));
+	sent = tx_get_control(REMAPPR_PKT_CLUSTER_KEY, pl, &len);
+
+	zassert_true(rekeyed);
+	zassert_true(sent, "the new key goes down the sealed port");
+	zassert_equal(sys_get_le32(pl), 2U, "epoch + 1");
+	zassert_true(nb_cluster_psk_get(&psk));
+	zassert_mem_equal(&pl[4], psk, REMAPPR_CLUSTER_PSK_LEN, "the sent key is the held one");
+	zassert_true(memcmp(psk, first, sizeof(first)) != 0, "a new key");
+	memcpy(second, psk, sizeof(second));
+
+	/* The public request does it on the node_bus thread, and stores it. */
+	zassert_ok(remappr_node_bus_request_rekey());
+	k_sleep(K_MSEC(50));
+	zassert_true(nb_cluster_psk_get(&psk));
+	zassert_true(memcmp(psk, second, sizeof(second)) != 0, "a new key again");
+	zassert_ok(settings_load_subtree_direct("remappr/cluster/key", ckey_stored_cb, stored));
+	zassert_equal(sys_get_le32(stored), 3U, "stored with its epoch");
+	zassert_mem_equal(&stored[4], psk, REMAPPR_CLUSTER_PSK_LEN);
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
+}
+
+/* F7-Q7: a wired member whose key went stale (its parent's roster failed the
+ * MAC) asks again and takes the newer key; the coordinator never asks. */
+ZTEST(node_bus_key_device, test_stale_member_asks_again)
+{
+	static const uint8_t nonce[13];
+	const uint8_t aad = REMAPPR_PKT_CLUSTER_KEY_SEALED;
+	struct nb_port *p = &nb_ports[0];
+	const enum nb_direction was_dir = p->dir;
+	const enum nb_child_state was_child = p->child;
+	const uint32_t t0 = k_uptime_get_32() + 10000U; /* past any earlier ask's gate */
+	const uint8_t *psk;
+	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD], rec[REMAPPR_CLUSTER_KEY_WIRE];
+	uint8_t reply[REMAPPR_CLUSTER_KEY_SEALED_WIRE];
+	uint16_t len = 0;
+	size_t n = 0;
+	psa_key_id_t priv = PSA_KEY_ID_NULL, aes;
+
+	zassert_ok(remappr_crypto_init());
+	nb_ckey_test_forget();
+	nb_ckey_mint_if_none(); /* held, epoch 1 */
+	p->dir = NB_UPSTREAM; /* this suite's UART: a cleartext parent */
+	p->child = NB_CHILD_READY;
+
+	/* The coordinator, stale or not, keeps its own key. */
+	nb_ckey_mark_stale();
+	k_sleep(K_MSEC(50));
+	for (int i = 0; i < 8; i++) {
+		(void)tx_has_control(REMAPPR_PKT_NONE); /* drain earlier floods */
+	}
+	k_sched_lock(); /* no live peer here: hold the port state (see above) */
+	p->child = NB_CHILD_READY;
+	nb_ckey_on_parent_alive(p, t0);
+	k_sched_unlock();
+	k_sleep(K_MSEC(20));
+	zassert_false(tx_has_control(REMAPPR_PKT_CLUSTER_KEY_REQ), "a coordinator never asks");
+
+	/* Hold epoch 1 as a member would: from a sealed parent. */
+	static struct remappr_clink_ops sealed;
+	const struct remappr_clink_ops *was_link = p->link;
+
+	memset(rec, 0x11, sizeof(rec));
+	sys_put_le32(1U, rec);
+	sealed = *was_link;
+	sealed.sealed = true;
+	p->link = &sealed;
+	nb_ckey_on_xfer(p, rec, sizeof(rec));
+	p->link = was_link;
+
+	/* As a member (the election held still, briefly): a current key does not
+	 * ask, a stale one does. */
+	const enum remappr_election_state was_state = nb_elect.state;
+
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	k_sched_lock();
+	nb_elect.state = REMAPPR_ELECT_FOLLOWER;
+	p->child = NB_CHILD_READY;
+	nb_ckey_on_parent_alive(p, t0 + 3000U);
+	nb_elect.state = was_state;
+	k_sched_unlock();
+	k_sleep(K_MSEC(20));
+	zassert_false(tx_has_control(REMAPPR_PKT_CLUSTER_KEY_REQ), "a current key does not ask");
+
+	k_sched_lock();
+	nb_elect.state = REMAPPR_ELECT_FOLLOWER;
+	nb_ckey_mark_stale();
+	p->child = NB_CHILD_READY;
+	nb_ckey_on_parent_alive(p, t0 + 6000U);
+	nb_elect.state = was_state;
+	k_sched_unlock();
+	k_sleep(K_MSEC(20));
+	zassert_true(tx_get_control(REMAPPR_PKT_CLUSTER_KEY_REQ, pl, &len), "a stale member asks");
+	zassert_equal(len, REMAPPR_CLUSTER_KEY_REQ_WIRE);
+
+	/* The parent's answer, epoch 2, is taken. */
+	memset(rec, 0x22, sizeof(rec));
+	sys_put_le32(2U, rec);
+	zassert_ok(remappr_crypto_gen_x25519(&priv));
+	zassert_ok(remappr_crypto_export_x25519_public(priv, reply));
+	aes = ckey_test_aes(priv, pl, pl, reply);
+	zassert_ok(remappr_crypto_aead_ccm_seal(aes, 16, nonce, sizeof(nonce), &aad, 1, rec,
+						sizeof(rec), &reply[32], sizeof(reply) - 32U, &n));
+	remappr_crypto_destroy_key(aes);
+	remappr_crypto_destroy_key(priv);
+	nb_ckey_on_sealed(p, reply, sizeof(reply));
+	zassert_true(nb_cluster_psk_get(&psk));
+	zassert_mem_equal(psk, &rec[4], REMAPPR_CLUSTER_PSK_LEN, "the newer key is held");
+
+	p->dir = was_dir;
 	p->child = was_child;
 	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
 }

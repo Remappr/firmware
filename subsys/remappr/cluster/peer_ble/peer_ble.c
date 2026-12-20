@@ -35,6 +35,7 @@
 #include <remappr/cluster.h>
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/hid_sink.h>
+#include <remappr/node_bus.h>
 #include <remappr/host_link.h>
 #endif
 #include <remappr/peer.h>
@@ -134,6 +135,8 @@ static void bond_forget_cb(const struct bt_bond_info *info, void *user)
 
 	if (!bt_addr_le_eq(&info->addr, keep)) {
 		(void)bt_unpair(PEER_ID, &info->addr);
+		/* F7-Q7: the forgotten peer was a member (a no-op on a member). */
+		(void)remappr_node_bus_request_rekey();
 	}
 }
 

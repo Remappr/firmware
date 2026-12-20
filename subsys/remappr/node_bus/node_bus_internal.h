@@ -212,11 +212,14 @@ void nb_ckey_on_xfer(struct nb_port *p, const uint8_t *payload, uint16_t len);
 void nb_ckey_on_parent_alive(struct nb_port *p, uint32_t now);
 void nb_ckey_on_req(struct nb_port *p, const uint8_t *payload, uint16_t len);
 void nb_ckey_on_sealed(struct nb_port *p, const uint8_t *payload, uint16_t len);
+bool nb_ckey_rekey(void);
+void nb_ckey_mark_stale(void);
 void nb_ckey_test_forget(void); /* CONFIG_ZTEST only */
 #else
 static inline void nb_ckey_init(void) {}
 static inline void nb_ckey_mint_if_none(void) {}
 static inline void nb_ckey_send_all(void) {}
+static inline void nb_ckey_mark_stale(void) {}
 static inline void nb_ckey_on_parent_alive(struct nb_port *p, uint32_t now)
 {
 	(void)p;

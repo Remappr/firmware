@@ -294,6 +294,9 @@ CLUSTER_GET_LATENCY = 0x08
 CLUSTER_LATENCY_FLAG_CLEAR = 0x01
 # §8.4: pair the ESB peer halves (sealed, u8 seconds, 0 = end).
 CLUSTER_PEER_PAIR = 0x09
+# F7-Q7: a member was removed; the coordinator makes a new device cluster key
+# (sealed, no args; only an image whose key is made by the device offers it).
+CLUSTER_REKEY = 0x0A
 CLUSTER_SELF = 0  # SET_SIDE / SPLIT short_id: this node
 # §7.4: what nesting a frame in CLUSTER.RELAY costs (tag + UCH + request
 # header; + response header back). The client takes it off the member's chunk.

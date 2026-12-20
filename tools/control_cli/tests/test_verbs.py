@@ -284,6 +284,9 @@ def test_cluster_identity_verbs_send_bytes(node, link, capsys):
     node.handlers[(NS_CLUSTER, 0x09)] = lambda a, t: (got.__setitem__(0x09, a), (OK, b""))[1]
     cc.cmd_cluster_peer_pair(link, 30)
     assert got[0x09] == bytes([30]), "PEER_PAIR carries u8 seconds"
+    node.handlers[(NS_CLUSTER, 0x0A)] = lambda a, t: (got.__setitem__(0x0A, a), (OK, b""))[1]
+    cc.cmd_cluster_rekey(link)
+    assert got[0x0A] == b"", "REKEY takes no args"
 
 
 def test_via_member_nests_and_unwraps(node, link, capsys):

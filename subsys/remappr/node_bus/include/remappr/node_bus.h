@@ -27,6 +27,8 @@
 #ifndef REMAPPR_NODE_BUS_H_
 #define REMAPPR_NODE_BUS_H_
 
+#include <errno.h>
+
 #include <zephyr/kernel.h>
 #include <zephyr/sys/iterable_sections.h>
 #include <zephyr/toolchain.h>
@@ -397,6 +399,25 @@ int remappr_node_bus_esb_input(const struct remappr_input_event *ev);
  * CONFIG_REMAPPR_CLUSTER is enabled (nothing a HELLO carries can change then).
  */
 int remappr_node_bus_request_rehello(void);
+
+/**
+ * A member was removed by the user (F7-Q7): the coordinator makes a new cluster
+ * key (epoch + 1), sends it to its sealed children and floods the roster under
+ * it, so a wired member asks for it again. A link drop is not a removal; adding
+ * a member or a failover keeps the key. Safe from any thread: the node_bus
+ * thread does it on its next pass, if this node is the coordinator and holds a
+ * key by then.
+ * @return 0, -EPERM when this node is not the coordinator, or -ENOTSUP without
+ * CONFIG_REMAPPR_CLUSTER_KEY_DEVICE.
+ */
+#if defined(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
+int remappr_node_bus_request_rekey(void);
+#else
+static inline int remappr_node_bus_request_rekey(void)
+{
+	return -ENOTSUP;
+}
+#endif
 
 /* pattern-check: skip one public runtime setter beside set_cluster_resolvable */
 /**

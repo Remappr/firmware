@@ -15,6 +15,10 @@
  * A passive listener learns nothing; an active one on the wire at join time can
  * sit in the middle: trust on first use, like radio pairing (F7-Q4).
  *
+ * Removing a member (F7-Q7, remappr_node_bus_request_rekey) makes a new key,
+ * epoch + 1. Sealed children get it at once; a wired child learns it is stale
+ * when the roster flood that follows fails its MAC, and asks again as above.
+ *
  * Every call runs on the node_bus thread (roster hooks, RX dispatch), or at
  * init before that thread starts.
  *
@@ -47,6 +51,7 @@ BUILD_ASSERT(REMAPPR_CLUSTER_KEY_WIRE == 4U + REMAPPR_CLUSTER_PSK_LEN);
 /* u32 epoch (LE) then the key: the settings record is the wire payload. */
 static uint8_t ckey[REMAPPR_CLUSTER_KEY_WIRE];
 static bool ckey_held;
+static bool ckey_stale; /* our parent's roster failed our key's MAC */
 
 static int ckey_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 			void *cb_arg, void *param)
@@ -83,21 +88,27 @@ void nb_ckey_init(void)
 	}
 }
 
-void nb_ckey_mint_if_none(void)
+/* Make and hold a fresh key at @p epoch. @return false without an RNG. */
+static bool ckey_make(uint32_t epoch)
 {
 	uint8_t rec[REMAPPR_CLUSTER_KEY_WIRE];
 
-	if (ckey_held || !nb_role_is_main()) {
-		return;
-	}
-	sys_put_le32(1U, rec);
+	sys_put_le32(epoch, rec);
 	if (remappr_crypto_random(&rec[4], REMAPPR_CLUSTER_PSK_LEN) != 0) {
-		LOG_ERR("cluster key: no RNG; the cluster stays unauthenticated");
-		return; /* never a predictable key */
+		LOG_ERR("cluster key: no RNG; key epoch %u not made", epoch);
+		return false; /* never a predictable key */
 	}
 	ckey_adopt(rec);
 	remappr_crypto_zeroize(rec, sizeof(rec));
-	LOG_INF("cluster key made (epoch 1)");
+	LOG_INF("cluster key made (epoch %u)", epoch);
+	return true;
+}
+
+void nb_ckey_mint_if_none(void)
+{
+	if (!ckey_held && nb_role_is_main()) {
+		(void)ckey_make(1U);
+	}
 }
 
 /* The key to every joined child on a sealed downstream port. */
@@ -115,6 +126,20 @@ static void ckey_send_down(void)
 	}
 }
 
+bool nb_ckey_rekey(void)
+{
+	if (!ckey_held || !nb_role_is_main() || !ckey_make(sys_get_le32(ckey) + 1U)) {
+		return false;
+	}
+	ckey_send_down();
+	return true;
+}
+
+void nb_ckey_mark_stale(void)
+{
+	ckey_stale = ckey_held;
+}
+
 void nb_ckey_send_all(void)
 {
 	if (ckey_held && nb_role_is_main()) {
@@ -130,6 +155,7 @@ void nb_ckey_on_xfer(struct nb_port *p, const uint8_t *payload, uint16_t len)
 	    !p->link->sealed) {
 		return;
 	}
+	ckey_stale = false;
 	if (ckey_held && memcmp(ckey, payload, sizeof(ckey)) == 0) {
 		return; /* already ours: every roster change re-offers it */
 	}
@@ -168,8 +194,9 @@ static int ckey_wire_key(psa_key_id_t priv, const uint8_t peer_pub[32],
 
 void nb_ckey_on_parent_alive(struct nb_port *p, uint32_t now)
 {
-	if (ckey_held || p->dir != NB_UPSTREAM || p->link == NULL || p->link->sealed ||
-	    p->child != NB_CHILD_READY ||
+	/* Keyless, or stale (never the coordinator: its key is the newest). */
+	if ((ckey_held && (!ckey_stale || nb_role_is_main())) || p->dir != NB_UPSTREAM ||
+	    p->link == NULL || p->link->sealed || p->child != NB_CHILD_READY ||
 	    (ckey_req_sent && (uint32_t)(now - ckey_req_ms) < CKEY_REASK_MS)) {
 		return;
 	}
@@ -240,7 +267,7 @@ void nb_ckey_on_sealed(struct nb_port *p, const uint8_t *payload, uint16_t len)
 	}
 	remappr_crypto_destroy_key(ckey_req_priv); /* one exchange per key pair */
 	ckey_req_priv = PSA_KEY_ID_NULL;
-	ckey_req_sent = false;
+	ckey_stale = false; /* asks again (CKEY_REASK_MS on) if the next flood fails */
 	if (!ckey_held || memcmp(ckey, rec, sizeof(rec)) != 0) {
 		ckey_adopt(rec);
 		LOG_INF("cluster key epoch %u from parent (wired)", sys_get_le32(ckey));
@@ -254,6 +281,7 @@ void nb_ckey_on_sealed(struct nb_port *p, const uint8_t *payload, uint16_t len)
 void nb_ckey_test_forget(void)
 {
 	ckey_held = false;
+	ckey_stale = false;
 	memset(ckey, 0, sizeof(ckey));
 }
 #endif

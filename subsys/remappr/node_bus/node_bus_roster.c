@@ -205,9 +205,13 @@ static void nb_roster_handle(const struct remappr_ctrl_header *h,
 	/* §6 N5b: reject an un-MAC'd / forged snapshot when we hold a cluster PSK, so
 	 * a rogue can't rewrite the roster (main identity); a no-PSK cluster accepts
 	 * as today. The decoder ignores the trailing MAC bytes. */
-	if (payload == NULL ||
-	    !nb_elect_mac_ok(REMAPPR_PKT_ROSTER_SYNC, payload, h->len) ||
-	    remappr_roster_decode(payload, h->len, &snap) != 0) {
+	const bool mac_ok = payload != NULL &&
+			    nb_elect_mac_ok(REMAPPR_PKT_ROSTER_SYNC, payload, h->len);
+
+	if (payload != NULL && !mac_ok) {
+		nb_ckey_mark_stale(); /* F7-Q7: the main may have re-keyed: ask again */
+	}
+	if (!mac_ok || remappr_roster_decode(payload, h->len, &snap) != 0) {
 		LOG_WRN("bad/unauth ROSTER_SYNC (%u B)", h->len);
 		return;
 	}
