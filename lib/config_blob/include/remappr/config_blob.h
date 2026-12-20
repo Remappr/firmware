@@ -385,7 +385,7 @@ int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
  * so it decodes separately from the keymap (like TBL_RGB).
  *
  *   u16 cpi                    ; sensor resolution (counts/inch); 0 = keep default
- *   u16 auto_layer_timeout_ms  ; pointer-activity auto-layer hold; 0 = disabled
+ *   u16 auto_layer_timeout_ms  ; pointer-idle ms before &autolayer pops; 0 = build default
  *   u8  accel_point_count      ; acceleration-curve points (may be 0)
  *   u8  flags                  ; v1: reserved (read as 0)
  *                              ; v2: REMAPPR_MOUSE_FLAG_* (invert X/Y/wheel/
@@ -420,7 +420,7 @@ int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
  *  button_map[i] = i; below version 3 there are no DPI stages. */
 struct remappr_mouse_config {
 	uint16_t cpi;                   /* sensor resolution; 0 = keep default    */
-	uint16_t auto_layer_timeout_ms; /* auto-layer-on-motion hold; 0 = off     */
+	uint16_t auto_layer_timeout_ms; /* &autolayer idle; 0 = build default      */
 	uint8_t  flags;                 /* REMAPPR_MOUSE_FLAG_* (v2)              */
 	uint8_t  accel_point_count;
 	struct remappr_mouse_accel_point *accel;

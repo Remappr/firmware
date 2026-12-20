@@ -261,6 +261,12 @@ static void kb_ptr_rx_drain(void)
 	kb_ptr_rx = (struct kb_ptr_rx_sum){0};
 	k_spin_unlock(&kb_ptr_rx_lock, key);
 
+	if (got.dx != 0 || got.dy != 0 || got.wheel != 0 || got.hwheel != 0) {
+		const struct remappr_mouse_config *mc = kb_mouse_config();
+
+		remappr_engine_pointer_active(&engine, now_us(),
+					      mc != NULL ? mc->auto_layer_timeout_ms : 0U);
+	}
 	remappr_mouse_move(&kb_ptr_acc, got.dx, got.dy);
 	remappr_mouse_wheel(&kb_ptr_acc, got.wheel, got.hwheel);
 	kb_ptr_flush();

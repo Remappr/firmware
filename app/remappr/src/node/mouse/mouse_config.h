@@ -29,6 +29,9 @@ int mouse_config_init(void);
 /** The motion settings in force: config values with any live override on top. */
 const struct remappr_mouse_motion *mouse_config_motion(void);
 
+/** TBL_MOUSE auto_layer_timeout_ms (0 = the build default). */
+uint16_t mouse_config_auto_layer_ms(void);
+
 /** Changes whenever mouse_config_motion() does (a COMMIT or a live verb). */
 uint32_t mouse_config_generation(void);
 

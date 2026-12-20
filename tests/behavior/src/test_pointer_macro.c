@@ -42,7 +42,7 @@ ZTEST(pointer_macro, test_autolayer_activates_on_pointer)
 	zassert_true(cap_has_key(cap_count() - 1, U_A), "base before activity");
 	release(1, MS(15));
 
-	remappr_engine_pointer_active(&g_eng, MS(20)); /* pointer moves -> push L1 */
+	remappr_engine_pointer_active(&g_eng, MS(20), 0); /* pointer moves -> push L1 */
 	press(1, MS(25));
 	zassert_true(cap_has_key(cap_count() - 1, U_B), "auto-layer active -> B");
 	release(1, MS(30));
@@ -59,7 +59,7 @@ ZTEST(pointer_macro, test_autolayer_toggle_off)
 
 	press(0, MS(0)); /* on */
 	release(0, MS(5));
-	remappr_engine_pointer_active(&g_eng, MS(10)); /* push L1 */
+	remappr_engine_pointer_active(&g_eng, MS(10), 0); /* push L1 */
 	press(0, MS(20)); /* pos0 falls through L1 -> autolayer: toggle off + pop */
 	release(0, MS(25));
 	press(1, MS(30));

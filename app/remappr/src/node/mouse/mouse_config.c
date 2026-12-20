@@ -89,6 +89,11 @@ const struct remappr_mouse_motion *mouse_config_motion(void)
 	return &motion;
 }
 
+uint16_t mouse_config_auto_layer_ms(void)
+{
+	return cfg.auto_layer_timeout_ms;
+}
+
 uint32_t mouse_config_generation(void)
 {
 	return generation;

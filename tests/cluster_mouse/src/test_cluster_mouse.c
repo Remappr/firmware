@@ -130,6 +130,14 @@ const struct remappr_mouse_config *kb_mouse_config(void)
 	return NULL;
 }
 
+/* kb_pointer.c tells the engine the pointer moved (&autolayer); no keymap here. */
+struct remappr_engine engine;
+
+uint32_t now_us(void)
+{
+	return 0U;
+}
+
 /* The coordinator's key merge: only the releases matter here. */
 static uint32_t remote_key_releases;
 

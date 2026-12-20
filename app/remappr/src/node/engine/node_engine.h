@@ -75,6 +75,10 @@ bool node_engine_poll(void);
 /** @p wait_us shortened to the engine's next deadline. */
 uint32_t node_engine_wait_us(uint32_t wait_us);
 
+/** The pointer moved: &autolayer pushes its layer and pops it after
+ *  @p idle_ms without motion (0 = the build default). */
+void node_engine_pointer_active(uint16_t idle_ms);
+
 /** Release everything the engine holds (a link loss, a reset). */
 void node_engine_quiesce(void);
 
