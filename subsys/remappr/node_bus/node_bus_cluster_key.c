@@ -6,8 +6,14 @@
  * child over a SEALED port only (the link encrypts and authenticates every
  * frame: ESB peer, BLE peer), unicast and never forwarded; a child stores it and
  * passes it on to its own sealed children. The key never reaches a config blob,
- * a host read or a cleartext wire. A USART member gets none until part 3 (a
- * sealed transfer over the wired bus).
+ * a host read or a cleartext wire.
+ *
+ * On a cleartext port (USART, part 3) a keyless child asks for it: CLUSTER_KEY_
+ * REQ carries a fresh X25519 public key; the parent answers CLUSTER_KEY_SEALED
+ * with its own fresh public key and the key sealed (AES-128-CCM, 16-byte tag)
+ * under HKDF(ECDH). Both key pairs live for one exchange, so the nonce is fixed.
+ * A passive listener learns nothing; an active one on the wire at join time can
+ * sit in the middle: trust on first use, like radio pairing (F7-Q4).
  *
  * Every call runs on the node_bus thread (roster hooks, RX dispatch), or at
  * init before that thread starts.
@@ -32,6 +38,9 @@
 LOG_MODULE_DECLARE(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 
 #define CKEY_SETTINGS "remappr/cluster/key"
+#define CKEY_WIRE_INFO "remappr-ckey-wire v1"
+#define CKEY_TAG_LEN   16U
+#define CKEY_REASK_MS  2000U /* a keyless child asks again this often */
 
 BUILD_ASSERT(REMAPPR_CLUSTER_KEY_WIRE == 4U + REMAPPR_CLUSTER_PSK_LEN);
 
@@ -128,3 +137,123 @@ void nb_ckey_on_xfer(struct nb_port *p, const uint8_t *payload, uint16_t len)
 	LOG_INF("cluster key epoch %u from parent", sys_get_le32(ckey));
 	ckey_send_down(); /* a relay passes it to its own sealed children */
 }
+
+/* ---- part 3: the cleartext (wired) exchange ------------------------------ */
+
+static psa_key_id_t ckey_req_priv = PSA_KEY_ID_NULL; /* our pending request */
+static uint8_t ckey_req_pub[REMAPPR_CLUSTER_KEY_REQ_WIRE];
+static uint32_t ckey_req_ms;
+static bool ckey_req_sent;
+
+/* The AES-128-CCM key both ends derive: HKDF(ECDH), salted with the child's
+ * public key then the parent's, so it binds this one exchange. */
+static int ckey_wire_key(psa_key_id_t priv, const uint8_t peer_pub[32],
+			 const uint8_t child_pub[32], const uint8_t parent_pub[32],
+			 psa_key_id_t *aes)
+{
+	uint8_t salt[64];
+	uint8_t k[REMAPPR_CRYPTO_AES128_KEY_LEN];
+
+	memcpy(salt, child_pub, 32);
+	memcpy(&salt[32], parent_pub, 32);
+	int rc = remappr_crypto_ecdh_hkdf(priv, peer_pub, salt, sizeof(salt),
+					  CKEY_WIRE_INFO, k, sizeof(k));
+
+	if (rc == 0) {
+		rc = remappr_crypto_import_aes128_ccm(k, CKEY_TAG_LEN, aes);
+	}
+	remappr_crypto_zeroize(k, sizeof(k));
+	return rc;
+}
+
+void nb_ckey_on_parent_alive(struct nb_port *p, uint32_t now)
+{
+	if (ckey_held || p->dir != NB_UPSTREAM || p->link == NULL || p->link->sealed ||
+	    p->child != NB_CHILD_READY ||
+	    (ckey_req_sent && (uint32_t)(now - ckey_req_ms) < CKEY_REASK_MS)) {
+		return;
+	}
+	remappr_crypto_destroy_key(ckey_req_priv);
+	ckey_req_priv = PSA_KEY_ID_NULL;
+	if (remappr_crypto_gen_x25519(&ckey_req_priv) != 0 ||
+	    remappr_crypto_export_x25519_public(ckey_req_priv, ckey_req_pub) != 0) {
+		return;
+	}
+	ckey_req_sent = true;
+	ckey_req_ms = now;
+	(void)nb_send_control(p, REMAPPR_PKT_CLUSTER_KEY_REQ, NB_MY_NODE_ID,
+			      ckey_req_pub, sizeof(ckey_req_pub));
+}
+
+void nb_ckey_on_req(struct nb_port *p, const uint8_t *payload, uint16_t len)
+{
+	psa_key_id_t priv = PSA_KEY_ID_NULL;
+	psa_key_id_t aes = PSA_KEY_ID_NULL;
+	uint8_t out[REMAPPR_CLUSTER_KEY_SEALED_WIRE];
+	static const uint8_t nonce[13]; /* fresh keys per exchange: fixed nonce */
+	const uint8_t aad = REMAPPR_PKT_CLUSTER_KEY_SEALED;
+	size_t n = 0;
+
+	/* Only for a joined child of ours, and only while we hold a key. */
+	if (!ckey_held || len != REMAPPR_CLUSTER_KEY_REQ_WIRE || p->dir != NB_DOWNSTREAM ||
+	    p->join.state != REMAPPR_JOIN_READY) {
+		return;
+	}
+	if (remappr_crypto_gen_x25519(&priv) == 0 &&
+	    remappr_crypto_export_x25519_public(priv, out) == 0 &&
+	    ckey_wire_key(priv, payload, payload, out, &aes) == 0 &&
+	    remappr_crypto_aead_ccm_seal(aes, CKEY_TAG_LEN, nonce, sizeof(nonce), &aad, 1U,
+					 ckey, sizeof(ckey), &out[32], sizeof(out) - 32U,
+					 &n) == 0 &&
+	    n == REMAPPR_CLUSTER_KEY_WIRE + CKEY_TAG_LEN) {
+		(void)nb_send_control(p, REMAPPR_PKT_CLUSTER_KEY_SEALED, p->join.short_id,
+				      out, sizeof(out));
+	}
+	remappr_crypto_destroy_key(aes);
+	remappr_crypto_destroy_key(priv);
+}
+
+void nb_ckey_on_sealed(struct nb_port *p, const uint8_t *payload, uint16_t len)
+{
+	psa_key_id_t aes = PSA_KEY_ID_NULL;
+	uint8_t rec[REMAPPR_CLUSTER_KEY_WIRE];
+	static const uint8_t nonce[13];
+	const uint8_t aad = REMAPPR_PKT_CLUSTER_KEY_SEALED;
+	size_t n = 0;
+
+	/* Only the answer to our own pending request, from our parent. */
+	if (len != REMAPPR_CLUSTER_KEY_SEALED_WIRE || p->dir != NB_UPSTREAM ||
+	    ckey_req_priv == PSA_KEY_ID_NULL) {
+		return;
+	}
+	int rc = ckey_wire_key(ckey_req_priv, payload, ckey_req_pub, payload, &aes);
+
+	if (rc == 0) {
+		rc = remappr_crypto_aead_ccm_open(aes, CKEY_TAG_LEN, nonce, sizeof(nonce),
+						  &aad, 1U, &payload[32], len - 32U, rec,
+						  sizeof(rec), &n);
+	}
+	remappr_crypto_destroy_key(aes);
+	if (rc != 0 || n != sizeof(rec)) {
+		LOG_WRN("cluster key from parent did not open (%d)", rc);
+		return;
+	}
+	remappr_crypto_destroy_key(ckey_req_priv); /* one exchange per key pair */
+	ckey_req_priv = PSA_KEY_ID_NULL;
+	ckey_req_sent = false;
+	if (!ckey_held || memcmp(ckey, rec, sizeof(rec)) != 0) {
+		ckey_adopt(rec);
+		LOG_INF("cluster key epoch %u from parent (wired)", sys_get_le32(ckey));
+		ckey_send_down();
+	}
+	remappr_crypto_zeroize(rec, sizeof(rec));
+}
+
+#if defined(CONFIG_ZTEST)
+/* Test only: forget the key in RAM (flash untouched), as on a fresh child. */
+void nb_ckey_test_forget(void)
+{
+	ckey_held = false;
+	memset(ckey, 0, sizeof(ckey));
+}
+#endif

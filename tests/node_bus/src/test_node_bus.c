@@ -1908,6 +1908,7 @@ ZTEST_SUITE(node_bus_elect_mac, NULL, NULL, NULL, NULL, NULL);
 /* Device JSON v2 F7: the device-made cluster key. Drives the internal hooks
  * directly, like the elect_mac suite; port 0 is this suite's UART (unsealed). */
 #include "../../../subsys/remappr/node_bus/node_bus_internal.h"
+#include <remappr/crypto_core.h>
 
 ZTEST(node_bus_key_device, test_mint_and_sealed_only_transfer)
 {
@@ -1954,6 +1955,97 @@ ZTEST(node_bus_key_device, test_mint_and_sealed_only_transfer)
 	zassert_true(nb_cluster_psk_get(&psk));
 	zassert_mem_equal(psk, &rec[4], REMAPPR_CLUSTER_PSK_LEN, "sealed parent key adopted");
 
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
+}
+
+/* The wire key both ends derive (mirrors node_bus_cluster_key.c). */
+static psa_key_id_t ckey_test_aes(psa_key_id_t priv, const uint8_t *peer,
+				  const uint8_t *child_pub, const uint8_t *parent_pub)
+{
+	uint8_t salt[64], k[16];
+	psa_key_id_t aes = PSA_KEY_ID_NULL;
+
+	memcpy(salt, child_pub, 32);
+	memcpy(&salt[32], parent_pub, 32);
+	zassert_ok(remappr_crypto_ecdh_hkdf(priv, peer, salt, sizeof(salt),
+					    "remappr-ckey-wire v1", k, sizeof(k)));
+	zassert_ok(remappr_crypto_import_aes128_ccm(k, 16, &aes));
+	return aes;
+}
+
+ZTEST(node_bus_key_device, test_wired_exchange_both_ways)
+{
+	static const uint8_t nonce[13];
+	const uint8_t aad = REMAPPR_PKT_CLUSTER_KEY_SEALED;
+	struct nb_port *p = &nb_ports[0];
+	const enum nb_direction was_dir = p->dir;
+	const enum remappr_join_state was_join = p->join.state;
+	const enum nb_child_state was_child = p->child;
+	const uint8_t *psk;
+	uint8_t held[REMAPPR_CLUSTER_PSK_LEN];
+	uint8_t pub[32], pl[REMAPPR_CTRL_MAX_PAYLOAD], rec[REMAPPR_CLUSTER_KEY_WIRE];
+	uint16_t len = 0;
+	size_t n = 0;
+	psa_key_id_t priv = PSA_KEY_ID_NULL, aes;
+
+	zassert_ok(remappr_crypto_init());
+	nb_ckey_test_forget(); /* the suite before cleared the MAC key, not ours */
+	nb_ckey_mint_if_none();
+	zassert_true(nb_cluster_psk_get(&psk), "precondition: a key is held");
+	memcpy(held, psk, sizeof(held));
+
+	/* Parent side: a joined child on the wire asks; the reply opens to our key. */
+	p->dir = NB_DOWNSTREAM;
+	p->join.state = REMAPPR_JOIN_READY;
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain */
+	zassert_ok(remappr_crypto_gen_x25519(&priv));
+	zassert_ok(remappr_crypto_export_x25519_public(priv, pub));
+	nb_ckey_on_req(p, pub, sizeof(pub));
+	k_sleep(K_MSEC(20));
+	zassert_true(tx_get_control(REMAPPR_PKT_CLUSTER_KEY_SEALED, pl, &len), "no sealed reply");
+	zassert_equal(len, REMAPPR_CLUSTER_KEY_SEALED_WIRE);
+	aes = ckey_test_aes(priv, pl, pub, pl);
+	zassert_ok(remappr_crypto_aead_ccm_open(aes, 16, nonce, sizeof(nonce), &aad, 1, &pl[32],
+						len - 32U, rec, sizeof(rec), &n));
+	zassert_mem_equal(&rec[4], held, sizeof(held), "the sealed key is ours");
+	remappr_crypto_destroy_key(aes);
+	remappr_crypto_destroy_key(priv);
+
+	/* Child side: keyless, it asks; a reply sealed to its request is adopted,
+	 * a tampered one is not. */
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
+	p->dir = NB_UPSTREAM;
+	p->child = NB_CHILD_READY;
+	nb_ckey_test_forget();
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	nb_ckey_on_parent_alive(p, k_uptime_get_32());
+	k_sleep(K_MSEC(20));
+	zassert_true(tx_get_control(REMAPPR_PKT_CLUSTER_KEY_REQ, pl, &len), "no request");
+	zassert_equal(len, REMAPPR_CLUSTER_KEY_REQ_WIRE);
+	memcpy(pub, pl, 32); /* the child's public key */
+
+	uint8_t reply[REMAPPR_CLUSTER_KEY_SEALED_WIRE];
+
+	memset(rec, 0x33, sizeof(rec));
+	zassert_ok(remappr_crypto_gen_x25519(&priv));
+	zassert_ok(remappr_crypto_export_x25519_public(priv, reply));
+	aes = ckey_test_aes(priv, pub, pub, reply);
+	zassert_ok(remappr_crypto_aead_ccm_seal(aes, 16, nonce, sizeof(nonce), &aad, 1, rec,
+						sizeof(rec), &reply[32], sizeof(reply) - 32U, &n));
+	remappr_crypto_destroy_key(aes);
+	remappr_crypto_destroy_key(priv);
+
+	reply[40] ^= 1U;
+	nb_ckey_on_sealed(p, reply, sizeof(reply));
+	zassert_false(nb_cluster_psk_get(&psk), "a tampered reply is refused");
+	reply[40] ^= 1U;
+	nb_ckey_on_sealed(p, reply, sizeof(reply));
+	zassert_true(nb_cluster_psk_get(&psk), "the sealed reply is adopted");
+	zassert_mem_equal(psk, &rec[4], REMAPPR_CLUSTER_PSK_LEN);
+
+	p->dir = was_dir;
+	p->join.state = was_join;
+	p->child = was_child;
 	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
 }
 
