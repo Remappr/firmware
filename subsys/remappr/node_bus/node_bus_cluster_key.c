@@ -106,7 +106,8 @@ static bool ckey_make(uint32_t epoch)
 
 void nb_ckey_mint_if_none(void)
 {
-	if (!ckey_held && nb_role_is_main()) {
+	/* An app-made key (CLUSTER_KEY_APP) comes from the app, never the RNG. */
+	if (IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE) && !ckey_held && nb_role_is_main()) {
 		(void)ckey_make(1U);
 	}
 }
@@ -133,6 +134,67 @@ bool nb_ckey_rekey(void)
 	}
 	ckey_send_down();
 	return true;
+}
+
+/* ---- an app-made key (CLUSTER_KEY_APP): the config's, offered at load ---- */
+
+static struct k_spinlock offer_lock;
+static uint8_t offer_psk[REMAPPR_CLUSTER_PSK_LEN];
+static bool offer_pending;
+static bool offer_committed;
+
+int remappr_node_bus_offer_cluster_key(const uint8_t psk[REMAPPR_CLUSTER_PSK_LEN],
+				       bool committed)
+{
+	K_SPINLOCK(&offer_lock) {
+		memcpy(offer_psk, psk, sizeof(offer_psk));
+		offer_pending = true;
+		offer_committed = committed;
+	}
+	k_sem_give(&nb_wake);
+	return 0;
+}
+
+void nb_ckey_service_offer(void)
+{
+	uint8_t psk[REMAPPR_CLUSTER_PSK_LEN];
+	bool pending = false, committed = false;
+	const bool main = nb_role_is_main();
+
+	/* Only the coordinator takes its config's key. A boot-time offer waits
+	 * for this node's election to settle (it may become the coordinator
+	 * later); a commit to a node that is not the coordinator is dropped. */
+	K_SPINLOCK(&offer_lock) {
+		pending = offer_pending && (main || offer_committed);
+		committed = offer_committed;
+		memcpy(psk, offer_psk, sizeof(psk));
+		if (pending) {
+			remappr_crypto_zeroize(offer_psk, sizeof(offer_psk));
+			offer_pending = false;
+		}
+	}
+	/* A commit the app just made turns the key when it differs; at boot the
+	 * config only seeds a node with none, so an old coordinator back on the
+	 * bus does not roll a newer key back. */
+	if (pending && main &&
+	    (!ckey_held ||
+	     (committed && memcmp(psk, &ckey[4], REMAPPR_CLUSTER_PSK_LEN) != 0))) {
+		uint8_t rec[REMAPPR_CLUSTER_KEY_WIRE];
+
+		sys_put_le32(ckey_held ? sys_get_le32(ckey) + 1U : 1U, rec);
+		memcpy(&rec[4], psk, REMAPPR_CLUSTER_PSK_LEN);
+		ckey_adopt(rec);
+		remappr_crypto_zeroize(rec, sizeof(rec));
+		LOG_INF("cluster key from the app (epoch %u)", sys_get_le32(ckey));
+		ckey_send_down();
+		nb_roster_publish(); /* its MAC tells a stale wired member to ask */
+	}
+	remappr_crypto_zeroize(psk, sizeof(psk));
+}
+
+bool nb_ckey_held(void)
+{
+	return ckey_held;
 }
 
 void nb_ckey_mark_stale(void)

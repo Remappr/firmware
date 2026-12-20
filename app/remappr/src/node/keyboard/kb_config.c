@@ -467,7 +467,7 @@ static void kb_apply_role(const uint8_t *buf, size_t len)
  * the key (unauthenticated cluster); remappr_node_bus_set_cluster_psk() stubs to
  * -ENOTSUP unless election is compiled in, so this is a no-op on a non-election
  * build. */
-static void kb_apply_cluster_psk(const uint8_t *buf, size_t len)
+static void kb_apply_cluster_psk(const uint8_t *buf, size_t len, bool synced)
 {
 	uint8_t psk[REMAPPR_CLUSTER_PSK_LEN];
 	bool present = false;
@@ -478,6 +478,16 @@ static void kb_apply_cluster_psk(const uint8_t *buf, size_t len)
 	if (remappr_config_decode_cluster_psk(buf, len, psk, &present) !=
 	    REMAPPR_CONFIG_OK) {
 		return; /* malformed table: keep any previously provisioned key */
+	}
+	if (IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_APP)) {
+		/* F7 app mode: the coordinator takes its own config's key and hands
+		 * it on; the node bus holds the key, so a config never clears it. A
+		 * synced config carries none (CONFIG_SYNC blanks it). */
+		if (present && !synced) {
+			(void)remappr_node_bus_offer_cluster_key(psk, kb_config_booted);
+		}
+		(void)memset(psk, 0, sizeof(psk));
+		return;
 	}
 	(void)remappr_node_bus_set_cluster_psk(present ? psk : NULL,
 					       present ? sizeof(psk) : 0U);
@@ -937,7 +947,7 @@ void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
  * (the engine is on the built-in keymap when this runs after a failed COMMIT). */
 static void kb_cluster_defaults(void)
 {
-	if (!IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)) {
+	if (!IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_XFER)) {
 		(void)remappr_node_bus_set_cluster_psk(NULL, 0U); /* F7 keeps its own */
 	}
 	kb_link_profile_restore();
@@ -1069,7 +1079,7 @@ static void kb_apply_cluster_tables(const uint8_t *buf, size_t len)
 	if (!kb_config_booted && !synced) {
 		kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */
 	}
-	kb_apply_cluster_psk(buf, len); /* §6 N5b: cluster PSK for election/roster MAC */
+	kb_apply_cluster_psk(buf, len, synced); /* §6 N5b: cluster PSK for election/roster MAC */
 	kb_apply_link_profile(buf, len); /* §8 N6: latency/link profile knobs */
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	if (synced) {

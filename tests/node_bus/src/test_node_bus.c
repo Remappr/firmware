@@ -2349,6 +2349,92 @@ ZTEST(node_bus_key_device, test_removed_forgets_the_key)
 ZTEST_SUITE(node_bus_key_device, NULL, nb_setup, NULL, NULL, NULL);
 #endif /* CONFIG_REMAPPR_CLUSTER_KEY_DEVICE */
 
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_APP)
+/* Device JSON v2 F7 app mode: the app writes the key into the coordinator's
+ * config; the coordinator takes it (a commit turns it, epoch + 1; boot only
+ * seeds) and hands it down its sealed ports. Port 0 is this suite's UART. */
+#include "../../../subsys/remappr/node_bus/node_bus_internal.h"
+#include <zephyr/sys/byteorder.h>
+
+ZTEST(node_bus_key_app, test_config_key_handed_on)
+{
+	struct nb_port *p = &nb_ports[0];
+	const struct remappr_clink_ops *was_link = p->link;
+	const enum nb_direction was_dir = p->dir;
+	static struct remappr_clink_ops sealed;
+	uint8_t a[REMAPPR_CLUSTER_PSK_LEN], b[REMAPPR_CLUSTER_PSK_LEN];
+	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t len = 0;
+	const uint8_t *psk;
+	bool sent;
+
+	memset(a, 0xA1, sizeof(a));
+	memset(b, 0xB2, sizeof(b));
+	for (int i = 0; i < 50 && !remappr_node_bus_is_main(); i++) {
+		k_sleep(K_MSEC(20));
+	}
+	zassert_true(remappr_node_bus_is_main(), "precondition: coordinator");
+
+	/* The device never mints in app mode. */
+	nb_ckey_mint_if_none();
+	zassert_false(nb_ckey_held(), "no key until the app gives one");
+
+	/* Boot seeds a keyless coordinator, epoch 1. */
+	zassert_ok(remappr_node_bus_offer_cluster_key(a, false));
+	k_sleep(K_MSEC(50));
+	zassert_true(nb_cluster_psk_get(&psk));
+	zassert_mem_equal(psk, a, sizeof(a), "the config's key is held");
+
+	/* A later boot with another key does not roll it (old coordinator). */
+	zassert_ok(remappr_node_bus_offer_cluster_key(b, false));
+	k_sleep(K_MSEC(50));
+	zassert_true(nb_cluster_psk_get(&psk));
+	zassert_mem_equal(psk, a, sizeof(a), "boot does not turn a held key");
+
+	/* A commit of the same key changes nothing; a new key turns it and goes
+	 * down the sealed port with epoch 2 (thread held: no live peer here). */
+	k_sleep(K_MSEC(50));
+	for (int i = 0; i < 8; i++) {
+		(void)tx_has_control(REMAPPR_PKT_NONE);
+	}
+	sealed = *was_link;
+	sealed.sealed = true;
+	k_sched_lock();
+	p->link = &sealed;
+	p->dir = NB_DOWNSTREAM;
+	p->join.state = REMAPPR_JOIN_READY;
+	(void)remappr_node_bus_offer_cluster_key(a, true);
+	nb_ckey_service_offer();
+	p->link = was_link;
+	p->dir = was_dir;
+	k_sched_unlock();
+	k_sleep(K_MSEC(20));
+	const bool same_sent = tx_has_control(REMAPPR_PKT_CLUSTER_KEY);
+
+	k_sched_lock();
+	p->link = &sealed;
+	p->dir = NB_DOWNSTREAM;
+	p->join.state = REMAPPR_JOIN_READY;
+	(void)remappr_node_bus_offer_cluster_key(b, true);
+	nb_ckey_service_offer();
+	p->link = was_link;
+	p->dir = was_dir;
+	k_sched_unlock();
+	k_sleep(K_MSEC(20));
+	sent = tx_get_control(REMAPPR_PKT_CLUSTER_KEY, pl, &len);
+
+	zassert_false(same_sent, "the same key is not a turn");
+	zassert_true(sent, "the new key goes down the sealed port");
+	zassert_equal(sys_get_le32(pl), 2U, "epoch + 1");
+	zassert_mem_equal(&pl[4], b, sizeof(b));
+	zassert_true(nb_cluster_psk_get(&psk));
+	zassert_mem_equal(psk, b, sizeof(b), "and held");
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
+}
+
+ZTEST_SUITE(node_bus_key_app, NULL, nb_setup, NULL, NULL, NULL);
+#endif /* CONFIG_REMAPPR_CLUSTER_KEY_APP */
+
 /* ---- §5.8 cluster power ---------------------------------------------------- */
 
 /* The child's claimed side, sent as a side tail when it advertises SIDE_STATUS. */

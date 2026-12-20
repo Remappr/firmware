@@ -186,3 +186,26 @@ tests:
       - CONFIG_PSA_WANT_ALG_HMAC=y
       - CONFIG_PSA_WANT_ALG_SHA_256=y
       - CONFIG_ENTROPY_GENERATOR=y
+  remappr.node_bus.cluster_key_app:
+    # Device JSON v2 F7 app mode: the app's key from the coordinator's config, handed on.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=y
+      - CONFIG_REMAPPR_NODE_BUS_ELECTION=y
+      - CONFIG_REMAPPR_NODE_BUS_ELECT_MAC=y
+      - CONFIG_REMAPPR_NODE_BUS_ROSTER=y
+      - CONFIG_REMAPPR_CLUSTER_KEY_APP=y
+      - CONFIG_SETTINGS=y
+      - CONFIG_SETTINGS_NVS=y
+      - CONFIG_NVS=y
+      - CONFIG_FLASH=y
+      - CONFIG_FLASH_MAP=y
+      - CONFIG_FLASH_SIMULATOR=y
+      - CONFIG_REMAPPR_NODE_BUS_CANDIDACY_STABLE_MS=50
+      - CONFIG_REMAPPR_NODE_BUS_T_ELECT_MS=50
+      - CONFIG_REMAPPR_NODE_BUS_ELECT_HEARTBEAT_MS=50
+      - CONFIG_MBEDTLS=y
+      - CONFIG_MBEDTLS_PSA_CRYPTO_C=y
+      - CONFIG_PSA_WANT_ALG_HMAC=y
+      - CONFIG_PSA_WANT_ALG_SHA_256=y
+      - CONFIG_ENTROPY_GENERATOR=y
