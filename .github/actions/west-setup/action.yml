@@ -50,7 +50,11 @@ runs:
     - name: Install Zephyr SDK (arm only)
       if: inputs.sdk == 'true' && steps.sdk-cache.outputs.cache-hit != 'true'
       shell: bash
-      run: west sdk install -t arm-zephyr-eabi -b ~/zephyr-sdk
+      # The release list comes from the GitHub API: unauthenticated, the shared
+      # runner addresses hit its rate limit (403). The job's own token lifts it.
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: west sdk install -t arm-zephyr-eabi -b ~/zephyr-sdk --personal-access-token "$GH_TOKEN"
 
     - name: Register SDK cmake package
       if: inputs.sdk == 'true' && steps.sdk-cache.outputs.cache-hit == 'true'
