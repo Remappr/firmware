@@ -1193,12 +1193,19 @@ faces the coordinator (the one the winning beacon arrives on) and keeps fixed
 directions until then. Later parts add `spi` and `attention-gpios` (part 3)
 and `i2c` (part 4).
 
+**SPI (part 3) is parked.** A first SPI transport was written (local branch
+`feat/d4-spi`, 2026-11-22) but never tested on hardware and never merged; dev has
+since reworked the link vtable and the port binding for the ESB and BLE peers.
+When SPI is picked up again, write it from the beginning against the current
+vtable and binding instead of rebasing that branch, and prove it on the bench
+(two boards wired over SPI) before it merges. I2C (part 4) waits for it.
+
 ### 8.3 Transports, in build order
 
 | # | Transport | Notes |
 | --- | --- | --- |
 | 1 | UART/USART | Today's node-bus, behind the vtable. HW-proven. |
-| 2 | SPI | Controller role from side or strap (the left half drives by default); target raises `attention-gpios` when it has a frame. |
+| 2 | SPI | **Parked:** to be rewritten from scratch and bench-tested (see §8.2). Controller role from side or strap (the left half drives by default); target raises `attention-gpios` when it has a frame. |
 | 3 | I2C | As SPI; controller polls on attention; lower rate, suits numpads and small members. |
 | 4 | ESB peer | Half ↔ half 2.4 GHz. **No dongle:** the host-linked half acts as a mini-hub for the other (it runs the hub pairing and a keyboard slot). **With a dongle:** both halves share the dongle's keyboard ticks (§6 row 5). Encrypted and bonded like a dongle link: the same `lib/radio_crypto` session, including the counter resync across lost frames (#179). |
 | 5 | BLE peer | nRF: multi-role (peripheral to the host, central or peripheral to the other half). STM32 + coprocessor: only via `hci_spi`, which excludes ESB on that coprocessor (`snippets/remappr-radio-spi/snippet.yml:8-9`: the coprocessor runs one personality at a time). Ruling Q4: built after the ESB peer, **off by default** (`CONFIG_REMAPPR_CLUSTER_BLE_PEER`), and the app enables it per cluster with a "≥ 7.5 ms, not for gaming" label. It has its own budget (§11.1) instead of the < 5 ms radio one. Design: §8.5. |
