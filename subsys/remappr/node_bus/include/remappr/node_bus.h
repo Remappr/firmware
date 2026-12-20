@@ -410,6 +410,29 @@ int remappr_node_bus_request_rehello(void);
  * @return 0, -EPERM when this node is not the coordinator, or -ENOTSUP without
  * CONFIG_REMAPPR_CLUSTER_KEY_DEVICE.
  */
+/** CLUSTER.FORGET's short-id for "the peer link's member", linked or not. */
+#define REMAPPR_NODE_BUS_FORGET_PEER 0xFFFFU
+
+/**
+ * Remove member @p short_id (CLUSTER.FORGET, F7), coordinator only. When it is
+ * a direct child on a sealed (peer) port it is told (CLUSTER_REMOVED); after a
+ * short grace the peer bond is dropped (remappr_peer_forget) and, with a
+ * device-made key, the cluster is re-keyed. The node_bus thread does it.
+ * REMAPPR_NODE_BUS_FORGET_PEER forgets the peer link's member, linked or not.
+ * @return 0, -EPERM (not the coordinator), -EINVAL (no such member), -EBUSY
+ * (online but not a direct peer: unplug a wired member first; or a forget is
+ * still running), -ENOTSUP (no peer link in this image).
+ */
+#if defined(CONFIG_REMAPPR_NODE_BUS_FORGET)
+int remappr_node_bus_forget_member(uint16_t short_id);
+#else
+static inline int remappr_node_bus_forget_member(uint16_t short_id)
+{
+	(void)short_id;
+	return -ENOTSUP;
+}
+#endif
+
 #if defined(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
 int remappr_node_bus_request_rekey(void);
 #else

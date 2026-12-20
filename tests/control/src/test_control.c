@@ -3806,6 +3806,59 @@ ZTEST(control, test_cluster_rekey_verb)
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE);
 }
 
+/* F7 FORGET: only an image with a peer link offers it; u16 short-id. */
+static int cl_forgets;
+static uint16_t cl_forget_id;
+
+static int fake_cl_forget(void *user, uint16_t short_id)
+{
+	ARG_UNUSED(user);
+	cl_forgets++;
+	cl_forget_id = short_id;
+	return cl_ret;
+}
+
+static const struct remappr_control_cluster_ops fake_cluster_forget_ops = {
+	.info = fake_cl_info,
+	.members = fake_cl_members,
+	.set_id = fake_cl_set_id,
+	.set_side = fake_cl_set_side,
+	.split = fake_cl_split,
+	.forget = fake_cl_forget,
+};
+
+ZTEST(control, test_cluster_forget_verb)
+{
+	const uint8_t sid[2] = {0x21, 0x00};
+	uint8_t resp[400];
+
+	setup_cluster();
+	zassert_false(manifest_has(uni_data(resp), manifest(resp, sizeof(resp)),
+				   REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_FORGET),
+		      "no peer link, no verb");
+	req_uch(REMAPPR_NS_CLUSTER, 0x67, REMAPPR_CLUSTER_FORGET, sid, 2, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+
+	remappr_control_set_cluster_ops(&ctrl, &fake_cluster_forget_ops, NULL);
+	zassert_true(manifest_has(uni_data(resp), manifest(resp, sizeof(resp)),
+				  REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_FORGET));
+	cl_ret = 0;
+	cl_forgets = 0;
+	req_uch(REMAPPR_NS_CLUSTER, 0x68, REMAPPR_CLUSTER_FORGET, sid, 1, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "u16 short-id");
+	req_uch(REMAPPR_NS_CLUSTER, 0x69, REMAPPR_CLUSTER_FORGET, sid, 2, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(cl_forgets, 1);
+	zassert_equal(cl_forget_id, 0x0021);
+	cl_ret = -EBUSY; /* a wired member still online */
+	req_uch(REMAPPR_NS_CLUSTER, 0x6A, REMAPPR_CLUSTER_FORGET, sid, 2, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE);
+	cl_ret = -EINVAL; /* no such member */
+	req_uch(REMAPPR_NS_CLUSTER, 0x6B, REMAPPR_CLUSTER_FORGET, sid, 2, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG);
+	cl_ret = 0;
+}
+
 ZTEST(control, test_cluster_identity_verbs)
 {
 	const uint8_t id[8] = {0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01};

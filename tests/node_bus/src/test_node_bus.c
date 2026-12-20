@@ -2220,6 +2220,131 @@ ZTEST(node_bus_key_device, test_stale_member_asks_again)
 	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
 }
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FORGET)
+/* No peer link in this suite: count the bond drops instead. */
+static int peer_forgets;
+
+int remappr_peer_forget(void)
+{
+	peer_forgets++;
+	return 0;
+}
+
+/* CLUSTER.FORGET (F7, rulings F-a..F-i): a sealed direct member is told, its
+ * bond dropped after the grace, and the key turned; a wired member is refused;
+ * an unknown id is refused; the peer id works with no peer linked. */
+ZTEST(node_bus_key_device, test_forget_member)
+{
+	struct nb_port *p = &nb_ports[0];
+	const struct remappr_clink_ops *was_link = p->link;
+	const enum nb_direction was_dir = p->dir;
+	const uint16_t was_sid = p->join.short_id;
+	static struct remappr_clink_ops sealed;
+	const uint8_t *psk;
+	uint8_t first[REMAPPR_CLUSTER_PSK_LEN];
+	const uint32_t t0 = k_uptime_get_32();
+	int busy_again, wired, before_grace, after_grace;
+	bool told;
+
+	/* First in the suite (by name): let the uncontested election finish. */
+	for (int i = 0; i < 50 && !remappr_node_bus_is_main(); i++) {
+		k_sleep(K_MSEC(20));
+	}
+	zassert_true(remappr_node_bus_is_main(), "precondition: coordinator");
+	nb_ckey_test_forget();
+	nb_ckey_mint_if_none();
+	zassert_true(nb_cluster_psk_get(&psk));
+	memcpy(first, psk, sizeof(first));
+	zassert_equal(remappr_node_bus_forget_member(0x77), -EINVAL, "no such member");
+
+	k_sleep(K_MSEC(50));
+	for (int i = 0; i < 8; i++) {
+		(void)tx_has_control(REMAPPR_PKT_NONE); /* drain earlier floods */
+	}
+	sealed = *was_link;
+	sealed.sealed = true;
+	peer_forgets = 0;
+	/* Port 0 as a joined child, the node_bus thread held (see above). */
+	k_sched_lock();
+	p->dir = NB_DOWNSTREAM;
+	p->join.state = REMAPPR_JOIN_READY;
+	p->join.short_id = 0x21;
+	p->sid_owned[0x21 / 32U] |= BIT(0x21 % 32U);
+	wired = remappr_node_bus_forget_member(0x21); /* cleartext UART: unplug first */
+	p->link = &sealed;
+	zassert_ok(remappr_node_bus_forget_member(0x21));
+	busy_again = remappr_node_bus_forget_member(0x21);
+	nb_forget_service(t0);          /* tells the member */
+	nb_forget_service(t0 + 100U);   /* still in the grace */
+	before_grace = peer_forgets;
+	nb_forget_service(t0 + 300U);   /* drops the bond, re-keys */
+	after_grace = peer_forgets;
+	p->sid_owned[0x21 / 32U] &= ~BIT(0x21 % 32U);
+	p->join.short_id = was_sid;
+	p->link = was_link;
+	p->dir = was_dir;
+	k_sched_unlock();
+	k_sleep(K_MSEC(20));
+	told = tx_has_control(REMAPPR_PKT_CLUSTER_REMOVED);
+
+	zassert_equal(wired, -EBUSY, "a wired member online is refused (F-a)");
+	zassert_equal(busy_again, -EBUSY, "one forget at a time");
+	zassert_true(told, "the member is told (F-b)");
+	zassert_equal(before_grace, 0, "the bond waits out the grace");
+	zassert_equal(after_grace, 1, "then the bond is dropped");
+	zassert_true(nb_cluster_psk_get(&psk));
+	zassert_true(memcmp(psk, first, sizeof(first)) != 0, "and the key turned (F-d)");
+
+	/* The peer id with no peer linked (F-g2): dropped at once by the thread. */
+	memcpy(first, psk, sizeof(first));
+	zassert_ok(remappr_node_bus_forget_member(REMAPPR_NODE_BUS_FORGET_PEER));
+	k_sleep(K_MSEC(100));
+	zassert_equal(peer_forgets, 2, "the offline peer's bond is dropped");
+	zassert_true(nb_cluster_psk_get(&psk));
+	zassert_true(memcmp(psk, first, sizeof(first)) != 0, "and the key turned");
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
+	nb_ckey_test_forget(); /* the next test mints afresh */
+}
+
+/* The member's side: CLUSTER_REMOVED from a sealed parent forgets the cluster
+ * key; a cleartext one is ignored (F-f). */
+ZTEST(node_bus_key_device, test_removed_forgets_the_key)
+{
+	struct nb_port *p = &nb_ports[0];
+	const struct remappr_clink_ops *was_link = p->link;
+	const enum nb_direction was_dir = p->dir;
+	static struct remappr_clink_ops sealed;
+	const uint8_t *psk;
+	uint8_t stored[REMAPPR_CLUSTER_KEY_WIRE] = {0};
+
+	nb_ckey_test_forget();
+	nb_ckey_mint_if_none();
+	zassert_true(nb_cluster_psk_get(&psk));
+	sealed = *was_link;
+	sealed.sealed = true;
+
+	k_sched_lock();
+	p->dir = NB_UPSTREAM;
+	nb_forget_on_removed(p, 0U); /* cleartext: ignored */
+	const bool kept = nb_cluster_psk_get(&psk);
+
+	p->link = &sealed;
+	nb_forget_on_removed(p, 1U); /* malformed: ignored */
+	const bool kept_short = nb_cluster_psk_get(&psk);
+
+	nb_forget_on_removed(p, 0U);
+	p->link = was_link;
+	p->dir = was_dir;
+	k_sched_unlock();
+
+	zassert_true(kept, "a cleartext parent cannot remove us");
+	zassert_true(kept_short);
+	zassert_false(nb_cluster_psk_get(&psk), "the key is gone");
+	zassert_ok(settings_load_subtree_direct("remappr/cluster/key", ckey_stored_cb, stored));
+	zassert_equal(sys_get_le32(stored), 0U, "and not stored");
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_FORGET */
+
 /* Named to run after the election suites, which watch the first campaign. */
 ZTEST_SUITE(node_bus_key_device, NULL, nb_setup, NULL, NULL, NULL);
 #endif /* CONFIG_REMAPPR_CLUSTER_KEY_DEVICE */

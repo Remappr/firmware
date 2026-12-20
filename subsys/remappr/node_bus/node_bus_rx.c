@@ -734,6 +734,11 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			nb_ckey_on_sealed(p, payload, h->len);
 			return;
 #endif
+#if NB_FORGET
+		case REMAPPR_PKT_CLUSTER_REMOVED:
+			nb_forget_on_removed(p, h->len); /* never forwarded */
+			return;
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
 		case REMAPPR_PKT_BAUD_SWITCH_REQ:
 			nb_baud_on_req(p, payload, h->len);

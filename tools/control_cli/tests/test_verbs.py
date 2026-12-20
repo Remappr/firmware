@@ -287,6 +287,11 @@ def test_cluster_identity_verbs_send_bytes(node, link, capsys):
     node.handlers[(NS_CLUSTER, 0x0A)] = lambda a, t: (got.__setitem__(0x0A, a), (OK, b""))[1]
     cc.cmd_cluster_rekey(link)
     assert got[0x0A] == b"", "REKEY takes no args"
+    node.handlers[(NS_CLUSTER, 0x0B)] = lambda a, t: (got.__setitem__(0x0B, a), (OK, b""))[1]
+    cc.cmd_cluster_forget(link, 0x21)
+    assert got[0x0B] == bytes([0x21, 0x00]), "FORGET carries u16 short-id LE"
+    cc.cmd_cluster_forget(link, 0xFFFF)
+    assert got[0x0B] == bytes([0xFF, 0xFF]), "0xFFFF = the peer link's member"
 
 
 def test_via_member_nests_and_unwraps(node, link, capsys):

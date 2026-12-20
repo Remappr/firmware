@@ -23,6 +23,15 @@ extern "C" {
  */
 int remappr_peer_pair(uint8_t seconds);
 
+/**
+ * Forget the peer this half is bonded to (CLUSTER.FORGET, F7): the bond is
+ * deleted and the link drops; the peer must pair again to come back. Only the
+ * coordinator's side (the ESB mini-hub, the BLE central) forgets.
+ * @return 0 (also when no peer is bonded), -EPERM on the member's side, or a
+ * negative errno.
+ */
+int remappr_peer_forget(void);
+
 #ifdef __cplusplus
 }
 #endif

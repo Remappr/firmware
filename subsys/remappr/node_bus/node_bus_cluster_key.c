@@ -276,6 +276,21 @@ void nb_ckey_on_sealed(struct nb_port *p, const uint8_t *payload, uint16_t len)
 	remappr_crypto_zeroize(rec, sizeof(rec));
 }
 
+void nb_ckey_forget(void)
+{
+	remappr_crypto_destroy_key(ckey_req_priv);
+	ckey_req_priv = PSA_KEY_ID_NULL;
+	ckey_req_sent = false;
+	ckey_held = false;
+	ckey_stale = false;
+	remappr_crypto_zeroize(ckey, sizeof(ckey));
+	int rc = settings_delete(CKEY_SETTINGS);
+
+	if (rc != 0 && rc != -ENOENT) {
+		LOG_WRN("cluster key not deleted (%d)", rc);
+	}
+}
+
 #if defined(CONFIG_ZTEST)
 /* Test only: forget the key in RAM (flash untouched), as on a fresh child. */
 void nb_ckey_test_forget(void)

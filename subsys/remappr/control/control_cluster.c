@@ -220,6 +220,23 @@ static uint8_t h_rekey(struct remappr_control *c, const uint8_t *arg, uint16_t a
 	return status_of(c->cluster_ops->rekey(c->cluster_user));
 }
 
+static uint8_t h_forget(struct remappr_control *c, const uint8_t *arg, uint16_t arg_len,
+			uint8_t *data, size_t dcap, uint16_t *dlen)
+{
+	ARG_UNUSED(data);
+	ARG_UNUSED(dcap);
+	ARG_UNUSED(dlen);
+	if (c->cluster_ops->forget == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len < 2U) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	/* -EBUSY (a wired or deeper member still online) and -EPERM (not the
+	 * coordinator) both answer ERR_STATE. */
+	return status_of(c->cluster_ops->forget(c->cluster_user, rd_u16(&arg[0])));
+}
+
 static const struct {
 	uint8_t (*fn)(struct remappr_control *c, const uint8_t *arg, uint16_t arg_len,
 		      uint8_t *data, size_t dcap, uint16_t *dlen);
@@ -238,6 +255,7 @@ static const struct {
 	[REMAPPR_CLUSTER_PEER_PAIR] = {h_peer_pair, true},
 #endif
 	[REMAPPR_CLUSTER_REKEY] = {h_rekey, true},
+	[REMAPPR_CLUSTER_FORGET] = {h_forget, true},
 };
 
 static uint8_t run_verb(struct remappr_control *c, uint8_t cmd, const uint8_t *arg,
