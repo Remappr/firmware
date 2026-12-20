@@ -68,6 +68,7 @@ enum remappr_cluster_verb {
 #define REMAPPR_CLUSTER_FLAG_KEY_HELD 0x10U /* this node holds a cluster key (F7) */
 #define REMAPPR_CLUSTER_FLAG_KEY_APP  0x20U /* the app makes the key (CLUSTER_KEY_APP):
 					     * it writes one to the coordinator */
+#define REMAPPR_CLUSTER_FLAG_COORDINATOR 0x40U /* this node is the coordinator now */
 
 /** GET_MEMBERS request: u8 start. Reply: u8 total, u8 count, then count member
  *  records of REMAPPR_CLUSTER_MEMBER_LEN bytes: u16 short_id, u8 uid[8],

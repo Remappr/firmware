@@ -899,7 +899,8 @@ static void op_info(void *user, struct remappr_cluster_info *out)
 			 (remappr_node_bus_cluster_psk_present() ? REMAPPR_CLUSTER_FLAG_KEY_HELD
 								  : 0U) |
 			 (IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_APP) ? REMAPPR_CLUSTER_FLAG_KEY_APP
-								     : 0U),
+								     : 0U) |
+			 (remappr_node_bus_is_main() ? REMAPPR_CLUSTER_FLAG_COORDINATOR : 0U),
 		.my_side_source = me.side_source,
 	};
 }
