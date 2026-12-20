@@ -93,7 +93,14 @@ enum remappr_pkt_type {
 	 *  target in its header; a peer without REMAPPR_NODE_CAP_RUCP_RELAY
 	 *  floods it on and never answers. */
 	REMAPPR_PKT_RUCP_RELAY          = 0x23,
+	/** Device JSON v2 F7: the cluster key a coordinator made, parent → child,
+	 *  sent only on a sealed (encrypted) link and never forwarded. Payload:
+	 *  u32 epoch, u8 key[16] (REMAPPR_CLUSTER_KEY_WIRE). */
+	REMAPPR_PKT_CLUSTER_KEY         = 0x24,
 };
+
+/** REMAPPR_PKT_CLUSTER_KEY payload length: u32 epoch + 16-byte key. */
+#define REMAPPR_CLUSTER_KEY_WIRE 20U
 
 /** INPUT_EVENT kind — the 4-bit type field packed into record byte 0. Distinct
  *  from enum remappr_pkt_type (which selects CONTROL frames). */

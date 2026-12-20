@@ -719,6 +719,11 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			}
 			return;
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_KEY_DEVICE)
+		case REMAPPR_PKT_CLUSTER_KEY:
+			nb_ckey_on_xfer(p, payload, h->len); /* never forwarded */
+			return;
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
 		case REMAPPR_PKT_BAUD_SWITCH_REQ:
 			nb_baud_on_req(p, payload, h->len);
