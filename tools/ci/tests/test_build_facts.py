@@ -43,3 +43,49 @@ def test_snippets_match_the_tree():
     root = os.path.join(FW, "snippets")
     assert facts["snippets"] == sorted(
         d for d in os.listdir(root) if os.path.isfile(os.path.join(root, d, "snippet.yml")))
+
+
+def kconfig_files():
+    for top in ("app", "lib", "subsys", "drivers"):
+        for root, _dirs, files in os.walk(os.path.join(FW, top)):
+            for name in files:
+                if name.startswith("Kconfig"):
+                    yield os.path.join(root, name)
+
+
+def symbol_block(sym):
+    """The body of `config SYM` with a prompt (the one that sets default and range)."""
+    for path in kconfig_files():
+        with open(path) as f:
+            text = f.read()
+        for block in re.findall(rf"^config {sym}\n(.*?)(?=^\S)", text + "\n#", re.M | re.S):
+            if re.search(r"^\s+(int|bool) \"", block, re.M):
+                return block
+    raise AssertionError(f"{sym}: no Kconfig definition with a prompt")
+
+
+def test_capacities_match_kconfig():
+    """board-gen raises a pool past its default, never past its range
+    (client buildGates.ts, device JSON v2 phase 2)."""
+    with open(os.path.join(FW, "app/remappr/build-facts.json")) as f:
+        facts = json.load(f)
+    for sym, cap in facts["capacities"].items():
+        block = symbol_block(sym)
+        defaults = re.findall(r"^\s+default (\d+)$", block, re.M)
+        ranges = re.findall(r"^\s+range (\d+) (\d+)$", block, re.M)
+        assert defaults == [str(cap["default"])], f"{sym}: Kconfig default {defaults}, build-facts {cap['default']}"
+        assert len(ranges) == 1 and int(ranges[0][1]) == cap["max"], f"{sym}: Kconfig range {ranges}, build-facts max {cap['max']}"
+
+
+def test_preset_behaviors_match_the_standard_engine():
+    """The behaviors a mouse or joystick's standard engine builds: board-gen
+    names only the others a config uses."""
+    with open(os.path.join(FW, "app/remappr/build-facts.json")) as f:
+        facts = json.load(f)
+    with open(os.path.join(FW, "app/remappr/src/node/engine/Kconfig")) as f:
+        text = f.read()
+    block = re.search(r"^if REMAPPR_NODE_ENGINE_STANDARD\n(.*?)^endif", text, re.M | re.S).group(1)
+    every = re.findall(r"^config (REMAPPR_BH_\w+)\n\tdefault y$", block, re.M)
+    mouse = re.findall(r"^config (REMAPPR_BH_\w+)\n\tdefault y if REMAPPR_NODE_MOUSE$", block, re.M)
+    assert facts["presetBehaviors"]["joystick"] == sorted(every)
+    assert facts["presetBehaviors"]["mouse"] == sorted(every + mouse)
