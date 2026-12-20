@@ -50,6 +50,25 @@ void rgb_apply_blob(const uint8_t *blob, size_t len)
 			rgb_map.num_layers, rgb_map.num_positions);
 	}
 	/* else: no per-key table (or decode failed) — stay on effects. */
+
+	/* TBL_LIGHTING: each target's boot state (device JSON v2 F6). A target
+	 * with no zone on this board is dropped by the LED service. */
+	struct remappr_lighting_default ld[REMAPPR_LIGHT_TARGET_LAST + 1];
+	uint8_t n = 0U;
+
+	if (remappr_config_decode_lighting(blob, len, ld, ARRAY_SIZE(ld), &n) !=
+	    REMAPPR_CONFIG_OK) {
+		LOG_WRN("Lighting defaults not applied (bad TBL_LIGHTING)");
+		return;
+	}
+	for (uint8_t i = 0; i < n; i++) {
+		const struct remappr_rgb_sync s = {
+			.effect = ld[i].effect, .hue = ld[i].hue, .sat = ld[i].sat,
+			.val = ld[i].val, .speed = ld[i].speed,
+		};
+
+		(void)remappr_rgb_led_set_target(ld[i].target, &s);
+	}
 }
 
 /* Apply whatever per-key map the currently-active stored blob carries. */

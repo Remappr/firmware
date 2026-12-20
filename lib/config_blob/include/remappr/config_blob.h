@@ -85,6 +85,8 @@ enum remappr_table_id {
 	REMAPPR_TBL_DISPLAY = 31, /* what each display shows (display part design §3) */
 	REMAPPR_TBL_SLIDER = 32, /* what each slider does, per layer (slider part design §4b) */
 	REMAPPR_TBL_ALT_REPEAT = 33, /* v1: u16 count followed by count pairs of u8 usages */
+	/* 34 is the client definition directory (REMAPPR_TLIM_TBL_DEF_DIR). */
+	REMAPPR_TBL_LIGHTING = 35, /* boot lighting state per target (device JSON v2 F6) */
 };
 
 /*
@@ -374,6 +376,45 @@ enum remappr_rgb_blob_mode {
 int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
 			      struct remappr_rgb *colors, uint32_t colors_cap,
 			      struct remappr_rgb_keymap *out_map);
+
+/*
+ * TBL_LIGHTING v1 wire layout: the lighting state each target starts in, after
+ * boot and after every COMMIT (device JSON v2 F6, `lighting.underglow` /
+ * `lighting.backlight`). OPTIONAL: an absent table leaves the effects as the
+ * firmware starts them.
+ *
+ *   u8 count
+ *   repeat count (6 bytes each):
+ *     u8 target  ; enum remappr_lighting_target (underglow 0, backlight 1, ...)
+ *     u8 effect  ; enum remappr_rgb_effect (off, solid, breathing, rainbow,
+ *                ; cycle, gradient)
+ *     u8 hue, u8 sat, u8 val, u8 speed
+ *
+ * An entry with a target or effect this firmware does not know is skipped, not
+ * refused, so a newer compiler's table still sets what this firmware can show.
+ */
+#define REMAPPR_LIGHTING_ENTRY_LEN 6U
+
+/** One decoded TBL_LIGHTING entry. */
+struct remappr_lighting_default {
+	uint8_t target; /* enum remappr_lighting_target */
+	uint8_t effect; /* enum remappr_rgb_effect */
+	uint8_t hue;
+	uint8_t sat;
+	uint8_t val;
+	uint8_t speed;
+};
+
+/**
+ * Decode the optional TBL_LIGHTING table into @p out (up to @p cap known
+ * entries; unknown targets / effects are skipped). @p count gets the number
+ * written; 0 when the table is absent.
+ *
+ * @return REMAPPR_CONFIG_OK, or ERR_TABLE_VER / ERR_TABLE_FRAME.
+ */
+int remappr_config_decode_lighting(const uint8_t *buf, size_t len,
+				   struct remappr_lighting_default *out, uint8_t cap,
+				   uint8_t *count);
 
 /* ---- mouse / pointer config decode (§15 pointer, §4b) ------------------- */
 
