@@ -50,7 +50,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     concurrency:
-      group: remappr-build-${{ github.workflow }}-${{ github.ref }}-${{ inputs.path }}-${{ inputs.release }}
+      group: remappr-build-${{ github.workflow }}-${{ github.ref }}-${{ inputs.path }}-${{ inputs.release }}-${{ inputs.firmware_ref }}
       cancel-in-progress: true
     env:
       MODE: ${{ inputs.mode }}
@@ -186,7 +186,9 @@ jobs:
                   board_gen: (if $bg_ref == "" then null else {ref: $bg_ref} end),
                   source: {repo: $repo, sha: $sha}, date: $date}' > dist/build-info.json
           (cd dist && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS)
-          echo "name=firmware-$device-$version$([ "$MODE" = bundle ] && echo -bundle)$([ "$RELEASE" = true ] && echo -release)" >> "$GITHUB_OUTPUT"
+          # A repo may build one device against several firmware refs in one run: non-main refs get their own name.
+          ref=${FW_REF//\//-}
+          echo "name=firmware-$device-$version$([ "$MODE" = bundle ] && echo -bundle)$([ "$RELEASE" = true ] && echo -release)$([ "$FW_REF" != main ] && echo "-fw-$ref")" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:

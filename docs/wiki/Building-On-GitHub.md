@@ -71,6 +71,24 @@ To build another firmware version, change both:
       firmware_ref: v1.2.0
 ```
 
+To build against two firmware versions in one run (say `main` and `dev`), call
+the workflow from two jobs, each with its own `@ref` and `firmware_ref`:
+
+```yaml
+jobs:
+  build:
+    uses: Remappr/firmware/.github/workflows/build-user-config.yml@main
+    with:
+      mode: json
+      path: device.json
+  build-dev:
+    uses: Remappr/firmware/.github/workflows/build-user-config.yml@dev
+    with:
+      mode: json
+      path: device.json
+      firmware_ref: dev
+```
+
 ## What a run does
 
 1. Checks `mode` against `path`. A folder given for `json`, or a file for
@@ -93,7 +111,8 @@ same branch cancels the run still going.
 
 ## The zip
 
-The artifact is named `firmware-<device>-<firmware version>`:
+The artifact is named `firmware-<device>-<firmware version>`, plus
+`-fw-<ref>` when `firmware_ref` is not `main` (a `/` in the ref becomes `-`):
 
 | File | Use |
 |---|---|
