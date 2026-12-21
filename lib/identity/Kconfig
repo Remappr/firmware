@@ -16,8 +16,9 @@ config REMAPPR_IDENTITY
 config REMAPPR_IDENTITY_NODES
 	int "Nodes the identity block lists"
 	depends on REMAPPR_IDENTITY
-	default 14 if REMAPPR_DONGLE_HUB && REMAPPR_CONTROL_USB
+	# First: a node with an ESB peer link has the hub core too, as its mini-hub.
 	default 4 if REMAPPR_CLUSTER
+	default 14 if REMAPPR_DONGLE_HUB && REMAPPR_CONTROL_USB
 	default 0
 	range 0 16
 	help
