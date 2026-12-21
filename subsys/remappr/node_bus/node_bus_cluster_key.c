@@ -8,8 +8,10 @@
  * passes it on to its own sealed children. The key never reaches a config blob,
  * a host read or a cleartext wire.
  *
- * On a cleartext port (USART, part 3) a node asks for it when a coordinator's
- * beacon carries a MAC it cannot check (keyless, or another key): CLUSTER_KEY_
+ * On any port (part 3) a node asks for it when a coordinator's beacon carries a
+ * MAC it cannot check (keyless, or another key). A cleartext port (USART) has
+ * no other way; a sealed one needs it when the push above was missed (the peer
+ * was off, or had not joined yet) and both halves lead: CLUSTER_KEY_
  * REQ carries a fresh X25519 public key; the neighbour answers CLUSTER_KEY_SEALED
  * with its own fresh public key and the key sealed (AES-128-CCM, 16-byte tag)
  * under HKDF(ECDH). Both key pairs live for one exchange, so the nonce is fixed.
@@ -18,8 +20,8 @@
  * sit in the middle: trust on first use, like radio pairing (F7-Q4).
  *
  * Removing a member (F7-Q7, remappr_node_bus_request_rekey) makes a new key,
- * epoch + 1. Sealed children get it at once; a wired child sees the next beacon
- * fail its MAC and asks as above, holding its election until it has the key.
+ * epoch + 1. Joined sealed children get it at once; any other sees the next
+ * beacon fail its MAC and asks as above, holding its election until it has it.
  *
  * Every call runs on the node_bus thread (roster hooks, RX dispatch), or at
  * init before that thread starts.
@@ -209,6 +211,16 @@ void nb_ckey_send_all(void)
 	}
 }
 
+/* Which of two keys a cluster keeps: the later epoch, then the larger key, so
+ * both ends of a mismatch pick the same one whoever asks. */
+static bool ckey_newer(const uint8_t rec[REMAPPR_CLUSTER_KEY_WIRE])
+{
+	const uint32_t theirs = sys_get_le32(rec), ours = sys_get_le32(ckey);
+
+	return !ckey_held || theirs > ours ||
+	       (theirs == ours && memcmp(&rec[4], &ckey[4], REMAPPR_CLUSTER_PSK_LEN) > 0);
+}
+
 void nb_ckey_on_xfer(struct nb_port *p, const uint8_t *payload, uint16_t len)
 {
 	/* Only from our parent, and only on a link that sealed the frame: a
@@ -217,15 +229,15 @@ void nb_ckey_on_xfer(struct nb_port *p, const uint8_t *payload, uint16_t len)
 	    !p->link->sealed) {
 		return;
 	}
-	if (ckey_held && memcmp(ckey, payload, sizeof(ckey)) == 0) {
-		return; /* already ours: every roster change re-offers it */
+	if (!ckey_newer(payload)) {
+		return; /* ours already, or an old coordinator is back: it asks us */
 	}
 	ckey_adopt(payload);
 	LOG_INF("cluster key epoch %u from parent", sys_get_le32(ckey));
 	ckey_send_down(); /* a relay passes it to its own sealed children */
 }
 
-/* ---- part 3: the cleartext (wired) exchange ------------------------------ */
+/* ---- part 3: the exchange a node asks for (any link) ---------------------- */
 
 static psa_key_id_t ckey_req_priv = PSA_KEY_ID_NULL; /* our pending request */
 static uint8_t ckey_req_pub[REMAPPR_CLUSTER_KEY_REQ_WIRE];
@@ -254,21 +266,11 @@ static int ckey_wire_key(psa_key_id_t priv, const uint8_t peer_pub[32],
 	return rc;
 }
 
-/* Which of two keys a cluster keeps: the later epoch, then the larger key, so
- * both ends of a mismatch pick the same one whoever asks. */
-static bool ckey_newer(const uint8_t rec[REMAPPR_CLUSTER_KEY_WIRE])
-{
-	const uint32_t theirs = sys_get_le32(rec), ours = sys_get_le32(ckey);
-
-	return !ckey_held || theirs > ours ||
-	       (theirs == ours && memcmp(&rec[4], &ckey[4], REMAPPR_CLUSTER_PSK_LEN) > 0);
-}
-
 /* Ask the neighbour on @p p for its key. An unanswered request is sent again
  * with the same public key: a new key pair costs the thread a scalar mult. */
 static void ckey_ask(struct nb_port *p, uint32_t now)
 {
-	if (p->link == NULL || p->link->sealed ||
+	if (p->link == NULL ||
 	    (ckey_req_sent && (uint32_t)(now - ckey_req_ms) < CKEY_REASK_MS)) {
 		return;
 	}
@@ -318,8 +320,7 @@ void nb_ckey_on_req(struct nb_port *p, const uint8_t *payload, uint16_t len)
 
 	/* Either neighbour may ask, joined or not: with different keys they agree on
 	 * no coordinator, and so may never join. */
-	if (!ckey_held || len != REMAPPR_CLUSTER_KEY_REQ_WIRE || p->link == NULL ||
-	    p->link->sealed) {
+	if (!ckey_held || len != REMAPPR_CLUSTER_KEY_REQ_WIRE || p->link == NULL) {
 		return;
 	}
 	if (remappr_crypto_gen_x25519(&priv) == 0 &&
@@ -345,7 +346,7 @@ void nb_ckey_on_sealed(struct nb_port *p, const uint8_t *payload, uint16_t len)
 	size_t n = 0;
 
 	/* Only the answer to our own pending request. */
-	if (len != REMAPPR_CLUSTER_KEY_SEALED_WIRE || p->link == NULL || p->link->sealed ||
+	if (len != REMAPPR_CLUSTER_KEY_SEALED_WIRE || p->link == NULL ||
 	    ckey_req_priv == PSA_KEY_ID_NULL) {
 		return;
 	}
@@ -366,7 +367,7 @@ void nb_ckey_on_sealed(struct nb_port *p, const uint8_t *payload, uint16_t len)
 	if (ckey_newer(rec)) { /* else the neighbour takes ours, by asking */
 		ckey_adopt(rec);
 		ckey_req_sent = false; /* the next turn may ask at once */
-		LOG_INF("cluster key epoch %u from %s (wired)", sys_get_le32(ckey), p->name);
+		LOG_INF("cluster key epoch %u from %s (asked)", sys_get_le32(ckey), p->name);
 		ckey_send_down();
 	}
 	remappr_crypto_zeroize(rec, sizeof(rec));

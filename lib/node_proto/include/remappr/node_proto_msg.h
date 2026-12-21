@@ -97,7 +97,7 @@ enum remappr_pkt_type {
 	 *  sent only on a sealed (encrypted) link and never forwarded. Payload:
 	 *  u32 epoch, u8 key[16] (REMAPPR_CLUSTER_KEY_WIRE). */
 	REMAPPR_PKT_CLUSTER_KEY         = 0x24,
-	/** F7 part 3, a cleartext (wired) link: a node that cannot check a
+	/** F7 part 3, any link: a node that cannot check a
 	 *  coordinator's MAC (no key, or another one) asks its neighbour with
 	 *  an ephemeral X25519 public key (32 B), and the neighbour answers with
 	 *  CLUSTER_KEY_SEALED: its own ephemeral public key (32 B), then the

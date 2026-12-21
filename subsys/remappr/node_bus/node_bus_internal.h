@@ -146,6 +146,10 @@ struct nb_port {
 	/* --- multi-hop short-ID allocation (§12): a relay defers a downstream
 	 * child's join until the main grants a globally-unique short-id. --- */
 	struct remappr_hello pending_hello;  /* the child's HELLO, held until granted */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FORGET)
+	bool      removed;                   /* CLUSTER_REMOVED came: deaf until the bond goes */
+	uint32_t  removed_ms;
+#endif
 	bool      awaiting_id;               /* a ROUTE_UPDATE request is outstanding */
 	uint32_t  awaiting_since;            /* ms the request went out (grant wait bound) */
 
@@ -207,6 +211,9 @@ extern struct nb_port nb_ports[];
  * peer link (ESB, BLE) holds a bond to drop, so only such images build it. */
 #define NB_FORGET IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FORGET)
 #if NB_FORGET
+/* A removed member ignores its ex-coordinator this long: the bond outlives the
+ * notice by a grace, in which it would be handed the key and id again. */
+#define NB_REMOVED_DEAF_MS 2000U
 void nb_forget_service(uint32_t now);
 void nb_forget_on_removed(struct nb_port *p, uint16_t len);
 #endif

@@ -2529,6 +2529,7 @@ int remappr_node_bus_forget_member(uint16_t short_id)
 /* The member hears CLUSTER_REMOVED before its bond goes: the frame waits in the
  * peer link's queue for the member's next poll. */
 #define NB_FORGET_GRACE_MS 300U
+BUILD_ASSERT(NB_REMOVED_DEAF_MS > NB_FORGET_GRACE_MS);
 
 void nb_forget_service(uint32_t now)
 {
@@ -2579,6 +2580,8 @@ void nb_forget_on_removed(struct nb_port *p, uint16_t len)
 		return;
 	}
 	LOG_INF("the coordinator removed this node");
+	p->removed = true;
+	p->removed_ms = nb_now();
 	/* Ruling F-f: the cluster settings only (key, side, id). */
 	nb_ckey_forget();
 	(void)remappr_node_bus_set_cluster_psk(NULL, 0U);

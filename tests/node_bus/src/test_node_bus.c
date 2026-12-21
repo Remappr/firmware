@@ -2202,6 +2202,18 @@ ZTEST(node_bus_key_device, test_mismatch_newer_key_wins)
 		zassert_true(nb_cluster_psk_get(&psk));
 		zassert_mem_equal(psk, want, sizeof(want), "%s", step[i].why);
 	}
+	/* A sealed link asks as well: the push misses a peer that was off. */
+	static struct remappr_clink_ops sealed;
+	const struct remappr_clink_ops *was_link = p->link;
+
+	sealed = *was_link;
+	sealed.sealed = true;
+	p->link = &sealed;
+	nb_ckey_on_beacon(p, len_mac, false, t + 10000U);
+	k_sleep(K_MSEC(20));
+	p->link = was_link;
+	zassert_true(tx_has_control(REMAPPR_PKT_CLUSTER_KEY_REQ), "a sealed port asks");
+
 	p->dir = was_dir;
 	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
 	nb_ckey_test_forget();
@@ -2352,6 +2364,24 @@ ZTEST(node_bus_key_device, test_removed_forgets_the_key)
 	zassert_false(nb_cluster_psk_get(&psk), "the key is gone");
 	zassert_ok(settings_load_subtree_direct("remappr/cluster/key", ckey_stored_cb, stored));
 	zassert_equal(sys_get_le32(stored), 0U, "and not stored");
+
+	/* HIL 2026-12-21: the coordinator, still linked for its grace, handed the
+	 * key straight back. Until the bond is gone the port hears nothing. */
+	uint8_t pub[REMAPPR_CLUSTER_KEY_REQ_WIRE] = {9}; /* X25519 base point */
+
+	zassert_true(p->removed, "the port is deaf");
+	nb_ckey_mint_if_none(); /* something to ask for */
+	p->removed_ms = k_uptime_get_32();
+	inject_control(REMAPPR_PKT_CLUSTER_KEY_REQ, 7, pub, sizeof(pub));
+	k_sleep(K_MSEC(50));
+	zassert_false(tx_has_control(REMAPPR_PKT_CLUSTER_KEY_SEALED), "ignored while removed");
+	p->removed_ms = k_uptime_get_32() - NB_REMOVED_DEAF_MS;
+	inject_control(REMAPPR_PKT_CLUSTER_KEY_REQ, 7, pub, sizeof(pub));
+	k_sleep(K_MSEC(50));
+	zassert_true(tx_has_control(REMAPPR_PKT_CLUSTER_KEY_SEALED), "heard again afterwards");
+	zassert_false(p->removed);
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
+	nb_ckey_test_forget();
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_FORGET */
 
