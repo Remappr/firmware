@@ -206,7 +206,6 @@ config REMAPPR_CLUSTER_KEY_APP
 	depends on REMAPPR_NODE_BUS_ELECT_MAC && REMAPPR_NODE_BUS_ROSTER && SETTINGS
 	depends on !REMAPPR_CLUSTER_KEY_DEVICE
 	select REMAPPR_CLUSTER_KEY_XFER
-	imply BT_SMP_SC_ONLY
 	help
 	  The app makes the cluster key and writes it to the coordinator in its
 	  config (TBL_CLUSTER_SEC). The coordinator takes a newly committed key
@@ -218,7 +217,6 @@ config REMAPPR_CLUSTER_KEY_DEVICE
 	bool "Cluster key made by the device (node.security.clusterKey: device)"
 	depends on REMAPPR_NODE_BUS_ELECT_MAC && REMAPPR_NODE_BUS_ROSTER && SETTINGS
 	select REMAPPR_CLUSTER_KEY_XFER
-	imply BT_SMP_SC_ONLY
 	help
 	  Device JSON v2 F7. The coordinator makes the 16-byte cluster key with
 	  the PSA RNG at its first member, keeps it in settings
@@ -228,7 +226,8 @@ config REMAPPR_CLUSTER_KEY_DEVICE
 	  The key never appears in a file, a build or a host read. A wired
 	  (USART) child asks for it with an ephemeral X25519 key and gets it
 	  sealed (AES-128-CCM under HKDF(ECDH)); trust on first use, like radio
-	  pairing. Implies LE Secure Connections only for a BLE peer.
+	  pairing. A BLE peer pairs with LE Secure Connections, Just Works
+	  (BT_SMP_SC_PAIR_ONLY, on by default).
 
 endif # REMAPPR_NODE_BUS_ELECTION
 

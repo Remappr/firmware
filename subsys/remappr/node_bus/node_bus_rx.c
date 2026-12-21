@@ -415,6 +415,14 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 	LOG_DBG("%s: rx CONTROL type=0x%02x len=%u src=%u state=%d", p->name,
 		h->type, h->len, h->src, p->join.state);
 
+#if NB_FORGET
+	if (p->removed) {
+		if ((uint32_t)(now - p->removed_ms) < NB_REMOVED_DEAF_MS) {
+			return;
+		}
+		p->removed = false;
+	}
+#endif
 	if (h->type == REMAPPR_PKT_ROUTE_UPDATE) {
 		nb_handle_route(p, payload, h->len, now);
 		return;
