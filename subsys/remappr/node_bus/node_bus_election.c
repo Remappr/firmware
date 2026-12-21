@@ -142,13 +142,18 @@ static void nb_run_elect_actions(uint32_t act, uint32_t now)
 
 /* Drive the FSM from a received election CONTROL packet. The packet still falls
  * through to the normal flood path so beacons/offers propagate hop-by-hop. */
-void nb_handle_election(struct remappr_ctrl_header *h,
+void nb_handle_election(struct nb_port *p, struct remappr_ctrl_header *h,
 		       const uint8_t *payload, uint32_t now)
 {
 	/* §6 N5b: a node holding a cluster PSK admits an election packet only if its
 	 * MAC verifies — an un-MAC'd / forged offer or beacon is never authoritative
 	 * (its sender is a default election loser). No PSK => accept as today. */
-	if (!nb_elect_mac_ok(h->type, payload, h->len)) {
+	const bool mac_ok = nb_elect_mac_ok(h->type, payload, h->len);
+
+	if (h->type == REMAPPR_PKT_ROLE_ANNOUNCE) {
+		nb_ckey_on_beacon(p, h->len, mac_ok, now); /* F7 */
+	}
+	if (!mac_ok) {
 		return;
 	}
 	switch (h->type) {
@@ -211,6 +216,10 @@ void nb_service_election(uint32_t now)
 	}
 
 	nb_elect_refresh_class();
+	if (nb_ckey_hold_election(now)) {
+		(void)remappr_election_rx_heartbeat(&nb_elect,
+						    remappr_election_epoch(&nb_elect), now);
+	}
 	if (remappr_election_state_get(&nb_elect) == REMAPPR_ELECT_IDLE &&
 	    remappr_election_can_campaign(&nb_elect, now)) {
 		nb_run_elect_actions(remappr_election_start(&nb_elect, now), now);

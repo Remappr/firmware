@@ -97,8 +97,9 @@ enum remappr_pkt_type {
 	 *  sent only on a sealed (encrypted) link and never forwarded. Payload:
 	 *  u32 epoch, u8 key[16] (REMAPPR_CLUSTER_KEY_WIRE). */
 	REMAPPR_PKT_CLUSTER_KEY         = 0x24,
-	/** F7 part 3, a cleartext (wired) link: the child asks for the key with
-	 *  an ephemeral X25519 public key (32 B), and the parent answers with
+	/** F7 part 3, a cleartext (wired) link: a node that cannot check a
+	 *  coordinator's MAC (no key, or another one) asks its neighbour with
+	 *  an ephemeral X25519 public key (32 B), and the neighbour answers with
 	 *  CLUSTER_KEY_SEALED: its own ephemeral public key (32 B), then the
 	 *  CLUSTER_KEY payload sealed with AES-128-CCM (20 B + 16 B tag) under
 	 *  HKDF(ECDH). Trust on first use, like radio pairing. Never forwarded. */
@@ -113,9 +114,9 @@ enum remappr_pkt_type {
 
 /** REMAPPR_PKT_CLUSTER_KEY payload length: u32 epoch + 16-byte key. */
 #define REMAPPR_CLUSTER_KEY_WIRE 20U
-/** CLUSTER_KEY_REQ payload: the child's X25519 public key. */
+/** CLUSTER_KEY_REQ payload: the asking node's X25519 public key. */
 #define REMAPPR_CLUSTER_KEY_REQ_WIRE 32U
-/** CLUSTER_KEY_SEALED payload: parent public key + sealed key + CCM tag. */
+/** CLUSTER_KEY_SEALED payload: answering node's public key + sealed key + CCM tag. */
 #define REMAPPR_CLUSTER_KEY_SEALED_WIRE (32U + REMAPPR_CLUSTER_KEY_WIRE + 16U)
 
 /** INPUT_EVENT kind — the 4-bit type field packed into record byte 0. Distinct

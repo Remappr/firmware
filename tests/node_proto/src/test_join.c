@@ -69,6 +69,30 @@ ZTEST(node_proto_join, test_happy_path_matching_config)
 	zassert_true(remappr_join_is_ready(&j));
 }
 
+/* HIL 2026-12-21: a live child that missed its NODE_INFO heartbeats on, so only
+ * a timeout ends the join. */
+ZTEST(node_proto_join, test_lost_step_stalls)
+{
+	struct remappr_join j;
+	struct remappr_hello hello = peer_hello(1, 3);
+	uint32_t t = UINT32_MAX - 500U; /* the deadline wraps */
+
+	remappr_join_init(&j, &CFG);
+	(void)remappr_join_detect(&j, true, t);
+	(void)remappr_join_tick(&j, t + 40U);
+	zassert_false(remappr_join_stalled(&j, t + 40U), "HELLO_WAIT has its own timeout");
+	(void)remappr_join_hello(&j, &hello, t + 40U);
+	t += 40U + REMAPPR_JOIN_STEP_MS;
+	zassert_false(remappr_join_stalled(&j, t - 1U));
+	zassert_true(remappr_join_stalled(&j, t), "no SYNC_REQ came");
+
+	(void)remappr_join_time_synced(&j, t);
+	zassert_false(remappr_join_stalled(&j, t), "the next step has its own time");
+	zassert_true(remappr_join_stalled(&j, t + REMAPPR_JOIN_STEP_MS), "no config hash came");
+	(void)remappr_join_config_hash(&j, CFG.local_config_hash, t);
+	zassert_false(remappr_join_stalled(&j, t + 100000U), "READY never stalls");
+}
+
 ZTEST(node_proto_join, test_happy_path_config_mismatch)
 {
 	struct remappr_join j;

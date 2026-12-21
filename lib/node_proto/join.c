@@ -56,7 +56,6 @@ uint32_t remappr_join_hello(struct remappr_join *j,
 {
 	int ver;
 
-	(void)now_ms;
 	if (j == NULL || j->cfg == NULL || remote == NULL) {
 		return REMAPPR_JOIN_ACT_NONE;
 	}
@@ -75,16 +74,17 @@ uint32_t remappr_join_hello(struct remappr_join *j,
 	j->negotiated_ver = (uint16_t)ver;
 	j->short_id = j->cfg->assign_short_id;
 	j->state = REMAPPR_JOIN_TIME_SYNC;
+	j->deadline_ms = now_ms + REMAPPR_JOIN_STEP_MS;
 	return REMAPPR_JOIN_ACT_ASSIGN_SHORT_ID | REMAPPR_JOIN_ACT_START_TIME_SYNC;
 }
 
 uint32_t remappr_join_time_synced(struct remappr_join *j, uint32_t now_ms)
 {
-	(void)now_ms;
 	if (j == NULL || j->state != REMAPPR_JOIN_TIME_SYNC) {
 		return REMAPPR_JOIN_ACT_NONE;
 	}
 	j->state = REMAPPR_JOIN_CONFIG_CHECK;
+	j->deadline_ms = now_ms + REMAPPR_JOIN_STEP_MS;
 	return REMAPPR_JOIN_ACT_NONE;
 }
 
@@ -112,6 +112,13 @@ uint32_t remappr_join_config_synced(struct remappr_join *j, uint32_t now_ms)
 	}
 	j->state = REMAPPR_JOIN_READY;
 	return REMAPPR_JOIN_ACT_MARK_READY;
+}
+
+bool remappr_join_stalled(const struct remappr_join *j, uint32_t now_ms)
+{
+	return j != NULL &&
+	       (j->state == REMAPPR_JOIN_TIME_SYNC || j->state == REMAPPR_JOIN_CONFIG_CHECK) &&
+	       (uint32_t)(now_ms - j->deadline_ms) < 0x80000000u;
 }
 
 uint32_t remappr_join_tick(struct remappr_join *j, uint32_t now_ms)
