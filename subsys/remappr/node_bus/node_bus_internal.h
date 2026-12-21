@@ -220,23 +220,32 @@ bool nb_ckey_held(void);
 void nb_ckey_mint_if_none(void);
 void nb_ckey_send_all(void);
 void nb_ckey_on_xfer(struct nb_port *p, const uint8_t *payload, uint16_t len);
-void nb_ckey_on_parent_alive(struct nb_port *p, uint32_t now);
+/* A ROLE_ANNOUNCE came in on @p p: ask for the key if its MAC is not ours. */
+void nb_ckey_on_beacon(struct nb_port *p, uint16_t len, bool mac_ok, uint32_t now);
+/* A key exchange is under way: the coordinator is alive, do not campaign. */
+bool nb_ckey_hold_election(uint32_t now);
 void nb_ckey_on_req(struct nb_port *p, const uint8_t *payload, uint16_t len);
 void nb_ckey_on_sealed(struct nb_port *p, const uint8_t *payload, uint16_t len);
 bool nb_ckey_rekey(void);
-void nb_ckey_mark_stale(void);
 void nb_ckey_forget(void);
 void nb_ckey_test_forget(void); /* CONFIG_ZTEST only */
 #else
 static inline void nb_ckey_init(void) {}
 static inline void nb_ckey_mint_if_none(void) {}
 static inline void nb_ckey_send_all(void) {}
-static inline void nb_ckey_mark_stale(void) {}
 static inline void nb_ckey_forget(void) {}
-static inline void nb_ckey_on_parent_alive(struct nb_port *p, uint32_t now)
+static inline void nb_ckey_on_beacon(struct nb_port *p, uint16_t len, bool mac_ok,
+				     uint32_t now)
 {
 	(void)p;
+	(void)len;
+	(void)mac_ok;
 	(void)now;
+}
+static inline bool nb_ckey_hold_election(uint32_t now)
+{
+	(void)now;
+	return false;
 }
 #endif
 extern int nb_upstream;
@@ -351,8 +360,8 @@ extern struct remappr_election        nb_elect;
 extern struct remappr_election_config nb_elect_cfg;
 extern bool                           nb_elect_link_seen;
 
-void nb_handle_election(struct remappr_ctrl_header *h, const uint8_t *payload,
-		       uint32_t now);
+void nb_handle_election(struct nb_port *p, struct remappr_ctrl_header *h,
+		       const uint8_t *payload, uint32_t now);
 void nb_service_election(uint32_t now);
 void nb_elect_refresh_class(void);
 #endif

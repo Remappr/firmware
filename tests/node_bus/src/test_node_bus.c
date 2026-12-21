@@ -999,7 +999,7 @@ ZTEST(node_bus_main, test_join_forward_and_departure)
 		     "the returning child must be granted a short-id");
 
 	/* ...and is lost again mid-join (reset before its SYNC_REQ). The join is
-	 * in TIME_SYNC, which has no timeout: the silence must still depart the
+	 * in TIME_SYNC: the silence must depart the
 	 * port so it re-probes, or the child could never rejoin. */
 	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS +
 		       CONFIG_REMAPPR_NODE_BUS_DEBOUNCE_MS + 150));
@@ -1996,7 +1996,7 @@ ZTEST(node_bus_key_device, test_wired_exchange_both_ways)
 	zassert_true(nb_cluster_psk_get(&psk), "precondition: a key is held");
 	memcpy(held, psk, sizeof(held));
 
-	/* Parent side: a joined child on the wire asks; the reply opens to our key. */
+	/* Parent side: a neighbour on the wire asks; the reply opens to our key. */
 	p->dir = NB_DOWNSTREAM;
 	p->join.state = REMAPPR_JOIN_READY;
 	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain */
@@ -2020,7 +2020,8 @@ ZTEST(node_bus_key_device, test_wired_exchange_both_ways)
 	p->child = NB_CHILD_READY;
 	nb_ckey_test_forget();
 	(void)tx_has_control(REMAPPR_PKT_NONE);
-	nb_ckey_on_parent_alive(p, k_uptime_get_32());
+	nb_ckey_on_beacon(p, REMAPPR_BEACON_WIRE + REMAPPR_ELECT_MAC_LEN, true,
+			  k_uptime_get_32());
 	k_sleep(K_MSEC(20));
 	zassert_true(tx_get_control(REMAPPR_PKT_CLUSTER_KEY_REQ, pl, &len), "no request");
 	zassert_equal(len, REMAPPR_CLUSTER_KEY_REQ_WIRE);
@@ -2128,96 +2129,105 @@ ZTEST(node_bus_key_device, test_rekey_on_remove_only)
 	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
 }
 
-/* F7-Q7: a wired member whose key went stale (its parent's roster failed the
- * MAC) asks again and takes the newer key; the coordinator never asks. */
-ZTEST(node_bus_key_device, test_stale_member_asks_again)
+/* Answer the key request @p req as the neighbour would, with @p epoch and a key
+ * of 16 x @p fill. */
+static void ckey_test_answer(struct nb_port *p, const uint8_t *req, uint32_t epoch, uint8_t fill)
 {
 	static const uint8_t nonce[13];
 	const uint8_t aad = REMAPPR_PKT_CLUSTER_KEY_SEALED;
-	struct nb_port *p = &nb_ports[0];
-	const enum nb_direction was_dir = p->dir;
-	const enum nb_child_state was_child = p->child;
-	const uint32_t t0 = k_uptime_get_32() + 10000U; /* past any earlier ask's gate */
-	const uint8_t *psk;
-	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD], rec[REMAPPR_CLUSTER_KEY_WIRE];
-	uint8_t reply[REMAPPR_CLUSTER_KEY_SEALED_WIRE];
-	uint16_t len = 0;
-	size_t n = 0;
+	uint8_t rec[REMAPPR_CLUSTER_KEY_WIRE], reply[REMAPPR_CLUSTER_KEY_SEALED_WIRE];
 	psa_key_id_t priv = PSA_KEY_ID_NULL, aes;
+	size_t n = 0;
 
-	zassert_ok(remappr_crypto_init());
-	nb_ckey_test_forget();
-	nb_ckey_mint_if_none(); /* held, epoch 1 */
-	p->dir = NB_UPSTREAM; /* this suite's UART: a cleartext parent */
-	p->child = NB_CHILD_READY;
-
-	/* The coordinator, stale or not, keeps its own key. */
-	nb_ckey_mark_stale();
-	k_sleep(K_MSEC(50));
-	for (int i = 0; i < 8; i++) {
-		(void)tx_has_control(REMAPPR_PKT_NONE); /* drain earlier floods */
-	}
-	k_sched_lock(); /* no live peer here: hold the port state (see above) */
-	p->child = NB_CHILD_READY;
-	nb_ckey_on_parent_alive(p, t0);
-	k_sched_unlock();
-	k_sleep(K_MSEC(20));
-	zassert_false(tx_has_control(REMAPPR_PKT_CLUSTER_KEY_REQ), "a coordinator never asks");
-
-	/* Hold epoch 1 as a member would: from a sealed parent. */
-	static struct remappr_clink_ops sealed;
-	const struct remappr_clink_ops *was_link = p->link;
-
-	memset(rec, 0x11, sizeof(rec));
-	sys_put_le32(1U, rec);
-	sealed = *was_link;
-	sealed.sealed = true;
-	p->link = &sealed;
-	nb_ckey_on_xfer(p, rec, sizeof(rec));
-	p->link = was_link;
-
-	/* As a member (the election held still, briefly): a current key does not
-	 * ask, a stale one does. */
-	const enum remappr_election_state was_state = nb_elect.state;
-
-	(void)tx_has_control(REMAPPR_PKT_NONE);
-	k_sched_lock();
-	nb_elect.state = REMAPPR_ELECT_FOLLOWER;
-	p->child = NB_CHILD_READY;
-	nb_ckey_on_parent_alive(p, t0 + 3000U);
-	nb_elect.state = was_state;
-	k_sched_unlock();
-	k_sleep(K_MSEC(20));
-	zassert_false(tx_has_control(REMAPPR_PKT_CLUSTER_KEY_REQ), "a current key does not ask");
-
-	k_sched_lock();
-	nb_elect.state = REMAPPR_ELECT_FOLLOWER;
-	nb_ckey_mark_stale();
-	p->child = NB_CHILD_READY;
-	nb_ckey_on_parent_alive(p, t0 + 6000U);
-	nb_elect.state = was_state;
-	k_sched_unlock();
-	k_sleep(K_MSEC(20));
-	zassert_true(tx_get_control(REMAPPR_PKT_CLUSTER_KEY_REQ, pl, &len), "a stale member asks");
-	zassert_equal(len, REMAPPR_CLUSTER_KEY_REQ_WIRE);
-
-	/* The parent's answer, epoch 2, is taken. */
-	memset(rec, 0x22, sizeof(rec));
-	sys_put_le32(2U, rec);
+	memset(rec, fill, sizeof(rec));
+	sys_put_le32(epoch, rec);
 	zassert_ok(remappr_crypto_gen_x25519(&priv));
 	zassert_ok(remappr_crypto_export_x25519_public(priv, reply));
-	aes = ckey_test_aes(priv, pl, pl, reply);
+	aes = ckey_test_aes(priv, req, req, reply);
 	zassert_ok(remappr_crypto_aead_ccm_seal(aes, 16, nonce, sizeof(nonce), &aad, 1, rec,
 						sizeof(rec), &reply[32], sizeof(reply) - 32U, &n));
 	remappr_crypto_destroy_key(aes);
 	remappr_crypto_destroy_key(priv);
 	nb_ckey_on_sealed(p, reply, sizeof(reply));
-	zassert_true(nb_cluster_psk_get(&psk));
-	zassert_mem_equal(psk, &rec[4], REMAPPR_CLUSTER_PSK_LEN, "the newer key is held");
+}
 
+/* Two wired halves with different keys each elect themselves (HIL 2026-12-21: a
+ * member that was off during a re-key never came back). So a coordinator asks
+ * too, whatever the port direction, and the later epoch wins on both ends. */
+ZTEST(node_bus_key_device, test_mismatch_newer_key_wins)
+{
+	const uint16_t len_mac = REMAPPR_BEACON_WIRE + REMAPPR_ELECT_MAC_LEN;
+	struct nb_port *p = &nb_ports[0];
+	const enum nb_direction was_dir = p->dir;
+	uint32_t t = k_uptime_get_32();
+	const uint8_t *psk;
+	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD], want[REMAPPR_CLUSTER_PSK_LEN];
+	uint16_t len = 0;
+	static const struct {
+		uint32_t epoch;
+		uint8_t fill, held;
+		const char *why;
+	} step[] = {
+		{5U, 0x22, 0x22, "a later epoch is taken"},
+		{4U, 0x99, 0x22, "an earlier one is not"},
+		{5U, 0x11, 0x22, "same epoch: the smaller key loses"},
+		{5U, 0x33, 0x33, "same epoch: the larger key wins"},
+	};
+
+	zassert_ok(remappr_crypto_init());
+	zassert_true(remappr_node_bus_is_main(), "precondition: coordinator");
+	nb_ckey_test_forget();
+	nb_ckey_mint_if_none(); /* held, epoch 1 */
+	k_sleep(K_MSEC(50));
+	for (int i = 0; i < 8; i++) {
+		(void)tx_has_control(REMAPPR_PKT_NONE); /* drain earlier floods */
+	}
+
+	/* A beacon our key verifies, or one with no MAC, asks nothing. */
+	nb_ckey_on_beacon(p, len_mac, true, t);
+	nb_ckey_on_beacon(p, REMAPPR_BEACON_WIRE, false, t);
+	k_sleep(K_MSEC(20));
+	zassert_false(tx_has_control(REMAPPR_PKT_CLUSTER_KEY_REQ), "no mismatch, no request");
+	zassert_false(nb_ckey_hold_election(t));
+
+	for (size_t i = 0; i < ARRAY_SIZE(step); i++) {
+		p->dir = (i % 2U) ? NB_UPSTREAM : NB_DOWNSTREAM;
+		t += 10000U; /* past the last request's gate */
+		nb_ckey_on_beacon(p, len_mac, false, t);
+		k_sleep(K_MSEC(20));
+		zassert_true(tx_get_control(REMAPPR_PKT_CLUSTER_KEY_REQ, pl, &len), "asks (%zu)", i);
+		zassert_equal(len, REMAPPR_CLUSTER_KEY_REQ_WIRE);
+		ckey_test_answer(p, pl, step[i].epoch, step[i].fill);
+		memset(want, step[i].held, sizeof(want));
+		zassert_true(nb_cluster_psk_get(&psk));
+		zassert_mem_equal(psk, want, sizeof(want), "%s", step[i].why);
+	}
 	p->dir = was_dir;
-	p->child = was_child;
 	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
+	nb_ckey_test_forget();
+}
+
+/* A follower whose coordinator just turned the key holds its election while it
+ * fetches the new one, but not for ever. */
+ZTEST(node_bus_key_device, test_mismatch_holds_the_election)
+{
+	const uint16_t len_mac = REMAPPR_BEACON_WIRE + REMAPPR_ELECT_MAC_LEN;
+	struct nb_port *p = &nb_ports[0];
+	const uint32_t t = k_uptime_get_32();
+
+	nb_ckey_test_forget();
+	nb_ckey_mint_if_none();
+	nb_ckey_on_beacon(p, len_mac, false, t);
+	zassert_true(nb_ckey_hold_election(t + 2900U));
+	nb_ckey_on_beacon(p, len_mac, false, t + 2900U); /* still failing: no extension */
+	zassert_false(nb_ckey_hold_election(t + 3000U), "bounded");
+	nb_ckey_on_beacon(p, len_mac, true, t + 3100U);
+	nb_ckey_on_beacon(p, len_mac, false, t + 3200U);
+	zassert_true(nb_ckey_hold_election(t + 3300U), "a later turn holds again");
+	nb_ckey_on_beacon(p, len_mac, true, t + 3400U);
+	zassert_false(nb_ckey_hold_election(t + 3400U), "a good beacon ends it");
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
+	nb_ckey_test_forget();
 }
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FORGET)
