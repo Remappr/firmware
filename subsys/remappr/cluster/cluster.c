@@ -583,8 +583,7 @@ uint8_t remappr_cluster_member_count(void)
 	return member_count;
 }
 
-#if IS_ENABLED(CONFIG_REMAPPR_IDENTITY) && REMAPPR_IDENTITY_NODES_MAX > 0 && \
-	!IS_ENABLED(CONFIG_REMAPPR_DONGLE_HUB)
+#if IS_ENABLED(CONFIG_REMAPPR_IDENTITY) && REMAPPR_IDENTITY_NODES_MAX > 0
 /* What a member is, from the host functions its HELLO named. */
 static uint8_t member_personality(uint32_t fn)
 {
