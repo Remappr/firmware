@@ -119,6 +119,15 @@ int remappr_device_runtime_factory_wipe(void)
 		err = rc;
 	}
 #endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC) && defined(CONFIG_REMAPPR_RADIO_SPI)
+	/* Split tier: the dongle bond is the coprocessor's. The SPI frame is out
+	 * before this returns, so the caller may reboot. */
+	const int radio = remappr_radio_unpair();
+
+	if (radio != 0) {
+		err = radio;
+	}
+#endif
 	return err;
 }
 
