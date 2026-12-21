@@ -543,6 +543,40 @@ ZTEST(peer_link, test_hub_queue_stale_pipe_yields)
 	zassert_equal(o.pipe, 1U, "the dropped frame is still owed");
 }
 
+/* HIL 2026-12-21: a member that vanished left the queue full, so its replacement
+ * never got the pairing reply. */
+ZTEST(peer_link, test_hub_queue_full_still_pairs)
+{
+	struct remappr_plink_hub h;
+	struct remappr_plink_hub_out o;
+	const uint8_t old[2] = {REMAPPR_RADIO_REPORT_CTRL, 0U};
+	const uint8_t rsp[2] = {REMAPPR_RADIO_REPORT_PAIR, 7U};
+	bool sent = false;
+
+	remappr_plink_hub_init(&h);
+	for (int i = 0; i < CONFIG_REMAPPR_PEER_LINK_HUB_DEPTH; i++) {
+		zassert_ok(remappr_plink_hub_push(&h, 1U, old, sizeof(old)));
+	}
+	zassert_equal(remappr_plink_hub_push(&h, 1U, old, sizeof(old)), REMAPPR_RP_ENOSPC);
+	zassert_ok(remappr_plink_hub_push(&h, REMAPPR_RADIO_PIPE_PAIRING, rsp, sizeof(rsp)));
+	h.heard_us[REMAPPR_RADIO_PIPE_PAIRING] = 1000000U; /* only the new half is there */
+	for (uint32_t t = 1000000U; t < 1500000U && !sent; t += 5000U) {
+		h.heard_us[REMAPPR_RADIO_PIPE_PAIRING] = t;
+		switch (remappr_plink_hub_next(&h, t, &o)) {
+		case REMAPPR_PLINK_HUB_ARM:
+			sent = o.pipe == REMAPPR_RADIO_PIPE_PAIRING;
+			remappr_plink_hub_armed(&h, &o, t);
+			break;
+		case REMAPPR_PLINK_HUB_DROP:
+			remappr_plink_hub_dropped(&h);
+			break;
+		default:
+			break;
+		}
+	}
+	zassert_true(sent, "the pairing reply is armed");
+}
+
 ZTEST(peer_link, test_hub_queue_session_reply_flushes)
 {
 	struct remappr_plink_hub h;

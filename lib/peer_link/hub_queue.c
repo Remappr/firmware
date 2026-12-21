@@ -72,7 +72,12 @@ int remappr_plink_hub_push(struct remappr_plink_hub *h, uint8_t pipe, const uint
 		flush_pipe(h, pipe);
 	}
 	if (h->count == CONFIG_REMAPPR_PEER_LINK_HUB_DEPTH) {
-		return REMAPPR_RP_ENOSPC;
+		if (pipe != REMAPPR_RADIO_PIPE_PAIRING) {
+			return REMAPPR_RP_ENOSPC;
+		}
+		/* A lost member's frames wait for good; its replacement must still
+		 * hear the pairing reply. The node bus repeats what matters. */
+		q_remove(h, 0U);
 	}
 	h->q[h->count].pipe = pipe;
 	h->q[h->count].len = (uint8_t)len;
