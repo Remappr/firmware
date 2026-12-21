@@ -83,3 +83,9 @@ if(CONFIG_MCUBOOT AND NOT CONFIG_SOC_FAMILY_NORDIC_NRF)
 	zephyr_library_named(remappr_mcuboot_compat)
 	zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/compat/nrf_crypto_keys_housekeeping_stub.c)
 endif()
+
+# Zephyr's Bluetooth host crashes when a connection drops with ATT data queued:
+# build it from a corrected copy. See the file.
+if(CONFIG_BT_CONN AND TARGET subsys__bluetooth__host)
+  include(${CMAKE_CURRENT_LIST_DIR}/compat/zephyr_att_released.cmake)
+endif()
