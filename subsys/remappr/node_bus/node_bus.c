@@ -1580,11 +1580,18 @@ static void nb_service_liveness(struct nb_port *p, uint32_t now)
 		nb_send_heartbeat(p);
 	}
 
+	/* A live child that missed our NODE_INFO (or whose SYNC_REQ was lost) keeps
+	 * heartbeating, so silence never ends this join: start it over. */
+	if (p->dir == NB_DOWNSTREAM && remappr_join_stalled(&p->join, now)) {
+		LOG_WRN("%s: join stalled — starting over", p->name);
+		nb_port_departed(p, now);
+		p->detect_last = false;
+	}
+
 	/* Departure: an engaged port that has gone silent. Not only a READY one:
 	 * a peer lost mid-join (a child reset or flashed after its HELLO, or a
 	 * HELLO that was our own TX picked up on a floating RX line) leaves the
-	 * join in TIME_SYNC/CONFIG_*, which have no timeout of their own, so the
-	 * port would never re-probe. A live peer heartbeats from HELLO onward. */
+	 * join in TIME_SYNC/CONFIG_*. A live peer heartbeats from HELLO onward. */
 	uint32_t departure_ms = CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS;
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)

@@ -74,7 +74,7 @@ struct remappr_join_config {
 struct remappr_join {
 	const struct remappr_join_config *cfg;
 	enum remappr_join_state state;
-	uint32_t deadline_ms;     /**< debounce / HELLO-timeout expiry */
+	uint32_t deadline_ms;     /**< debounce / HELLO-timeout / join-step expiry */
 	uint16_t negotiated_ver;  /**< valid once past HELLO_WAIT */
 	uint16_t short_id;        /**< assigned short-ID (== cfg->assign_short_id) */
 	bool     crossover_tried; /**< auto-crossover probe already attempted */
@@ -104,6 +104,14 @@ uint32_t remappr_join_config_synced(struct remappr_join *j, uint32_t now_ms);
 
 /** Advance time — fires debounce expiry and HELLO timeouts. @return action bitmask. */
 uint32_t remappr_join_tick(struct remappr_join *j, uint32_t now_ms);
+
+/** How long the time sync, then the config check, may each take. */
+#define REMAPPR_JOIN_STEP_MS 2000U
+
+/** True when a join got past HELLO but the next step never came: the assignment
+ *  or its answer was lost while the peer stayed alive. The caller tears the port
+ *  down (its short-id too) and probes again. */
+bool remappr_join_stalled(const struct remappr_join *j, uint32_t now_ms);
 
 /** True once the port has reached READY. */
 bool remappr_join_is_ready(const struct remappr_join *j);
