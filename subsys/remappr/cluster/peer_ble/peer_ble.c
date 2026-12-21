@@ -142,6 +142,19 @@ static void bond_forget_cb(const struct bt_bond_info *info, void *user)
 
 /* ---- inputs to the core -------------------------------------------------- */
 
+/* The cluster id pairing goes by, 0 = any half may pair. A half alone with an
+ * id it minted itself is in no cluster yet: a removed member mints one, and by
+ * it could never pair again. */
+static uint64_t pair_cluster_id(void)
+{
+	struct remappr_cluster_ident me;
+
+	remappr_cluster_ident_get(&me);
+	return (me.id.source == REMAPPR_CLUSTER_ID_MINTED && remappr_cluster_member_count() == 0U)
+		       ? 0U
+		       : me.id.id;
+}
+
 /* A host link of this half's own (USB, BLE), not the cluster uplink. */
 static bool own_host_link(void)
 {
@@ -381,7 +394,7 @@ static void adv_apply(bool want)
 	uint8_t svc[REMAPPR_PBLE_SVC_DATA_LEN];
 	static const uint8_t flags = BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR;
 
-	remappr_pble_svc_data(svc, peer_uuid, remappr_cluster_id_get());
+	remappr_pble_svc_data(svc, peer_uuid, pair_cluster_id());
 
 	const struct bt_data ad[] = {
 		BT_DATA(BT_DATA_FLAGS, &flags, 1U),
@@ -546,7 +559,7 @@ static void tick_fn(struct k_work *work)
 
 	k_mutex_lock(&core_lock, K_FOREVER);
 	remappr_pble_set_host(&core, own_host_link());
-	remappr_pble_set_cluster_id(&core, remappr_cluster_id_get());
+	remappr_pble_set_cluster_id(&core, pair_cluster_id());
 	pl = remappr_pble_tick(&core, k_uptime_get_32());
 	role = core.last_role;
 	k_mutex_unlock(&core_lock);
@@ -662,6 +675,15 @@ static void connected(struct bt_conn *conn, uint8_t err)
 		info.role == BT_CONN_ROLE_CENTRAL ? "central" : "peripheral");
 }
 
+static bool pairing_now(void)
+{
+	k_mutex_lock(&core_lock, K_FOREVER);
+	const bool open = core.pairing;
+
+	k_mutex_unlock(&core_lock);
+	return open;
+}
+
 static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err)
 {
 	struct bt_conn_info info;
@@ -671,6 +693,18 @@ static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_
 	}
 	if (err || level < BT_SECURITY_L2) {
 		LOG_WRN("Peer link not encrypted (%d)", err);
+		if (pairing_now()) {
+			/* The halves' bonds no longer match (one was factory reset).
+			 * The user opened the window to pair: start clean, or every
+			 * retry fails on the old key. */
+			(void)bt_unpair(PEER_ID, info.le.dst);
+			bond_reload();
+			k_mutex_lock(&core_lock, K_FOREVER);
+			remappr_pble_unbonded(&core);
+			k_mutex_unlock(&core_lock);
+			(void)remappr_node_bus_request_rekey(); /* F7-Q7: a replaced member */
+			return; /* unpairing disconnects */
+		}
 		(void)bt_conn_disconnect(conn, BT_HCI_ERR_AUTH_FAIL);
 		return;
 	}
