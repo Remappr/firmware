@@ -36,7 +36,8 @@ A keyboard follows the same contract with these differences: it has no native
 controls, so it gives a fallback keymap (its built-in one, from the devicetree)
 that runs whenever the config's does not; its own sinks (`kb_engine_sinks()`)
 merge with followers or forward upstream; direct actions exist only with
-`CONFIG_REMAPPR_PERSONALITY_ADAPTER`, and run on top of the keymap's binding.
+`CONFIG_REMAPPR_PERSONALITY_ADAPTER`; and a combo that names a directly bound key is
+not refused, it just cannot complete.
 
 ## Positions, encoders and sliders
 

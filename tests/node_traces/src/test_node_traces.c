@@ -2060,8 +2060,7 @@ static void cfg_direct(struct bb *b)
 	bb_actions_end(b);
 }
 
-/* Today a keyboard runs both. Ruled 2026-12-22: the direct action will replace
- * the keymap binding, which changes this golden file and no other. */
+/* Ruled 2026-12-22: the direct action replaces the keymap binding. */
 TRACE(direct_and_keymap, cfg_direct)
 {
 	show_view();

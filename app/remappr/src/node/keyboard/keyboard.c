@@ -288,13 +288,18 @@ void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
 }
 
 /* One key position edge at its engine (cluster keymap) position. Its direct action
- * (§F TBL_ACTION_BINDING), if any, runs on top of the keymap's. @p time_us is the
- * capture time, 0 when the edge carries none. */
+ * (§F TBL_ACTION_BINDING) replaces what the keymap binds there (ruled 2026-12-22,
+ * the button contract of engine/README.md); one this node cannot do leaves the
+ * edge to the engine. @p time_us is the capture time, 0 when the edge carries
+ * none. */
 static void kb_engine_position(uint16_t pos, bool pressed, uint32_t time_us)
 {
-	(void)node_engine_post(pos, pressed, time_us);
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
-	(void)remappr_personality_adapter_key(pos, pressed);
+	if (!remappr_personality_adapter_key(pos, pressed)) {
+		(void)node_engine_post(pos, pressed, time_us);
+	}
+#else
+	(void)node_engine_post(pos, pressed, time_us);
 #endif
 #if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
 	/* Mirror the physical press to the app's live view. */
