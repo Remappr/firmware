@@ -1,0 +1,75 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 2 down
+      0  keys mods 00 : x2a
+     20  > key 2 up
+     25  keys mods 00
+     40  > key 0 down
+     40  keys mods 02
+     60  > key 2 down
+     60  keys mods 00 : x4c
+     80  > key 2 up
+     85  keys mods 02
+    100  # Shift goes first
+    100  > key 2 down
+    100  keys mods 00 : x4c
+    120  > key 0 up
+    140  > key 2 up
+    145  keys mods 00
+    160  # Ctrl forbids it
+    160  > key 0 down
+    160  > key 1 down
+    160  keys mods 02
+    160  keys mods 03
+    180  > key 2 down
+    180  keys mods 03 : x2a
+    200  > key 2 up
+    205  keys mods 03
+    220  > key 1 up
+    220  > key 0 up
+    225  keys mods 01
+    225  keys mods 00
+    240  # by layer
+    240  > key 3 down
+    240  keys mods 00 : 1
+    260  > key 3 up
+    265  keys mods 00
+    280  > key 4 down
+    300  > key 3 down
+    300  keys mods 04 : 2
+    320  > key 3 up
+    325  keys mods 00
+    340  > key 4 up
+    360  # a key that changes with the modifiers, without and with them in the report
+    360  > key 5 down
+    360  keys mods 00 : x29
+    380  > key 5 up
+    385  keys mods 00
+    400  > key 6 down
+    400  keys mods 00 : x29
+    420  > key 6 up
+    425  keys mods 00
+    440  > key 0 down
+    440  keys mods 02
+    460  > key 5 down
+    460  keys mods 00 : x35
+    480  > key 5 up
+    485  keys mods 02
+    500  > key 6 down
+    500  keys mods 02 : x35
+    520  > key 6 up
+    525  keys mods 02
+    540  > key 0 up
+    545  keys mods 00
+    560  > key 1 down
+    560  keys mods 01
+    580  > key 5 down
+    580  keys mods 01 : x29
+    600  > key 5 up
+    605  keys mods 01
+    620  > key 6 down
+    620  keys mods 01 : x35
+    640  > key 6 up
+    645  keys mods 01
+    660  > key 1 up
+    665  keys mods 00
+   1660  end

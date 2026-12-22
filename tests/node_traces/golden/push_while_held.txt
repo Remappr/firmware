@@ -1,0 +1,75 @@
+      0  > push a config
+   1450  keys mods 00
+   1450  keys mods 00
+   2000  > config answered 0
+   2000  leds 800000 800000 800000 800000
+   2000  # a key and a modifier held across a push, and up after it
+   2000  > key 0 down
+   2000  > key 12 down
+   2000  keys mods 00 : a
+   2000  keys mods 02 : a
+   2050  > push a config
+   3500  keys mods 02
+   3500  keys mods 00
+   3500  keys mods 00
+   3500  keys mods 00
+   3500  leds 018000 018000 018000 018000
+   5000  > config answered 0
+   5000  > key 0 up
+   5050  > key 12 up
+   5100  > key 0 down
+   5100  keys mods 00 : 1
+   5120  > key 0 up
+   5125  keys mods 00
+   5140  # held across a refused push
+   5140  > key 1 down
+   5140  keys mods 00 : 2
+   5190  > push a config
+   8000  > config answered 5
+   8000  > key 1 up
+   8005  keys mods 00
+   8050  > key 1 down
+   8050  keys mods 00 : 2
+   8070  > key 1 up
+   8075  keys mods 00
+   8090  # a layer key held across a push
+   8090  > key 16 down
+   8110  > key 0 down
+   8110  keys mods 00 : 6
+   8130  > key 0 up
+   8135  keys mods 00
+   8150  > push a config
+   9650  keys mods 00
+   9650  keys mods 00
+   9650  leds 800000 800000 800000 800000
+  11000  > config answered 0
+  11000  > key 7 down
+  11000  keys mods 00 : h
+  11020  > key 7 up
+  11025  keys mods 00
+  11040  > key 16 up
+  11060  # a mouse button, a mouse move and a media key held
+  11060  > key 0 down
+  11060  > key 2 down
+  11060  > key 8 down
+  11060  mouse buttons 01
+  11060  media 0e9
+  11060  mouse 8 0 wheel 0 0 every 5 ms, up to 50 ms
+  11100~ mouse 16 0 wheel 0 0, up to 10 ms
+  11113  > push a config
+  11110~ mouse 16 0 wheel 0 0 every 5 ms, up to 40 ms
+  11150~ mouse 32 0 wheel 0 0 every 5 ms, up to 1500 ms
+  12563  media 000
+  12563  mouse buttons 00
+  12563  keys mods 00
+  12563  keys mods 00
+  12563  leds 018000 018000 018000 018000
+  14000  > config answered 0
+  14000  > key 0 up
+  14000  > key 2 up
+  14000  > key 8 up
+  14050  > key 0 down
+  14050  keys mods 00 : 1
+  14070  > key 0 up
+  14075  keys mods 00
+  15090  end

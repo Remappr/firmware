@@ -1,0 +1,16 @@
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags: remappr keyboard node traces
+  # Over 100 power-ons, each a process of its own.
+  timeout: 300
+tests:
+  remappr.node_traces:
+    tags: behavior
+  # The boards that run direct actions send everything through the adapter: the
+  # same recordings, and the position that has both (direct_and_keymap).
+  remappr.node_traces.direct_actions:
+    extra_configs:
+      - CONFIG_REMAPPR_PERSONALITY_ADAPTER=y

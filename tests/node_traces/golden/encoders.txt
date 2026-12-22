@@ -1,0 +1,188 @@
+      0  leds 800000 800000 800000 800000
+      0  > encoder 0 turns 1
+      0  media 0e9
+      0  media 000
+     20  > encoder 0 turns -1
+     20  media 0ea
+     20  media 000
+     40  # three detents in one event
+     40  > encoder 0 turns 3
+     40  media 0e9
+     40  media 000
+     40  media 0e9
+     40  media 000
+     40  media 0e9
+     40  media 000
+     60  > encoder 0 turns 0
+     80  # the push is a key, on two layers
+     80  > key 16 down
+     80  view kind 0 input 16 down
+     80  keys mods 00 : q
+    100  > key 16 up
+    100  view kind 0 input 16 up
+    105  keys mods 00
+    120  > key 0 down
+    120  view kind 0 input 0 down
+    140  > key 16 down
+    140  view kind 0 input 16 down
+    140  keys mods 00 : x28
+    160  > key 16 up
+    160  view kind 0 input 16 up
+    165  keys mods 00
+    180  > encoder 0 turns 1
+    180  keys mods 00 : x4f
+    180  keys mods 00
+    200  > encoder 0 turns -2
+    200  keys mods 00 : x50
+    200  keys mods 00
+    200  keys mods 00 : x50
+    200  keys mods 00
+    220  # encoder 1 has nothing on layer 1
+    220  > encoder 1 turns 1
+    240  > key 0 up
+    240  view kind 0 input 0 up
+    260  # layer 2 falls back to every layer for encoder 0
+    260  > key 1 down
+    260  view kind 0 input 1 down
+    280  > encoder 0 turns 1
+    280  media 0e9
+    280  media 000
+    300  > key 1 up
+    300  view kind 0 input 1 up
+    320  # a chord and a macro
+    320  > encoder 1 turns 1
+    320  keys mods 04 : x2b
+    320  keys mods 00
+    340  > encoder 1 turns -1
+    340  keys mods 00 : x
+    350  keys mods 00
+    360  keys mods 00 : y
+    370  keys mods 00
+    540  # with Shift held, and a sticky Ctrl
+    540  > key 3 down
+    540  view kind 0 input 3 down
+    540  keys mods 02
+    560  > encoder 1 turns 1
+    560  keys mods 06 : x2b
+    560  keys mods 02
+    580  > key 3 up
+    580  view kind 0 input 3 up
+    585  keys mods 00
+    600  > key 4 down
+    600  view kind 0 input 4 down
+    620  > key 4 up
+    620  view kind 0 input 4 up
+    625  keys mods 01
+    640  > encoder 1 turns 1
+    640  keys mods 05 : x2b
+    640  keys mods 00
+    660  > key 8 down
+    660  view kind 0 input 8 down
+    660  keys mods 00 : i
+    680  > key 8 up
+    680  view kind 0 input 8 up
+    685  keys mods 00
+    700  # a layer key and a turn in one instant
+    700  > key 0 down
+    700  > encoder 0 turns 1
+    700  > key 0 up
+    700  > encoder 0 turns 1
+    700  view kind 0 input 0 down
+    700  keys mods 00 : x4f
+    700  keys mods 00
+    700  view kind 0 input 0 up
+    700  keys mods 00 : x4f
+    700  keys mods 00
+    720  # a turn while a layer-tap is undecided
+    720  > key 2 down
+    720  view kind 0 input 2 down
+    770  > encoder 0 turns 1
+    770  media 0e9
+    770  media 000
+    790  > key 2 up
+    790  view kind 0 input 2 up
+    795  keys mods 00 : c
+    795  keys mods 00
+    810  # more detents than the queue holds, with a release behind them
+    810  > key 8 down
+    810  view kind 0 input 8 down
+    810  keys mods 00 : i
+    830  > encoder 0 turns 40
+    830  > key 8 up
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  media 0e9
+    830  media 000
+    830  view kind 0 input 8 up
+    835  keys mods 00
+    880  # the encoder that switches the base layer
+    880  > key 1 down
+    880  view kind 0 input 1 down
+    900  > encoder 1 turns 1
+    920  > key 1 up
+    920  view kind 0 input 1 up
+    940  > encoder 1 turns -1
+    960  > encoder 1 turns 1
+    960  keys mods 04 : x2b
+    960  keys mods 00
+   1960  end

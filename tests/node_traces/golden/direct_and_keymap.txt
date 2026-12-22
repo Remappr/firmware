@@ -1,0 +1,63 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 0 down
+      0  media 0e9
+      0  view kind 0 input 0 down
+      0  keys mods 00 : a
+     30  > key 0 up
+     30  media 000
+     30  view kind 0 input 0 up
+     35  keys mods 00
+     60  # on layer 1
+     60  > key 8 down
+     60  view kind 0 input 8 down
+     80  > key 0 down
+     80  media 0e9
+     80  view kind 0 input 0 down
+     80  keys mods 00 : 1
+    110  > key 0 up
+    110  media 000
+    110  view kind 0 input 0 up
+    115  keys mods 00
+    140  > key 8 up
+    140  view kind 0 input 8 up
+    160  # a tap-hold: tap, hold
+    160  > key 1 down
+    160  media 0e2
+    160  view kind 0 input 1 down
+    190  > key 1 up
+    190  media 000
+    190  view kind 0 input 1 up
+    195  keys mods 00 : b
+    195  keys mods 00
+    520  > key 1 down
+    520  media 0e2
+    520  view kind 0 input 1 down
+    720  keys mods 02
+    820  > key 1 up
+    820  media 000
+    820  view kind 0 input 1 up
+    825  keys mods 00
+    920  # a media key on both
+    920  > key 2 down
+    920  media 0e9
+    920  view kind 0 input 2 down
+    920  media 0ea
+    950  > key 2 up
+    950  view kind 0 input 2 up
+    955  media 000
+    980  # a mouse button and a letter
+    980  > key 3 down
+    980  mouse buttons 01
+    980  view kind 0 input 3 down
+    980  keys mods 00 : d
+   1010  > key 3 up
+   1010  mouse buttons 00
+   1010  view kind 0 input 3 up
+   1015  keys mods 00
+   1040  # a system action on a blocked key
+   1040  > key 4 down
+   1040  nkro 1
+   1040  view kind 0 input 4 down
+   1070  > key 4 up
+   1070  view kind 0 input 4 up
+   2100  end

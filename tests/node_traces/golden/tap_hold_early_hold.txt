@@ -1,0 +1,74 @@
+      0  leds 800000 800000 800000 800000
+      0  # tap
+      0  > key 5 down
+      0  keys mods 02
+     50  > key 5 up
+     55  keys mods 00
+     55  keys mods 00 : f
+     55  keys mods 00
+    400  # hold alone
+    400  > key 5 down
+    400  keys mods 02
+    650  > key 5 up
+    655  keys mods 00
+    950  # hold, then a key
+    950  > key 5 down
+    950  keys mods 02
+   1200  > key 15 down
+   1200  keys mods 02 : p
+   1220  > key 15 up
+   1225  keys mods 02
+   1240  > key 5 up
+   1245  keys mods 00
+   1540  # a key inside, before the term
+   1540  > key 5 down
+   1540  keys mods 02
+   1580  > key 15 down
+   1600  > key 15 up
+   1605  keys mods 02 : p
+   1605  keys mods 02
+   1620  > key 5 up
+   1625  keys mods 00
+   1920  # a roll, before the term
+   1920  > key 5 down
+   1920  keys mods 02
+   1960  > key 15 down
+   1980  > key 5 up
+   1985  keys mods 00
+   1985  keys mods 00 : f
+   1985  keys mods 00
+   1985  keys mods 00 : p
+   2000  > key 15 up
+   2005  keys mods 00
+   2300  # a key inside, held past the term
+   2300  > key 5 down
+   2300  keys mods 02
+   2340  > key 15 down
+   2500  keys mods 02 : p
+   2540  > key 15 up
+   2545  keys mods 02
+   2560  > key 5 up
+   2565  keys mods 00
+   2860  # a key that was down before
+   2860  > key 15 down
+   2860  keys mods 00 : p
+   2890  > key 5 down
+   2890  keys mods 02 : p
+   2930  > key 15 up
+   2950  > key 5 up
+   2955  keys mods 00 : p
+   2955  keys mods 00 : f p
+   2955  keys mods 00 : p
+   2955  keys mods 00
+   3250  # tap, then hold at once
+   3250  > key 5 down
+   3250  keys mods 02
+   3290  > key 5 up
+   3295  keys mods 00
+   3295  keys mods 00 : f
+   3295  keys mods 00
+   3330  > key 5 down
+   3330  keys mods 02
+   3630  > key 5 up
+   3635  keys mods 00
+   4930  end

@@ -1,0 +1,323 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 8 down
+      0  keys mods 00 : i
+     10  > key 8 up
+     15  keys mods 00
+     20  > key 9 down
+     20  keys mods 00 : j
+     30  > key 9 up
+     35  keys mods 00
+     40  > key 10 down
+     40  keys mods 00 : k
+     50  > key 10 up
+     55  keys mods 00
+     60  # momentary, and one from inside the other
+     60  > key 0 down
+     80  > key 8 down
+     80  keys mods 00 : 1
+     90  > key 8 up
+     95  keys mods 00
+    100  > key 9 down
+    110  > key 9 up
+    120  > key 10 down
+    120  keys mods 00 : k
+    130  > key 10 up
+    135  keys mods 00
+    140  > key 12 down
+    160  > key 8 down
+    160  keys mods 00 : 4
+    170  > key 8 up
+    175  keys mods 00
+    180  > key 9 down
+    190  > key 9 up
+    200  > key 10 down
+    200  keys mods 00 : k
+    210  > key 10 up
+    215  keys mods 00
+    220  > key 0 up
+    240  > key 8 down
+    240  keys mods 00 : 4
+    250  > key 8 up
+    255  keys mods 00
+    260  > key 9 down
+    260  keys mods 00 : j
+    270  > key 9 up
+    275  keys mods 00
+    280  > key 10 down
+    280  keys mods 00 : k
+    290  > key 10 up
+    295  keys mods 00
+    300  > key 12 up
+    320  > key 8 down
+    320  keys mods 00 : i
+    330  > key 8 up
+    335  keys mods 00
+    340  > key 9 down
+    340  keys mods 00 : j
+    350  > key 9 up
+    355  keys mods 00
+    360  > key 10 down
+    360  keys mods 00 : k
+    370  > key 10 up
+    375  keys mods 00
+    380  # two momentary layers, released first in, first out
+    380  > key 0 down
+    400  > key 7 down
+    420  > key 8 down
+    420  keys mods 00 : 2
+    430  > key 8 up
+    435  keys mods 00
+    440  > key 9 down
+    440  keys mods 00 : 3
+    450  > key 9 up
+    455  keys mods 00
+    460  > key 10 down
+    460  keys mods 00 : k
+    470  > key 10 up
+    475  keys mods 00
+    480  > key 0 up
+    500  > key 8 down
+    500  keys mods 00 : 2
+    510  > key 8 up
+    515  keys mods 00
+    520  > key 9 down
+    520  keys mods 00 : 3
+    530  > key 9 up
+    535  keys mods 00
+    540  > key 10 down
+    540  keys mods 00 : k
+    550  > key 10 up
+    555  keys mods 00
+    560  > key 7 up
+    580  # toggle on, off
+    580  > key 1 down
+    600  > key 1 up
+    620  > key 8 down
+    620  keys mods 00 : 1
+    630  > key 8 up
+    635  keys mods 00
+    640  > key 9 down
+    650  > key 9 up
+    660  > key 10 down
+    660  keys mods 00 : k
+    670  > key 10 up
+    675  keys mods 00
+    680  > key 1 down
+    700  > key 1 up
+    720  > key 8 down
+    720  keys mods 00 : i
+    730  > key 8 up
+    735  keys mods 00
+    740  > key 9 down
+    740  keys mods 00 : j
+    750  > key 9 up
+    755  keys mods 00
+    760  > key 10 down
+    760  keys mods 00 : k
+    770  > key 10 up
+    775  keys mods 00
+    780  # switch the base to 2 and back
+    780  > key 2 down
+    800  > key 2 up
+    820  > key 8 down
+    820  keys mods 00 : 2
+    830  > key 8 up
+    835  keys mods 00
+    840  > key 9 down
+    840  keys mods 00 : 3
+    850  > key 9 up
+    855  keys mods 00
+    860  > key 10 down
+    870  > key 10 up
+    880  > key 2 down
+    900  > key 2 up
+    920  > key 8 down
+    920  keys mods 00 : i
+    930  > key 8 up
+    935  keys mods 00
+    940  > key 9 down
+    940  keys mods 00 : j
+    950  > key 9 up
+    955  keys mods 00
+    960  > key 10 down
+    960  keys mods 00 : k
+    970  > key 10 up
+    975  keys mods 00
+    980  # layer-tap: tap, hold
+    980  > key 3 down
+   1000  > key 3 up
+   1005  keys mods 00 : d
+   1005  keys mods 00
+   1020  > key 3 down
+   1270  > key 8 down
+   1270  keys mods 00 : 1
+   1280  > key 8 up
+   1285  keys mods 00
+   1290  > key 9 down
+   1300  > key 9 up
+   1310  > key 10 down
+   1310  keys mods 00 : k
+   1320  > key 10 up
+   1325  keys mods 00
+   1330  > key 3 up
+   1350  # layer with a modifier
+   1350  > key 4 down
+   1350  keys mods 04
+   1370  > key 8 down
+   1370  keys mods 04 : 1
+   1380  > key 8 up
+   1385  keys mods 04
+   1390  > key 9 down
+   1400  > key 9 up
+   1410  > key 10 down
+   1410  keys mods 04 : k
+   1420  > key 10 up
+   1425  keys mods 04
+   1430  > key 4 up
+   1435  keys mods 00
+   1450  # tap-toggle: tap on, tap off, hold
+   1450  > key 5 down
+   1470  > key 5 up
+   1490  > key 8 down
+   1490  keys mods 00 : 1
+   1500  > key 8 up
+   1505  keys mods 00
+   1510  > key 9 down
+   1520  > key 9 up
+   1530  > key 10 down
+   1530  keys mods 00 : k
+   1540  > key 10 up
+   1545  keys mods 00
+   1550  > key 5 down
+   1570  > key 5 up
+   1590  > key 8 down
+   1590  keys mods 00 : i
+   1600  > key 8 up
+   1605  keys mods 00
+   1610  > key 9 down
+   1610  keys mods 00 : j
+   1620  > key 9 up
+   1625  keys mods 00
+   1630  > key 10 down
+   1630  keys mods 00 : k
+   1640  > key 10 up
+   1645  keys mods 00
+   1650  > key 5 down
+   1900  > key 8 down
+   1900  keys mods 00 : 1
+   1910  > key 8 up
+   1915  keys mods 00
+   1920  > key 9 down
+   1930  > key 9 up
+   1940  > key 10 down
+   1940  keys mods 00 : k
+   1950  > key 10 up
+   1955  keys mods 00
+   1960  > key 5 up
+   1980  > key 8 down
+   1980  keys mods 00 : i
+   1990  > key 8 up
+   1995  keys mods 00
+   2000  > key 9 down
+   2000  keys mods 00 : j
+   2010  > key 9 up
+   2015  keys mods 00
+   2020  > key 10 down
+   2020  keys mods 00 : k
+   2030  > key 10 up
+   2035  keys mods 00
+   2040  # sticky layer: one key, then a timeout
+   2040  > key 6 down
+   2060  > key 6 up
+   2080  > key 8 down
+   2080  keys mods 00 : 1
+   2090  > key 8 up
+   2095  keys mods 00
+   2100  > key 9 down
+   2100  keys mods 00 : j
+   2110  > key 9 up
+   2115  keys mods 00
+   2120  > key 10 down
+   2120  keys mods 00 : k
+   2130  > key 10 up
+   2135  keys mods 00
+   2140  > key 6 down
+   2160  > key 6 up
+   3280  > key 8 down
+   3280  keys mods 00 : 1
+   3290  > key 8 up
+   3295  keys mods 00
+   3300  > key 9 down
+   3300  keys mods 00 : j
+   3310  > key 9 up
+   3315  keys mods 00
+   3320  > key 10 down
+   3320  keys mods 00 : k
+   3330  > key 10 up
+   3335  keys mods 00
+   3340  # lock the held layer, and unlock it
+   3340  > key 0 down
+   3360  > key 11 down
+   3380  > key 11 up
+   3400  > key 0 up
+   3420  > key 8 down
+   3420  keys mods 00 : 1
+   3430  > key 8 up
+   3435  keys mods 00
+   3440  > key 9 down
+   3450  > key 9 up
+   3460  > key 10 down
+   3460  keys mods 00 : k
+   3470  > key 10 up
+   3475  keys mods 00
+   3480  > key 11 down
+   3500  > key 11 up
+   3520  > key 8 down
+   3520  keys mods 00 : i
+   3530  > key 8 up
+   3535  keys mods 00
+   3540  > key 9 down
+   3540  keys mods 00 : j
+   3550  > key 9 up
+   3555  keys mods 00
+   3560  > key 10 down
+   3560  keys mods 00 : k
+   3570  > key 10 up
+   3575  keys mods 00
+   3580  # the app sets the base layer, to one that is there and one that is not
+   3580  > set base layer 2
+   3631  > key 8 down
+   3631  keys mods 00 : 2
+   3641  > key 8 up
+   3646  keys mods 00
+   3651  > key 9 down
+   3651  keys mods 00 : 3
+   3661  > key 9 up
+   3666  keys mods 00
+   3671  > key 10 down
+   3681  > key 10 up
+   3691  > set base layer 9
+   3742  > key 8 down
+   3742  keys mods 00 : 2
+   3752  > key 8 up
+   3757  keys mods 00
+   3762  > key 9 down
+   3762  keys mods 00 : 3
+   3772  > key 9 up
+   3777  keys mods 00
+   3782  > key 10 down
+   3792  > key 10 up
+   3802  > set base layer 0
+   3853  > key 8 down
+   3853  keys mods 00 : i
+   3863  > key 8 up
+   3868  keys mods 00
+   3873  > key 9 down
+   3873  keys mods 00 : j
+   3883  > key 9 up
+   3888  keys mods 00
+   3893  > key 10 down
+   3893  keys mods 00 : k
+   3903  > key 10 up
+   3908  keys mods 00
+   4913  end

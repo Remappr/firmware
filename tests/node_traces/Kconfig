@@ -1,0 +1,14 @@
+# The node image's own options, from the app.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+
+DT_UDC := n
+DT_CONFIG_SLOTS := $(dt_nodelabel_enabled,config_a_partition)
+
+# The haptic motor's PWM is the test's own (trace.c).
+config PWM_TEST
+	default n
+
+rsource "../../app/remappr/src/node/Kconfig"
+
+source "Kconfig.zephyr"

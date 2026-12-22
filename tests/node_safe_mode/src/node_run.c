@@ -33,7 +33,7 @@ int remappr_hid_mouse_register(void)
 	return 0;
 }
 
-int remappr_hid_mouse_submit(const struct remappr_radio_mouse *m)
+__weak int remappr_hid_mouse_submit(const struct remappr_radio_mouse *m)
 {
 	node_buttons = m->buttons;
 	return 0;

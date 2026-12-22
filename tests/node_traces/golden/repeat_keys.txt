@@ -1,0 +1,50 @@
+      0  leds 800000 800000 800000 800000
+      0  # nothing to repeat yet
+      0  > key 5 down
+     20  > key 5 up
+     40  > key 8 down
+     40  keys mods 00 : i
+     60  > key 8 up
+     65  keys mods 00
+     80  > key 5 down
+     80  keys mods 00 : i
+    100  > key 5 up
+    105  keys mods 00
+    120  > key 5 down
+    120  keys mods 00 : i
+    140  > key 5 up
+    145  keys mods 00
+    160  # with the modifier it had
+    160  > key 12 down
+    160  keys mods 02
+    180  > key 9 down
+    180  keys mods 02 : j
+    200  > key 9 up
+    205  keys mods 02
+    220  > key 12 up
+    225  keys mods 00
+    240  > key 5 down
+    240  keys mods 02 : j
+    260  > key 5 up
+    265  keys mods 00
+    280  # the opposite: left is right, a letter has none
+    280  > key 10 down
+    280  keys mods 00 : x50
+    300  > key 10 up
+    305  keys mods 00
+    320  > key 6 down
+    320  keys mods 00 : x4f
+    340  > key 6 up
+    345  keys mods 00
+    360  > key 8 down
+    360  keys mods 00 : i
+    380  > key 8 up
+    385  keys mods 00
+    400  > key 6 down
+    420  > key 6 up
+    440  # held
+    440  > key 5 down
+    440  keys mods 00 : i
+    740  > key 5 up
+    745  keys mods 00
+   1740  end

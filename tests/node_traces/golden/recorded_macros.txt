@@ -1,0 +1,44 @@
+      0  leds 800000 800000 800000 800000
+      0  # an empty slot
+      0  > key 5 down
+     20  > key 5 up
+    140  > key 4 down
+    160  > key 4 up
+    180  > key 8 down
+    180  keys mods 00 : i
+    200  > key 8 up
+    205  keys mods 00
+    220  > key 7 down
+    220  keys mods 02
+    240  > key 9 down
+    240  keys mods 02 : j
+    260  > key 9 up
+    265  keys mods 02
+    280  > key 7 up
+    285  keys mods 00
+    300  > key 10 down
+    300  keys mods 00 : k
+    320  > key 10 up
+    325  keys mods 00
+    340  > key 4 down
+    360  > key 4 up
+    480  # play it, twice
+    480  > key 5 down
+    480  keys mods 00 : i
+    490  keys mods 00
+    500  keys mods 00 : j
+    500  > key 5 up
+    510  keys mods 00
+    520  keys mods 00 : k
+    530  keys mods 00
+    820  > key 5 down
+    820  keys mods 00 : i
+    830  keys mods 00
+    840  keys mods 00 : j
+    840  > key 5 up
+    850  keys mods 00
+    860  keys mods 00 : k
+    870  keys mods 00
+   1160  > key 6 down
+   1180  > key 6 up
+   2200  end

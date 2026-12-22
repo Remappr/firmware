@@ -1,0 +1,17 @@
+      0  leds 800000 800000 800000 800000
+      0  > motion 5 -3
+     20  > key 0 down
+     20  keys mods 00 : a
+     40  > motion 1 1
+     41  > motion 1 1
+     42  > motion 1 1
+     43  > motion 1 1
+     44  > motion 1 1
+     45  > motion 1 1
+     46  > motion 1 1
+     47  > motion 1 1
+     48  > motion 1 1
+     49  > motion 1 1
+     50  > key 0 up
+     55  keys mods 00
+   1050  end

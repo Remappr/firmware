@@ -1,0 +1,66 @@
+      0  leds 800000 800000 800000 800000
+      0  # lights
+      0  > key 0 down
+      0  leds 000000 000000 000000 000000
+     50  > key 0 up
+    100  > key 0 down
+    100  leds 800000 800000 800000 800000
+    150  > key 0 up
+    200  > key 1 down
+    200  leds 900000 900000 900000 900000
+    250  > key 1 up
+    300  > key 2 down
+    300  leds 903600 903600 903600 903600
+    350  > key 2 up
+    400  > key 3 down
+    400  leds 903b09 903b09 903b09 903b09
+    450  > key 3 up
+    500  # held, it still acts once
+    500  > key 2 down
+    500  leds 906e09 906e09 906e09 906e09
+   1000  > key 2 up
+   1100  # the BLE host; the USB key does nothing
+   1100  > key 4 down
+   1100  ble host 2
+   1120  > key 4 up
+   1140  > key 5 down
+   1140  ble next host
+   1160  > key 5 up
+   1180  > key 6 down
+   1180  ble previous host
+   1200  > key 6 up
+   1220  > key 7 down
+   1220  ble clear host 0
+   1240  > key 7 up
+   1260  > key 8 down
+   1280  > key 8 up
+   1300  # rollover mode, the switched rail, the motor
+   1300  > key 9 down
+   1300  nkro 1
+   1320  > key 9 up
+   1340  > key 9 down
+   1340  nkro 0
+   1360  > key 9 up
+   1380  rail 1
+   1380  > key 10 down
+   1400  > key 10 up
+   1420  rail 0
+   1420  > key 11 down
+   1440  > key 11 up
+   1460  rail 1
+   1460  > key 12 down
+   1460  motor on
+   1475  motor off
+   1480  > key 12 up
+   1700  # behind a tap-dance
+   1700  > key 14 down
+   1720  > key 14 up
+   1850  leds 000000 000000 000000 000000
+   1940  > key 14 down
+   1960  > key 14 up
+   1980  > key 14 down
+   2000  > key 14 up
+   2130  ble next host
+   2220  # reset, on the press
+   2220  > key 15 down
+   2220  reboot
