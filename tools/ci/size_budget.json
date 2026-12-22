@@ -56,16 +56,16 @@
   "used_rom": 244736
  },
  "app.remappr.keyboard.nrf52840dk.matrix@nrf52840dk/nrf52840": {
-  "used_ram": 29952,
-  "used_rom": 101376
+  "used_ram": 30464,
+  "used_rom": 102400
  },
  "app.remappr.keyboard.nrf52840dk.radio@nrf52840dk/nrf52840": {
   "used_ram": 87296,
   "used_rom": 200704
  },
  "app.remappr.keyboard.nrf52840dk.release@nrf52840dk/nrf52840": {
-  "used_ram": 34304,
-  "used_rom": 113664
+  "used_ram": 34816,
+  "used_rom": 114688
  },
  "app.remappr.keyboard.nrf54lm20dk.ble.control_auth@nrf54lm20dk/nrf54lm20a/cpuapp": {
   "used_ram": 87040,
@@ -117,7 +117,7 @@
  },
  "app.remappr.keyboard.nucleo_u5a5.cluster_key_device@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 90880,
-  "used_rom": 239616
+  "used_rom": 241664
  },
  "app.remappr.keyboard.nucleo_u5a5.control_auth@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 69376,
@@ -146,6 +146,10 @@
  "app.remappr.mouse.nrf52840dk.all@nrf52840dk/nrf52840": {
   "used_ram": 39424,
   "used_rom": 179200
+ },
+ "app.remappr.mouse.nrf52840dk.ble@nrf52840dk/nrf52840": {
+  "used_ram": 69376,
+  "used_rom": 319488
  },
  "app.remappr.mouse.nrf52840dk.esb_peer@nrf52840dk/nrf52840": {
   "used_ram": 82944,

@@ -31,25 +31,12 @@ extern "C" {
 #endif
 
 /**
- * Bring up the USB device stack and register the mouse HID interface.
+ * Register the mouse HID interface WITHOUT bringing up the USB device stack.
  *
- * Enables the device immediately on controllers without VBUS detection; on
- * VBUS-aware controllers enable is deferred to the VBUS-ready message.
- *
- * @return 0 on success, negative errno otherwise.
- */
-int remappr_hid_mouse_init(void);
-
-/**
- * Register the mouse HID interface WITHOUT bringing up the USB device stack —
- * the composite half of the call above.
- *
- * A keyboard that also has a pointer needs one usbd device carrying both, and
- * the stack must be enabled exactly once AFTER every interface is registered.
- * So the keyboard HID init registers this interface alongside its own and then
- * enables the device; remappr_hid_mouse_init() stays the standalone
- * pointer-node entry point (register + enable) and must not be called on an
- * image that also runs the keyboard HID init.
+ * The stack must be enabled exactly once, AFTER every interface of the image is
+ * registered. remappr_hid_init() registers this interface alongside the
+ * keyboard's and then enables the device; an image without the keyboard
+ * interface calls this, then remappr_usbd_start().
  *
  * @return 0 on success, negative errno otherwise.
  */

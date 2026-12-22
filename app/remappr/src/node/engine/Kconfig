@@ -127,23 +127,28 @@ config REMAPPR_NODE_ENGINE_CFG_LEADER_USAGES
 	range 1 1024
 
 # Keyboard keys, media keys and system control reach a host only through a
-# route this image builds: the USB keyboard interface (a hid_kbd node), the
+# route this image builds: the USB keyboard interface (a hid_kbd node), BLE, the
 # 2.4 GHz dongle link, or the cluster coordinator. Never from the Kconfig
 # default alone (plan §1 item 5): without a route GET_BEHAVIORS reports the
 # output missing and a push that uses it is refused.
 config REMAPPR_CLUSTER_FWD_KBD
 	default y if REMAPPR_CLUSTER
 
+# Media keys over BLE too. It is an opt-in on the keyboard because bonded hosts
+# cache its report map; no mouse or joystick has bonded with a host over BLE yet.
+config REMAPPR_BLE_CONSUMER
+	default y if REMAPPR_BLE
+
 config REMAPPR_BEHAVIOR_OUTPUT_KEYBOARD
-	default y if REMAPPR_HID || REMAPPR_RADIO_LINK_SVC || REMAPPR_CLUSTER_FWD_KBD
+	default y if REMAPPR_HID || REMAPPR_BLE || REMAPPR_RADIO_LINK_SVC || REMAPPR_CLUSTER_FWD_KBD
 	default n
 
 config REMAPPR_BEHAVIOR_OUTPUT_CONSUMER
-	default y if (REMAPPR_HID && $(dt_nodelabel_enabled,hid_consumer)) || REMAPPR_RADIO_LINK_SVC || REMAPPR_CLUSTER_FWD_KBD
+	default y if (REMAPPR_HID && $(dt_nodelabel_enabled,hid_consumer)) || REMAPPR_BLE_CONSUMER || REMAPPR_RADIO_LINK_SVC || REMAPPR_CLUSTER_FWD_KBD
 	default n
 
 config REMAPPR_BEHAVIOR_OUTPUT_SYSCTRL
-	default y if (REMAPPR_HID && $(dt_nodelabel_enabled,hid_sysctrl)) || REMAPPR_RADIO_LINK_SVC || REMAPPR_CLUSTER_FWD_KBD
+	default y if (REMAPPR_HID && $(dt_nodelabel_enabled,hid_sysctrl)) || REMAPPR_BLE_SYSCTRL || REMAPPR_RADIO_LINK_SVC || REMAPPR_CLUSTER_FWD_KBD
 	default n
 
 # A mouse's own buttons: &mouse KEY presses one of them.

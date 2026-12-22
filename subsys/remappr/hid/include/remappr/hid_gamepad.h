@@ -29,17 +29,11 @@ extern "C" {
 #endif
 
 /**
- * Register the gamepad interface and bring up the USB device stack. Register
- * every other interface of the image (the control interface) first.
+ * Register the gamepad interface only. The USB device starts once, after every
+ * interface: remappr_hid_init() where the image also has the keyboard
+ * interface, else remappr_usbd_start().
  *
  * @return 0 on success, negative errno otherwise.
- */
-int remappr_hid_gamepad_init(void);
-
-/**
- * Register the gamepad interface only. For an image whose keyboard interface
- * also enumerates (a joystick that types keys): register this first, then
- * remappr_hid_init() registers the keyboard and enables the stack once.
  */
 int remappr_hid_gamepad_register(void);
 

@@ -1,0 +1,12 @@
+# The mouse image's own options, from the app.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+
+DT_CONFIG_SLOTS := $(dt_nodelabel_enabled,config_a_partition)
+
+config REMAPPR_NODE_MOUSE
+	def_bool y
+
+rsource "../../app/remappr/src/node/mouse/Kconfig"
+
+source "Kconfig.zephyr"

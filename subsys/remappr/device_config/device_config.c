@@ -31,6 +31,9 @@
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 #include <remappr/diagnostics_svc.h>
 #endif
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+#include <remappr/safe_mode.h>
+#endif
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 #include <remappr/control_usb.h> /* identity Feature report (usb-ids-plan §8.2) */
 #include <remappr/device_runtime.h> /* identity link-busy flag */
@@ -131,7 +134,11 @@ static int diag_fill(void *user, struct remappr_diagnostics *out)
 		link = desc->link_up() ? REMAPPR_DIAG_LINK_UP : REMAPPR_DIAG_LINK_DOWN;
 		src.link_state = &link;
 	}
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	src.safe = remappr_safe_mode_retained_backend();
+#endif
 	remappr_diagnostics_collect(&src, out);
+	out->safe_mode = desc->recovery;
 	out->role = desc->info.role;
 	out->personality = desc->info.personality;
 	out->config_present = remappr_config_store_has_active(&store);
@@ -219,6 +226,13 @@ static int activate(void *user, const uint8_t *blob, size_t len)
 		return rc;
 	}
 	config_applied = true;
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	/* A freshly committed config is presumed good: clear any boot-counter trip,
+	 * so a host re-flash exits recovery on the next boot. If this one is bad
+	 * too, the counter simply re-trips. */
+	(void)remappr_safe_mode_mark_good(remappr_safe_mode_retained_backend(),
+					  rd_u32(&blob[8]));
+#endif
 	LOG_INF("Config v%u applied", rd_u32(&blob[8]));
 	return 0;
 }

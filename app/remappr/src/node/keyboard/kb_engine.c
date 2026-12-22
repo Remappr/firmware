@@ -27,7 +27,6 @@
 #include <dt-bindings/remappr/actions.h>  /* RO_/RMS_/RL_/RMAC_ value mirrors */
 #include <remappr/keymap_parse.h>         /* act/comp tokens, map_action, build_composites */
 #include <remappr/behavior.h>
-#include <remappr/host_link.h>            /* register built-in transports with the arbiter */
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 #include <remappr/function.h>
 #include <remappr/personality_adapter.h>
@@ -548,15 +547,6 @@ void engine_setup(void)
 	kb_base_layer_restore(&engine);
 	kb_unicode_mode_restore(&engine);
 	remappr_engine_set_base_persist_cb(&engine, kb_base_layer_persist, NULL);
-
-	/* Register the compiled-in USB/BLE/radio transports with the host-link
-	 * arbiter (engine_report / remappr_host_link_consumer drive it). A no-op on
-	 * a follower build, which forwards upstream instead of driving a local
-	 * host. */
-	remappr_host_link_register_builtins();
-#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
-	remappr_cluster_uplink_register(); /* §5.4: above them all while coordinated */
-#endif
 }
 
 const struct remappr_keymap *kb_builtin_keymap(void)

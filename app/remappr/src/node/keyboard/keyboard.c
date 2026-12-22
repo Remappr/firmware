@@ -38,10 +38,6 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #include <remappr/status_led.h> /* LINK LED follows the radio link (devicetree-declared) */
 #include <remappr/slider.h> /* devicetree-declared analog sliders */
 
-#if defined(CONFIG_REMAPPR_BLE)
-#include <remappr/ble.h>
-#endif
-
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
 #endif
@@ -54,13 +50,10 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #endif
 
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-#include <remappr/safe_mode.h>
-#include <remappr/safe_blob.h>
 /* Recovery verdict, set by the boot path's pipelines phase (§G): read by
  * load_stored_config() to load the compiled-in safe blob instead of the suspect
- * stored config, and by the run loop to keep recovery sticky (no auto mark-good
- * until a host commits a new config or the device is power-cycled). */
-bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loop */
+ * stored config. */
+bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + kb_rgb */
 #endif
 
 #include <zephyr/input/input.h>
@@ -73,6 +66,8 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
 #include <dt-bindings/remappr/actions.h>  /* RO_ RMS_ RL_ RMAC_ value mirrors */
 #include <remappr/keymap_parse.h>         /* pure parser: layout/actions/composites */
 
+#include "node_bringup.h"
+#include "node_safe_mode.h"
 #include "kb_internal.h"                  /* keymap[], code_to_position, DT geometry macros */
 
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
@@ -359,51 +354,6 @@ static void kb_release_lost(void)
 	}
 }
 
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-static bool kb_marked_good;
-
-/* Mark this boot good once it has run stably for a while — but NEVER in
- * recovery (recovery stays sticky until a host commits a new config or the
- * device is power-cycled), so a persistently bad config cannot auto-clear its
- * own trip. "Stable" is a delayed uptime milestone, not "transports came up",
- * so a config that faults seconds after boot is still caught by the counter on
- * the next reboot. */
-static void kb_mark_good_poll(void)
-{
-	if (kb_safe_mode || kb_marked_good ||
-	    k_uptime_get_32() < CONFIG_REMAPPR_SAFE_MODE_MARK_GOOD_MS) {
-		return;
-	}
-	uint32_t good_ver = 0U;
-
-#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
-	(void)remappr_device_config_active(&good_ver); /* none active: 0 */
-#endif
-	(void)remappr_safe_mode_mark_good(remappr_safe_mode_retained_backend(),
-					  good_ver);
-	kb_marked_good = true;
-}
-
-/* µs until the boot is due to be marked good (FOREVER once done or never). */
-static uint32_t kb_mark_good_wait_us(void)
-{
-	if (kb_safe_mode || kb_marked_good) {
-		return REMAPPR_APP_LOOP_FOREVER_US;
-	}
-	return remappr_app_loop_until(now_us(),
-				      CONFIG_REMAPPR_SAFE_MODE_MARK_GOOD_MS * 1000U);
-}
-#else
-static inline void kb_mark_good_poll(void)
-{
-}
-
-static inline uint32_t kb_mark_good_wait_us(void)
-{
-	return REMAPPR_APP_LOOP_FOREVER_US;
-}
-#endif /* CONFIG_REMAPPR_SAFE_MODE_SVC */
-
 /* Something steps once per KB tick until it is done: a held move/scroll key,
  * a forward edge the bus refused, the bench profile report. */
 static bool kb_loop_stepping(void)
@@ -434,7 +384,7 @@ static bool kb_loop_awake(void)
 static uint32_t kb_loop_wait_us(void)
 {
 	const uint32_t now = now_us();
-	uint32_t wait = kb_mark_good_wait_us();
+	uint32_t wait = node_mark_good_wait_us();
 	uint32_t dl;
 
 	if (remappr_engine_next_deadline(&engine, now, &dl)) {
@@ -511,8 +461,6 @@ static void kb_step(void)
 	/* §F pointer: a held mouse-move / scroll key produces motion per tick,
 	 * not per press. No-op while nothing pointer-ish is held. */
 	kb_pointer_tick();
-
-	kb_mark_good_poll();
 
 #if defined(CONFIG_REMAPPR_SCREEN) && defined(CONFIG_REMAPPR_BEHAVIOR)
 	kb_screen_follow(); /* a page may show the active layer */
@@ -619,13 +567,11 @@ static void kb_hid_state_changed(void *user)
 }
 #endif
 
-/* Bring up the control plane + output transports in the order the shared usbd
- * device requires: the control vendor-HID interface must register BEFORE
- * remappr_hid_init() enables the device. BLE/radio are non-fatal (the wired USB
- * path still types). The node bus comes up last here — before the RGB boot seed,
- * whose effect is flooded over it — together with the §7 services whose verbs
- * the control plane drives. Shared by both entry points. */
-static int kb_start_transports(void)
+/* Bring up the control plane + output transports (node_bringup.h has the steps
+ * every node shares). USB, BLE and the radio are non-fatal. The node bus comes up
+ * last here — before the RGB boot seed, whose effect is flooded over it —
+ * together with the §7 services whose verbs the control plane drives. */
+static void kb_start_transports(void)
 {
 #if defined(REMAPPR_HAVE_CONTROL)
 	control_setup();
@@ -635,7 +581,7 @@ static int kb_start_transports(void)
 	 * sit behind it (no-op where the board declares no ext_power node). */
 	extpower_init();
 
-	int err = remappr_hid_init();
+	int err = node_usb_start();
 
 	if (err) {
 		LOG_ERR("HID init failed (%d)", err);
@@ -645,34 +591,6 @@ static int kb_start_transports(void)
 		 * cannot fit its USB descriptors came up with no transport at all
 		 * rather than losing only the wired one. */
 	}
-
-#if defined(CONFIG_REMAPPR_BLE)
-	err = remappr_ble_init();
-	if (err) {
-		LOG_ERR("BLE init failed (%d)", err);
-		/* Non-fatal: the wired (USB) path still types. */
-	}
-#if defined(REMAPPR_HAVE_CONTROL)
-	else {
-		/* Only now does the glue own a profile manager, so the §13 profile
-		 * verbs can be wired (control_setup() ran before BLE came up). */
-		control_wire_profiles();
-	}
-#endif
-#endif
-
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	err = remappr_radio_init();
-	if (err) {
-		LOG_ERR("Radio link init failed (%d)", err);
-		/* Non-fatal: the wired (USB) path still types. */
-	}
-#endif
-#if defined(CONFIG_REMAPPR_POWER)
-	/* Idle clock: inputs keep it awake; after the timeouts the parts and the
-	 * radio sleep (never on external power). */
-	(void)remappr_power_svc_start();
-#endif
 
 #if defined(CONFIG_REMAPPR_HID_STATE)
 	/* §5.4 downstream host-state plane: register the LED/LAYER sinks (idempotent)
@@ -684,10 +602,9 @@ static int kb_start_transports(void)
 #endif
 
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-	/* P7 universal node: bring the node-bus link up and arm the role's HID
-	 * forwarding (follower forwards upstream; master merges followers in). Here,
-	 * not in one boot path, so the legacy entry point gets a bus too. */
-	(void)kb_node_bus_start();
+	/* P7 universal node: bring the links up and arm the role's HID forwarding
+	 * (follower forwards upstream; master merges followers in). */
+	node_links_start(kb_node_bus_start);
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	/* The boot role (Kconfig or the config's role_flags) never fires the role
 	 * observer, so push it once: the radio paired as STANDALONE_MAIN. */
@@ -695,9 +612,9 @@ static int kb_start_transports(void)
 					     ? (uint8_t)REMAPPR_ROLE_CLUSTER_MAIN
 					     : (uint8_t)REMAPPR_ROLE_FOLLOWER);
 #endif
+#else
+	node_links_start(NULL);
 #endif
-
-	return 0;
 }
 
 #if defined(CONFIG_REMAPPR_RGB_LED)
@@ -760,19 +677,6 @@ static void kb_input_start(void)
 
 #include <remappr/boot.h>
 
-static int kb_boot_hal(void)
-{
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	/* Latch a forced recovery before the boot path reads the counter, so holding
-	 * the safe-boot button at power-on always lands in recovery. */
-	if (remappr_safe_boot_button_pressed()) {
-		(void)remappr_safe_mode_force_recovery(
-			remappr_safe_mode_retained_backend());
-	}
-#endif
-	return 0;
-}
-
 /* The board's capabilities (kb_caps_bits(), shared with the control plane). */
 static const struct remappr_capabilities *kb_boot_caps(void)
 {
@@ -788,14 +692,14 @@ static int kb_boot_pipelines(const struct remappr_role_output *role)
 	/* The boot path resolved RECOVERY iff the safe-mode counter tripped (or a
 	 * forced request latched); record it before engine_setup() so the engine
 	 * loads the safe blob. */
-	kb_safe_mode = (role->personality == REMAPPR_PERSONALITY_RECOVERY);
+	kb_safe_mode = node_recovery();
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	/* Label the output adapter with the personality the boot path resolved
 	 * (RECOVERY in a recovery boot), so its action gate matches the keymap. */
 	kb_adapter_personality = role->personality;
 #endif
-#if !defined(CONFIG_REMAPPR_SAFE_MODE_SVC) && !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+#if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	ARG_UNUSED(role);
 #endif
 	engine_setup();
@@ -806,11 +710,7 @@ static int kb_boot_transports(const struct remappr_role_output *role)
 {
 	ARG_UNUSED(role);
 
-	int err = kb_start_transports();
-
-	if (err) {
-		return err;
-	}
+	kb_start_transports();
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	/* The boot path already started the modules (rgb_led's core among them);
 	 * this adds the app-specific per-key map + boot effect. */
@@ -839,7 +739,6 @@ static int kb_boot_transports(const struct remappr_role_output *role)
 #endif
 
 static const struct remappr_boot_ops kb_boot_ops = {
-	.hal_init = kb_boot_hal,
 	.board_caps = kb_boot_caps,
 	.config_load = kb_boot_config_load,
 	.pipelines_start = kb_boot_pipelines,

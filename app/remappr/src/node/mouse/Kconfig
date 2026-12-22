@@ -11,6 +11,10 @@ config REMAPPR_USBD_PID
 	default 0x0003
 endif
 
+# Over BLE it shows up as a mouse (0x03C2), not as the default keyboard.
+config BT_DEVICE_APPEARANCE
+	default 962 if REMAPPR_BLE
+
 # The pointer accumulator behind the USB pointer interface.
 config REMAPPR_MOUSE
 	default y if REMAPPR_HID_MOUSE

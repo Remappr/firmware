@@ -32,14 +32,12 @@
 #include <remappr/behavior_info.h>
 #include <remappr/table_limits.h>
 #include <remappr/device_config.h> /* the control core and the store */
+#include "node_safe_mode.h" /* §19 rebind presence */
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h> /* relay-only control: poll + reply over the 2.4 GHz link (§6) */
 #endif
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-#include <remappr/safe_mode.h> /* §19 rebind presence */
-#endif
-#if defined(CONFIG_REMAPPR_BLE)
-#include <remappr/ble.h> /* §13 profile slots: the manager + its action sink */
+#include <remappr/safe_mode.h> /* GET_DIAGNOSTICS: the boot counter */
 #endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC) && defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
 #include <remappr/boot.h>
@@ -458,9 +456,8 @@ REMAPPR_CONTROL_CONTRIBUTOR_DEFINE(kb_control, kb_control_wire);
 
 /* Wire the control core to every compiled transport. load_stored_config()
  * started it (the device config service: the store, the config verbs, the
- * identity, every contributor's verbs, the keyboard's own among them); the USB
- * interface must be registered before remappr_hid_init() enables the shared
- * usbd device (the BLE GATT service is static, so it needs no setup here). */
+ * identity, every contributor's verbs, the keyboard's own among them); the
+ * transports themselves register in node_usb_start() and the BLE init. */
 void control_setup(void)
 {
 	struct remappr_control *c = remappr_device_config_control();
@@ -477,47 +474,8 @@ void control_setup(void)
 	 * the first control_poll()) rather than in the boot-sequence-only HAL hook.
 	 * A board without the safe-mode glue has no presence source, so rebind is
 	 * disabled there (a factory-fresh device still TOFU-binds the first host). */
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	remappr_device_runtime_control_attach(c, remappr_safe_boot_button_pressed());
-#else
-	remappr_device_runtime_control_attach(c, false);
-#endif
-
-#if defined(CONFIG_REMAPPR_CONTROL_USB)
-	{
-		int err = remappr_control_usb_init();
-
-		if (err) {
-			LOG_ERR("Control USB transport init failed (%d)", err);
-		}
-	}
-#endif
+	remappr_device_runtime_control_attach(c, node_presence());
 }
-
-#if defined(CONFIG_REMAPPR_BLE)
-static int kb_profile_cmd(bool select, uint8_t idx)
-{
-	return select ? remappr_ble_select_profile(idx) : remappr_ble_clear_profile(idx);
-}
-
-void control_wire_profiles(void)
-{
-	struct remappr_profile_mgr *mgr = remappr_ble_profiles();
-
-	if (mgr == NULL) {
-		return; /* BLE init failed: leave the profile verbs reporting ERR_CMD */
-	}
-
-	/* The manager is the glue's own (one slot per bt_id/bond); the action sink is
-	 * the same one the local profile-switch bindings already drive, so a host
-	 * switch over the control plane and one from a key take the identical path. */
-	remappr_control_set_profiles(remappr_device_config_control(), mgr,
-				     remappr_ble_apply_action, NULL);
-	/* The manager races the BT RX callbacks; the glue's own select/clear take
-	 * its lock, so the control verbs go through them. */
-	remappr_control_set_profile_cmd(remappr_device_config_control(), kb_profile_cmd);
-}
-#endif
 
 /* Service the pending control requests of every transport (non-blocking): the
  * role event this node owes its hosts first, then the runtime's dispatch. */

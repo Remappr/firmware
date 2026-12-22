@@ -31,6 +31,7 @@
 #endif
 
 #include "joystick_app.h"
+#include "node_safe_mode.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
@@ -426,12 +427,18 @@ int joystick_config_init(void)
 {
 	(void)config_open();
 
+	/* In recovery the joystick runs its defaults and says so, so the app offers
+	 * a re-flash. */
+	desc.recovery = node_recovery();
+	desc.info.personality = desc.recovery ? REMAPPR_PERSONALITY_RECOVERY
+					      : REMAPPR_PERSONALITY_JOYSTICK_NODE;
+
 	int rc = remappr_device_config_init(&desc);
 
 	/* The runtime serves the control transports (USB, the dongle relay) into
-	 * this core. A joystick has no presence button: only one with no bonded
-	 * host takes a new one. */
-	remappr_device_runtime_control_attach(remappr_device_config_control(), false);
+	 * this core. A held safe-boot button is the presence a new host needs;
+	 * without one only a joystick with no bonded host takes a new one. */
+	remappr_device_runtime_control_attach(remappr_device_config_control(), node_presence());
 	joystick_cal_migrate();
 
 	remappr_control_set_joystick_ops(remappr_device_config_control(),

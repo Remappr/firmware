@@ -40,6 +40,14 @@ cluster coordinator; without one GET_BEHAVIORS reports the output missing and
 a config that uses it is refused. `Minimal` builds the engine out (0.1.0
 behavior).
 
+## BLE and safe mode
+
+With the `remappr-ble` snippet the joystick also reports the keys and media keys
+its buttons are bound to over BLE, and takes a config there. The gamepad report
+itself has no BLE form yet. On a board with a `safe-boot` button it has
+[safe mode](../../../../../docs/standards/safe-mode-and-config-slots.md), as the
+mouse does.
+
 ## Hardware
 
 Any Zephyr board with a USB device controller, ADC channels for the axes and

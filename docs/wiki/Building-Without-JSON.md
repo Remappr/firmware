@@ -143,7 +143,7 @@ Snippets add transports and roles. They go **before** `--`.
 | `remappr-dongle-radio` | The dongle's radio family and pairing crypto (every dongle) |
 | `remappr-esb-peer` | The other half of a split over ESB (with `remappr-radio-local` and an esb-peer cluster port) |
 | `remappr-ble-peer` | The other half of a split over BLE (with `remappr-ble` and a ble-peer cluster port) |
-| `remappr-ble` | BLE HID with multi-host profiles and the BLE control service |
+| `remappr-ble` | BLE HID with multi-host profiles and the BLE control service: a keyboard, a mouse, or the keys of a joystick (no gamepad report yet) |
 | `remappr-node-bus-main` | This node is the fixed node-bus coordinator |
 | `remappr-failover-degrade` | Followers go standalone when the coordinator is lost |
 | `remappr-failover-election` | Scored coordinator election and failover |

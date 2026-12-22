@@ -194,20 +194,3 @@ int remappr_hid_mouse_register(void)
 	}
 	return 0;
 }
-
-int remappr_hid_mouse_init(void)
-{
-	int err = remappr_hid_mouse_register();
-
-	if (err) {
-		return err;
-	}
-
-	err = remappr_usbd_start();
-	if (err) {
-		return err;
-	}
-
-	LOG_INF("Remappr HID mouse initialized (8 buttons, 16-bit deltas)");
-	return 0;
-}
