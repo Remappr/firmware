@@ -171,7 +171,7 @@ struct nb_ctrl_handler {
 	(2 * IS_ENABLED(CONFIG_REMAPPR_HID_STATE_SYNC) +                        \
 	 IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ROSTER) +                           \
 	 IS_ENABLED(CONFIG_REMAPPR_OTA_SVC) +                                   \
-	 IS_ENABLED(CONFIG_REMAPPR_HAPTIC_SVC) +                                \
+	 IS_ENABLED(CONFIG_REMAPPR_HAPTIC_SVC_SYNC) +                           \
 	 IS_ENABLED(CONFIG_REMAPPR_OLED) +                                      \
 	 IS_ENABLED(CONFIG_REMAPPR_RGB_LED_SYNC) +                              \
 	 IS_ENABLED(CONFIG_REMAPPR_CLUSTER_RELAY) +                             \

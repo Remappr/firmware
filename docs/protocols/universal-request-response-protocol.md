@@ -571,7 +571,7 @@ pair (§8.2). **PROVISIONAL** until first HW bring-up.
 | 0x30   | SET_RGB        | arg: `u8 effect,hue,sat,val,speed` (unchanged 5-byte form; sealed) |
 | 0x31   | GET_RGB_STATE  | data: current effect state              |
 | 0x32   | SET_PER_KEY    | per-key map (chunked if large; sealed)  |
-| 0x33   | HAPTIC_PULSE   | arg: `u8 effect, u8 intensity, u16 duration_ms` (== the §7 HAPTIC_TRIGGER body; sealed). The node fires it cluster-wide: §7 flood + self-apply |
+| 0x33   | HAPTIC_PULSE   | arg: `u8 effect, u8 intensity, u16 duration_ms` (== the §7 HAPTIC_TRIGGER body; sealed). The node fires it cluster-wide: §7 flood + self-apply (without a node bus, on itself) |
 | 0x34   | SET_DISPLAY    | arg: raw DISPLAY_DATA body `u8 slot, u8 flags, u8 len, len×text` (§7 codec; sealed). Cluster-wide push like HAPTIC_PULSE |
 
 SET_RGB keeps opcode 0x30 and its exact 5-byte arg, so the existing RGB handler

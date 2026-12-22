@@ -681,7 +681,8 @@ typedef int (*remappr_control_rgb_fn)(void *user, uint8_t effect, uint8_t hue,
 
 /**
  * Called on a HAPTIC_PULSE command with the decoded trigger. The glue fires it
- * cluster-wide (remappr_haptic_fire: §7 HAPTIC_TRIGGER flood + self-apply).
+ * cluster-wide (remappr_haptic_fire: §7 HAPTIC_TRIGGER flood + self-apply;
+ * without a node bus, on this device).
  * @return 0 on success; non-zero maps to REMAPPR_CTRL_ERR_INVALID (e.g. an
  * unknown effect id).
  */

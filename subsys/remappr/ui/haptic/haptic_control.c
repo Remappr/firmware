@@ -10,8 +10,9 @@
 #include <remappr/control_contributor.h>
 #include <remappr/haptic_svc.h>
 
-/* Fire the decoded trigger cluster-wide — §7 flood + self-apply. A bad effect
- * id is the service's -EINVAL -> ERR_INVALID. */
+/* Fire the decoded trigger cluster-wide — §7 flood + self-apply, or on this
+ * device alone without a node bus. A bad effect id is the service's -EINVAL ->
+ * ERR_INVALID. */
 static int haptic_pulse(void *user, uint8_t effect, uint8_t intensity, uint16_t duration_ms)
 {
 	ARG_UNUSED(user);

@@ -1,10 +1,12 @@
 /*
  * Remappr haptic service (§7, M10d) — drives the pure lib/haptic envelope onto a
- * PWM actuator over the node-bus downstream CONTROL plane.
+ * PWM actuator.
  *
- * A HAPTIC_TRIGGER verb (flooded by an event source) is decoded, latched with a
- * local start timestamp, and a periodic work item samples the amplitude envelope
- * onto the chosen `remappr,haptic` PWM channel until the effect finishes. The
+ * A trigger is latched with a local start timestamp, and a periodic work item
+ * samples the amplitude envelope onto the chosen `remappr,haptic` PWM channel
+ * until the effect finishes. With REMAPPR_HAPTIC_SVC_SYNC it arrives as a
+ * HAPTIC_TRIGGER verb flooded over the node-bus downstream CONTROL plane;
+ * without it remappr_haptic_fire() plays on this device alone. The
  * actuator is optional: a node without one (or native_sim) still latches and
  * evaluates the envelope, it just skips the PWM push.
  *
@@ -19,12 +21,14 @@
 #include <remappr/haptic_svc.h>
 #include <remappr/module_mgr.h>
 #include <remappr/haptic.h>
+#if defined(CONFIG_REMAPPR_HAPTIC_SVC_SYNC)
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
+#endif
 
 LOG_MODULE_REGISTER(remappr_haptic, CONFIG_REMAPPR_HAPTIC_SVC_LOG_LEVEL);
 
-/* Active trigger + its local start time, guarded against the node_bus thread. */
+/* Active trigger + its local start time, guarded against the firing thread. */
 static struct k_spinlock        hap_lock;
 static struct remappr_haptic_trigger hap_cur;
 static uint32_t                 hap_start_ms;
@@ -58,6 +62,18 @@ static void hap_drive(uint8_t amplitude)
 #endif
 }
 
+/* Latch @p t as the playing effect, replacing any other. */
+static void hap_play(const struct remappr_haptic_trigger *t)
+{
+	K_SPINLOCK(&hap_lock) {
+		hap_cur = *t;
+		hap_start_ms = k_uptime_get_32();
+		hap_active = true;
+	}
+	k_work_reschedule(&hap_dwork, K_NO_WAIT); /* sample immediately */
+}
+
+#if defined(CONFIG_REMAPPR_HAPTIC_SVC_SYNC)
 /* ---- HAPTIC_TRIGGER control-verb sink (§7) ------------------------------- */
 
 static void hap_on_control(const struct remappr_ctrl_header *h,
@@ -76,13 +92,9 @@ static void hap_on_control(const struct remappr_ctrl_header *h,
 		return;
 	}
 
-	K_SPINLOCK(&hap_lock) {
-		hap_cur = t;
-		hap_start_ms = k_uptime_get_32();
-		hap_active = true;
-	}
-	k_work_reschedule(&hap_dwork, K_NO_WAIT); /* sample immediately */
+	hap_play(&t);
 }
+#endif /* CONFIG_REMAPPR_HAPTIC_SVC_SYNC */
 
 /* ---- periodic render ----------------------------------------------------- */
 
@@ -124,13 +136,13 @@ static void hap_render_work(struct k_work *w)
 
 int remappr_haptic_fire(const struct remappr_haptic_trigger *t)
 {
-	uint8_t body[REMAPPR_HAPTIC_TRIGGER_LEN];
-	int n;
-
 	if (t == NULL || t->effect >= REMAPPR_HAPTIC_EFFECT_COUNT) {
 		return -EINVAL;
 	}
-	n = remappr_haptic_encode(t, body);
+#if defined(CONFIG_REMAPPR_HAPTIC_SVC_SYNC)
+	uint8_t body[REMAPPR_HAPTIC_TRIGGER_LEN];
+	int n = remappr_haptic_encode(t, body);
+
 	if (n < 0) {
 		return n;
 	}
@@ -138,6 +150,13 @@ int remappr_haptic_fire(const struct remappr_haptic_trigger *t)
 	return remappr_node_bus_send_control(REMAPPR_PKT_HAPTIC_TRIGGER,
 					     REMAPPR_CTRL_BROADCAST, body,
 					     REMAPPR_HAPTIC_TRIGGER_LEN);
+#else
+	if (!hap_inited) {
+		return -ENODEV; /* the module is not started (recovery) */
+	}
+	hap_play(t);
+	return 0;
+#endif
 }
 
 uint8_t remappr_haptic_current_amplitude(void)
@@ -151,8 +170,10 @@ int remappr_haptic_init(void)
 		return 0;
 	}
 
+#if defined(CONFIG_REMAPPR_HAPTIC_SVC_SYNC)
 	(void)remappr_node_bus_add_control_handler(REMAPPR_PKT_HAPTIC_TRIGGER,
 						   hap_on_control, NULL);
+#endif
 
 #if HAPTIC_HAVE_PWM
 	if (!device_is_ready(hap_pwm.dev)) {
