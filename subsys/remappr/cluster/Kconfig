@@ -183,10 +183,10 @@ config REMAPPR_CLUSTER_BLE_PEER_YIELD_MS
 	default 3000
 	range 500 30000
 	help
-	  A bonded half with no peer link runs the role of its last link first
-	  (the central scans, the peripheral advertises) and the other in turns
-	  of this length, so two halves that recorded the same role still meet
-	  (§8.5).
+	  A bonded half with no peer link runs the role of its last link all the
+	  time (the central scans, the peripheral advertises). Every second
+	  period of this length the other role joins it, so two halves that
+	  recorded the same role still meet (§8.5).
 
 config REMAPPR_CLUSTER_PEER
 	bool

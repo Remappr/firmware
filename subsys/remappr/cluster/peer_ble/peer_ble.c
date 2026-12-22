@@ -505,7 +505,7 @@ static void scan_apply(uint8_t want)
 	};
 	int err;
 
-	if (want == scan_on || conn_busy()) {
+	if (want == scan_on || (want != REMAPPR_PBLE_SCAN_OFF && conn_busy())) {
 		return;
 	}
 	scan_stop();
@@ -523,9 +523,9 @@ static void scan_apply(uint8_t want)
 /* ---- the plan ------------------------------------------------------------ */
 
 /* 0 .. YIELD_MS/2 from this half's identity address. Two halves that lose the
- * link together with the same last role would otherwise turn in step, both
- * scanning then both advertising, and never meet (D6 BLE HIL 2026-12-09);
- * different periods drift apart until one scans while the other advertises. */
+ * link together with the same last role would otherwise turn in step and could
+ * start connecting to each other at the same moment every time (D6 BLE HIL
+ * 2026-12-09); different periods drift apart. */
 static uint32_t yield_skew(void)
 {
 	bt_addr_le_t own[CONFIG_BT_ID_MAX];

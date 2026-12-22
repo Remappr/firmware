@@ -21,11 +21,6 @@ static bool window_open(const struct remappr_pble *p, uint32_t now)
 	return p->pairing && !reached(now, p->pair_end);
 }
 
-static uint8_t other(uint8_t role)
-{
-	return role == REMAPPR_PBLE_CENTRAL ? REMAPPR_PBLE_PERIPHERAL : REMAPPR_PBLE_CENTRAL;
-}
-
 void remappr_pble_init(struct remappr_pble *p, uint32_t yield_ms, uint32_t now)
 {
 	memset(p, 0, sizeof(*p));
@@ -91,21 +86,22 @@ static void tick_linked(struct remappr_pble *p, uint32_t now, struct remappr_pbl
 	p->last_role = p->link_role;
 }
 
-/* Unlinked and bonded: the last role first, then the two in turns. */
+/* Unlinked and bonded: the last role all the time, so halves that recorded
+ * opposite roles meet whenever both are up. The other role joins it every second
+ * period, for two halves that recorded the same one. */
 static void tick_reconnect(const struct remappr_pble *p, uint32_t now,
 			   struct remappr_pble_plan *out)
 {
+	const bool both = (((now - p->unlinked_since) / p->yield_ms) & 1U) != 0U;
 	uint8_t role = p->last_role;
 
 	if (role == REMAPPR_PBLE_NONE) {
 		role = p->host ? REMAPPR_PBLE_CENTRAL : REMAPPR_PBLE_PERIPHERAL;
 	}
-	if ((((now - p->unlinked_since) / p->yield_ms) & 1U) != 0U) {
-		role = other(role);
-	}
-	if (role == REMAPPR_PBLE_CENTRAL) {
+	if (both || role == REMAPPR_PBLE_CENTRAL) {
 		out->scan = REMAPPR_PBLE_SCAN_RECONNECT;
-	} else {
+	}
+	if (both || role == REMAPPR_PBLE_PERIPHERAL) {
 		out->adv = REMAPPR_PBLE_ADV_BONDED;
 	}
 }
