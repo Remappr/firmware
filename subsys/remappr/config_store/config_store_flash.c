@@ -56,7 +56,17 @@ static int be_erase(void *ctx, uint8_t slot)
 	if (rc != 0) {
 		return rc;
 	}
+
+	/* A slot erase busy-waits in the driver (nRF52 without a radio sync: ~0.5 s
+	 * for 16 KB). At the caller's priority that starves the node bus: a
+	 * coordinator's beacons stop and its members elect another one. Erase below
+	 * every working thread. */
+	const k_tid_t me = k_current_get();
+	const int prio = k_thread_priority_get(me);
+
+	k_thread_priority_set(me, K_LOWEST_APPLICATION_THREAD_PRIO);
 	rc = flash_area_erase(fa, 0, fa->fa_size);
+	k_thread_priority_set(me, prio);
 	flash_area_close(fa);
 	return rc;
 }

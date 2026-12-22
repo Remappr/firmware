@@ -29,10 +29,25 @@ config ESB_MAX_PAYLOAD_LENGTH
 # A whole-page flash erase stalls the CPU, radio ISRs included, for up to ~85 ms
 # per page on nRF52 — long enough to time out an in-flight uplink and drop the
 # link (a config push relayed over the radio erases the store slot, so its reply
-# was lost). Erase in short slices so the radio thread runs between them. No
-# effect on parts without NVMC partial erase (nRF54L RRAM).
+# was lost). Erase in short slices, with the radio running between them
+# (SOC_FLASH_NRF_RADIO_SYNC_ESB). No effect on parts without NVMC partial erase
+# (nRF54L RRAM).
 config SOC_FLASH_NRF_PARTIAL_ERASE
 	default y
+
+choice SOC_FLASH_NRF_RADIO_SYNC_CHOICE
+	default SOC_FLASH_NRF_RADIO_SYNC_ESB if ESB && !BT && HAS_HW_NRF_NVMC_PE
+
+config SOC_FLASH_NRF_RADIO_SYNC_ESB
+	bool "Flash driver leaves the ESB radio time between slices"
+	depends on ESB && !BT && MULTITHREADING
+	depends on HAS_HW_NRF_NVMC_PE && SOC_FLASH_NRF_PARTIAL_ERASE
+	help
+	  Sleep after each partial-erase slice (nordic/flash_sync_esb.c), so the
+	  radio keeps answering and other threads run during an erase. Slices
+	  run back to back drop an ESB link in ~100 ms.
+
+endchoice
 
 config REMAPPR_ESB_TX_POWER_DBM
 	int "ESB transmit power (dBm)"

@@ -167,6 +167,37 @@ static uint8_t push(uint32_t ver, enum remappr_personality personality)
 	return (v != REMAPPR_CTRL_OK) ? v : req(REMAPPR_CMD_COMMIT_CONFIG, NULL, 0);
 }
 
+/* A thread below the caller's priority, as the node bus is below the main loop. */
+static atomic_t beats;
+static void beat_fn(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	while (true) {
+		(void)atomic_inc(&beats);
+		k_msleep(1);
+	}
+}
+
+K_THREAD_DEFINE(beat_tid, 1024, beat_fn, NULL, NULL, NULL, 6, 0, 0);
+
+/* A push erases a whole slot; a coordinator must keep beaconing meanwhile. */
+ZTEST(device_config, test_slot_erase_lets_lower_threads_run)
+{
+	zassert_ok(remappr_device_config_init(boot(true)));
+
+	const int prio = k_thread_priority_get(k_current_get());
+
+	zassert_true(prio < 6, "the caller must outrank the beating thread");
+
+	const atomic_val_t before = atomic_get(&beats);
+
+	zassert_equal(req(REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0), REMAPPR_CTRL_OK, "begin");
+	zassert_true(atomic_get(&beats) - before >= 5, "starved during the erase");
+	zassert_equal(k_thread_priority_get(k_current_get()), prio, "priority restored");
+}
+
 ZTEST(device_config, test_empty_store_runs_on_defaults)
 {
 	const uint8_t *blob;
