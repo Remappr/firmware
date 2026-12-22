@@ -15,8 +15,17 @@ runs:
     - name: Host dependencies
       shell: bash
       run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends gperf ccache device-tree-compiler gcc-multilib
+        packages="gperf ccache device-tree-compiler gcc-multilib"
+        # The runner's Azure mirror sometimes trickles at ~100 kB/s, which never
+        # trips apt's own timeouts. A healthy download takes under a minute, so
+        # cut it off and retry from the next mirror, keeping what was fetched.
+        for try in 1 2 3; do
+          sudo timeout -k 10 90 sh -c "apt-get update && apt-get install -y --no-install-recommends --download-only $packages" && break
+          echo "::warning::apt download attempt $try of 3 failed or timed out"
+          [ "$try" -lt 3 ] || exit 1
+          sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt
+        done
+        sudo apt-get install -y --no-install-recommends $packages
         python3 -m venv .venv
         .venv/bin/pip install west
         echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
