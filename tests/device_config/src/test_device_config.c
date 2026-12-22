@@ -185,6 +185,14 @@ K_THREAD_DEFINE(beat_tid, 1024, beat_fn, NULL, NULL, NULL, 6, 0, 0);
 /* A push erases a whole slot; a coordinator must keep beaconing meanwhile. */
 ZTEST(device_config, test_slot_erase_lets_lower_threads_run)
 {
+	const struct flash_area *fa;
+	const uint8_t used[16] = {0};
+
+	wipe();
+	/* A push stages into config_b on an empty store. */
+	zassert_ok(flash_area_open(FIXED_PARTITION_ID(config_b_partition), &fa));
+	zassert_ok(flash_area_write(fa, 0, used, sizeof(used)));
+	flash_area_close(fa);
 	zassert_ok(remappr_device_config_init(boot(true)));
 
 	const int prio = k_thread_priority_get(k_current_get());
@@ -196,6 +204,13 @@ ZTEST(device_config, test_slot_erase_lets_lower_threads_run)
 	zassert_equal(req(REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0), REMAPPR_CTRL_OK, "begin");
 	zassert_true(atomic_get(&beats) - before >= 5, "starved during the erase");
 	zassert_equal(k_thread_priority_get(k_current_get()), prio, "priority restored");
+
+	/* The slot is blank now: nothing to erase. */
+	const int64_t t0 = k_uptime_get();
+
+	zassert_equal(req(REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0), REMAPPR_CTRL_OK, "again");
+	zassert_true(k_uptime_get() - t0 < CONFIG_FLASH_SIMULATOR_MIN_ERASE_TIME_US / 1000,
+		     "erased blank pages");
 }
 
 ZTEST(device_config, test_empty_store_runs_on_defaults)
