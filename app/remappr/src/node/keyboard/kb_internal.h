@@ -386,7 +386,7 @@ void kb_bind_active_autocorrect(void);
 
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 /* Recovery verdict: the boot path (main.c) resolves and owns it; load_stored_
- * config() and the run loop read it. */
+ * config() and kb_rgb.c read it. */
 extern bool kb_safe_mode;
 #endif
 

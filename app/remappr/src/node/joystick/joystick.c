@@ -54,6 +54,7 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #include "joystick_app.h"
 #include "node_action.h"
 #include "node_bringup.h"
+#include "node_safe_mode.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
@@ -370,7 +371,8 @@ static bool awake(void)
 /* Sleep until an event, a wake (control request) or, while something is
  * pending (a report the host has not taken, while awake; a calibration
  * capture), the next busy tick; then apply everything queued (bounded) and any
- * owed release. Asleep with nothing captured it waits for an event only. */
+ * owed release. Asleep with nothing captured it waits for an event only (and,
+ * once, until the boot is due to be marked good). */
 static void wait_events(void)
 {
 	const bool busy = (dirty && awake()) || remappr_axes_calibrating();
@@ -378,6 +380,7 @@ static void wait_events(void)
 				: REMAPPR_APP_LOOP_FOREVER_US;
 	struct joy_evt je;
 
+	wait_us = MIN(wait_us, node_mark_good_wait_us());
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	wait_us = node_engine_wait_us(wait_us); /* tap-hold, macro steps */
 #endif

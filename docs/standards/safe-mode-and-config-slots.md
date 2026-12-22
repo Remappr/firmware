@@ -5,7 +5,10 @@ Implemented in Phase G: `lib/safe_mode/include/remappr/safe_mode.h` + `lib/safe_
 boot-attempt FSM), `lib/config_blob/include/remappr/safe_blob.h` + `lib/config_blob/safe_blob.c`
 (compiled-in recovery keymap), `subsys/remappr/safe_mode/` (retained-RAM backend
 + safe-boot button), and the boot integration in
-`subsys/remappr/boot/remappr_boot.c`. All gated behind `CONFIG_REMAPPR_SAFE_MODE`
+`subsys/remappr/boot/remappr_boot.c`. Every input node (keyboard, mouse,
+joystick) gets it from the node runtime,
+`app/remappr/src/node/node_safe_mode.c`, on by default where the board declares
+a `safe-boot` button (`app/remappr/Kconfig.hw`). All gated behind `CONFIG_REMAPPR_SAFE_MODE`
 / `CONFIG_REMAPPR_SAFE_MODE_SVC` (default off); the legacy build is byte-identical
 until opt-in.
 
@@ -61,7 +64,11 @@ resets when the app calls `remappr_safe_mode_mark_good`. "Good" is defined as a
 8000 ms), **not** "transports came up". Transports-up is too early: a config that
 faults on the first keypress would already be marked good and never trip. A
 config also marks good on a successful `config_store` commit (a host pushed a
-known-good config — this is how a re-flash exits recovery).
+known-good config — this is how a re-flash exits recovery); the device config
+service does that for every image.
+
+The counter and the mark-good belong together: `node_safe_mode.c` holds both, so
+no node can count its normal restarts as failed boots.
 
 Recovery is **sticky**: while in recovery the app does NOT auto-mark-good, so a
 persistently bad config cannot clear its own trip. It clears only on a commit or
@@ -101,6 +108,13 @@ The dominant risk is entering recovery when the config is fine:
   the keyboard_node output adapter (when `REMAPPR_PERSONALITY_ADAPTER` is on) is
   labeled with the boot-resolved personality — so the safe blob's letter keys and
   its bootloader (SYSTEM) verb route by design, not coincidence.
+
+- **Each node says what recovery means for it.** `node_recovery()` is settled when
+  a node's pipelines step starts. The keyboard then runs the safe blob; a mouse
+  or joystick runs its built-in settings (native buttons, motion and axes) and
+  reports the RECOVERY personality. Their USB control interface is up before the
+  verdict, so the host always reaches them. A mouse's live tweaks do not run in
+  recovery and stay in flash with the stored config.
 
 ## Notes / corrections carried from the audit
 

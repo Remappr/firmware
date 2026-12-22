@@ -32,11 +32,12 @@
 #include <remappr/behavior_info.h>
 #include <remappr/table_limits.h>
 #include <remappr/device_config.h> /* the control core and the store */
+#include "node_safe_mode.h" /* §19 rebind presence */
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h> /* relay-only control: poll + reply over the 2.4 GHz link (§6) */
 #endif
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-#include <remappr/safe_mode.h> /* §19 rebind presence */
+#include <remappr/safe_mode.h> /* GET_DIAGNOSTICS: the boot counter */
 #endif
 #if defined(CONFIG_REMAPPR_BLE)
 #include <remappr/ble.h> /* §13 profile slots: the manager + its action sink */
@@ -476,11 +477,7 @@ void control_setup(void)
 	 * the first control_poll()) rather than in the boot-sequence-only HAL hook.
 	 * A board without the safe-mode glue has no presence source, so rebind is
 	 * disabled there (a factory-fresh device still TOFU-binds the first host). */
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	remappr_device_runtime_control_attach(c, remappr_safe_boot_button_pressed());
-#else
-	remappr_device_runtime_control_attach(c, false);
-#endif
+	remappr_device_runtime_control_attach(c, node_presence());
 }
 
 #if defined(CONFIG_REMAPPR_BLE)

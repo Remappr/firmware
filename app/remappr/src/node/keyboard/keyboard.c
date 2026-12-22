@@ -54,13 +54,10 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #endif
 
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-#include <remappr/safe_mode.h>
-#include <remappr/safe_blob.h>
 /* Recovery verdict, set by the boot path's pipelines phase (§G): read by
  * load_stored_config() to load the compiled-in safe blob instead of the suspect
- * stored config, and by the run loop to keep recovery sticky (no auto mark-good
- * until a host commits a new config or the device is power-cycled). */
-bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loop */
+ * stored config. */
+bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + kb_rgb */
 #endif
 
 #include <zephyr/input/input.h>
@@ -74,6 +71,7 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
 #include <remappr/keymap_parse.h>         /* pure parser: layout/actions/composites */
 
 #include "node_bringup.h"
+#include "node_safe_mode.h"
 #include "kb_internal.h"                  /* keymap[], code_to_position, DT geometry macros */
 
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
@@ -360,51 +358,6 @@ static void kb_release_lost(void)
 	}
 }
 
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-static bool kb_marked_good;
-
-/* Mark this boot good once it has run stably for a while — but NEVER in
- * recovery (recovery stays sticky until a host commits a new config or the
- * device is power-cycled), so a persistently bad config cannot auto-clear its
- * own trip. "Stable" is a delayed uptime milestone, not "transports came up",
- * so a config that faults seconds after boot is still caught by the counter on
- * the next reboot. */
-static void kb_mark_good_poll(void)
-{
-	if (kb_safe_mode || kb_marked_good ||
-	    k_uptime_get_32() < CONFIG_REMAPPR_SAFE_MODE_MARK_GOOD_MS) {
-		return;
-	}
-	uint32_t good_ver = 0U;
-
-#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
-	(void)remappr_device_config_active(&good_ver); /* none active: 0 */
-#endif
-	(void)remappr_safe_mode_mark_good(remappr_safe_mode_retained_backend(),
-					  good_ver);
-	kb_marked_good = true;
-}
-
-/* µs until the boot is due to be marked good (FOREVER once done or never). */
-static uint32_t kb_mark_good_wait_us(void)
-{
-	if (kb_safe_mode || kb_marked_good) {
-		return REMAPPR_APP_LOOP_FOREVER_US;
-	}
-	return remappr_app_loop_until(now_us(),
-				      CONFIG_REMAPPR_SAFE_MODE_MARK_GOOD_MS * 1000U);
-}
-#else
-static inline void kb_mark_good_poll(void)
-{
-}
-
-static inline uint32_t kb_mark_good_wait_us(void)
-{
-	return REMAPPR_APP_LOOP_FOREVER_US;
-}
-#endif /* CONFIG_REMAPPR_SAFE_MODE_SVC */
-
 /* Something steps once per KB tick until it is done: a held move/scroll key,
  * a forward edge the bus refused, the bench profile report. */
 static bool kb_loop_stepping(void)
@@ -435,7 +388,7 @@ static bool kb_loop_awake(void)
 static uint32_t kb_loop_wait_us(void)
 {
 	const uint32_t now = now_us();
-	uint32_t wait = kb_mark_good_wait_us();
+	uint32_t wait = node_mark_good_wait_us();
 	uint32_t dl;
 
 	if (remappr_engine_next_deadline(&engine, now, &dl)) {
@@ -512,8 +465,6 @@ static void kb_step(void)
 	/* §F pointer: a held mouse-move / scroll key produces motion per tick,
 	 * not per press. No-op while nothing pointer-ish is held. */
 	kb_pointer_tick();
-
-	kb_mark_good_poll();
 
 #if defined(CONFIG_REMAPPR_SCREEN) && defined(CONFIG_REMAPPR_BEHAVIOR)
 	kb_screen_follow(); /* a page may show the active layer */
@@ -745,19 +696,6 @@ static void kb_input_start(void)
 
 #include <remappr/boot.h>
 
-static int kb_boot_hal(void)
-{
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	/* Latch a forced recovery before the boot path reads the counter, so holding
-	 * the safe-boot button at power-on always lands in recovery. */
-	if (remappr_safe_boot_button_pressed()) {
-		(void)remappr_safe_mode_force_recovery(
-			remappr_safe_mode_retained_backend());
-	}
-#endif
-	return 0;
-}
-
 /* The board's capabilities (kb_caps_bits(), shared with the control plane). */
 static const struct remappr_capabilities *kb_boot_caps(void)
 {
@@ -773,14 +711,14 @@ static int kb_boot_pipelines(const struct remappr_role_output *role)
 	/* The boot path resolved RECOVERY iff the safe-mode counter tripped (or a
 	 * forced request latched); record it before engine_setup() so the engine
 	 * loads the safe blob. */
-	kb_safe_mode = (role->personality == REMAPPR_PERSONALITY_RECOVERY);
+	kb_safe_mode = node_recovery();
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	/* Label the output adapter with the personality the boot path resolved
 	 * (RECOVERY in a recovery boot), so its action gate matches the keymap. */
 	kb_adapter_personality = role->personality;
 #endif
-#if !defined(CONFIG_REMAPPR_SAFE_MODE_SVC) && !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+#if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	ARG_UNUSED(role);
 #endif
 	engine_setup();
@@ -820,7 +758,6 @@ static int kb_boot_transports(const struct remappr_role_output *role)
 #endif
 
 static const struct remappr_boot_ops kb_boot_ops = {
-	.hal_init = kb_boot_hal,
 	.board_caps = kb_boot_caps,
 	.config_load = kb_boot_config_load,
 	.pipelines_start = kb_boot_pipelines,

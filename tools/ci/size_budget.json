@@ -117,7 +117,7 @@
  },
  "app.remappr.keyboard.nucleo_u5a5.cluster_key_device@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 90880,
-  "used_rom": 239616
+  "used_rom": 241664
  },
  "app.remappr.keyboard.nucleo_u5a5.control_auth@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 69376,

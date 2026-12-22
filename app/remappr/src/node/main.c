@@ -10,11 +10,9 @@
 #include <zephyr/logging/log.h>
 
 #include <remappr/watchdog.h>
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-#include <remappr/safe_mode.h>
-#endif
 
 #include "node.h"
+#include "node_safe_mode.h"
 
 LOG_MODULE_REGISTER(remappr_node_main, LOG_LEVEL_INF);
 
@@ -31,9 +29,8 @@ int main(void)
 	struct remappr_boot_ops ops = *fn->boot;
 
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	/* The retained-RAM boot counter (its pointer is not a compile-time
-	 * constant): boot counts this attempt and resolves RECOVERY on a trip. */
-	ops.safe_mode_backend = remappr_safe_mode_retained_backend();
+	/* Boot counts this attempt and resolves RECOVERY on a trip. */
+	node_safe_mode_begin(&ops);
 #endif
 	int err = remappr_boot_run(&ops, fn->boot_state);
 
@@ -46,6 +43,9 @@ int main(void)
 	while (true) {
 		remappr_watchdog_feed(wdt);
 		fn->step();
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+		node_mark_good_poll();
+#endif
 	}
 #endif /* CONFIG_REMAPPR_BOOT_SEQUENCE: none without the HID path */
 	return 0;

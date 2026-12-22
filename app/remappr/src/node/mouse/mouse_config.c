@@ -37,6 +37,7 @@
 
 #include "mouse_config.h"
 #include "mouse_sensor.h"
+#include "node_safe_mode.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
@@ -578,12 +579,22 @@ int mouse_config_init(void)
 {
 	(void)config_open();
 
+	/* In recovery the mouse runs its defaults and says so, so the app offers a
+	 * re-flash. The live overrides belong to the stored config: they do not run
+	 * either, but stay in flash with it. */
+	desc.recovery = node_recovery();
+	desc.info.personality = desc.recovery ? REMAPPR_PERSONALITY_RECOVERY
+					      : REMAPPR_PERSONALITY_MOUSE_NODE;
+	if (desc.recovery) {
+		memset(&live, 0, sizeof(live));
+	}
+
 	int rc = remappr_device_config_init(&desc);
 
 	/* The runtime serves the control transports (USB, the dongle relay) into
-	 * this core. A mouse has no presence button: only a mouse with no bonded
-	 * host takes a new one. */
-	remappr_device_runtime_control_attach(remappr_device_config_control(), false);
+	 * this core. A held safe-boot button is the presence a new host needs;
+	 * without one only a mouse with no bonded host takes a new one. */
+	remappr_device_runtime_control_attach(remappr_device_config_control(), node_presence());
 	remappr_control_set_mouse_ops(remappr_device_config_control(), &mouse_ops,
 				      NULL);
 	/* This mouse runs TBL_MOUSE v3's DPI stages (cycle / set / sniper). */

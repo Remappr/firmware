@@ -35,11 +35,11 @@ config REMAPPR_NO_CONFIG_STORE
 	  a memory map instead (REMAPPR_FLASHMAP).
 
 # The safe-boot button (devicetree alias safe-boot, a controller fact): held
-# at power-on it forces safe mode (§G) and opens the §19 rebind window. The
-# reader takes the alias's raw pin, so the alias counts even when its gpio-keys
-# node is disabled (a rig or snippet that polls the same pin).
+# at power-on it forces safe mode (§G) and opens the §19 rebind window, on every
+# input node. The reader takes the alias's raw pin, so the alias counts even
+# when its gpio-keys node is disabled (a rig or snippet that polls the same pin).
 config REMAPPR_SAFE_MODE_SVC
-	default y if REMAPPR_NODE_KEYBOARD && $(dt_node_has_prop,safe-boot,gpios)
+	default y if REMAPPR_IMAGE_NODE && $(dt_node_has_prop,safe-boot,gpios)
 
 # Keys and buttons (a key matrix, gpio-keys such as a pairing button, analog
 # axes) report through the input subsystem; the matrix and the buttons read

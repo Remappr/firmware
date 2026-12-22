@@ -137,7 +137,6 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 #endif
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 #include <remappr/safe_blob.h>
-#include <remappr/safe_mode.h> /* a COMMIT marks the config good */
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 #include <remappr/personality_adapter.h> /* §F: consume TBL_ACTION_BINDING */
@@ -1308,14 +1307,6 @@ static int kb_commit_apply(const uint8_t *blob, size_t len)
 	kb_apply_matrix_timing(&cfg_keymap);
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	rgb_apply_blob(blob, len); /* the per-key RGB map from the same blob */
-#endif
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	/* A freshly committed config is presumed good: clear any boot-counter trip
-	 * (so a host re-flash exits recovery on the next boot) and record its
-	 * config_version (blob offset 8) as last-known-good. If the new config is
-	 * also bad, the counter simply re-trips. */
-	(void)remappr_safe_mode_mark_good(remappr_safe_mode_retained_backend(),
-					  (len >= 12U) ? sys_get_le32(&blob[8]) : 0U);
 #endif
 	LOG_INF("Activated app-pushed config (engine gen %u)",
 		remappr_engine_generation(&engine));

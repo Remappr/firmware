@@ -57,6 +57,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include "node_action.h"
 #include "node_bringup.h"
 #include "node_hold.h"
+#include "node_safe_mode.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
@@ -174,10 +175,13 @@ static uint32_t report_period_us(void)
 /* How long the loop may sleep: until a held-back report's slot, else until an
  * input event or a control request wakes it (audit 2026-11 #1). A cluster
  * member with records still owed, or an uplink still settling after a join or
- * a loss, wakes one report period later. */
+ * a loss, wakes one report period later. A boot not yet marked good wakes once
+ * for that. */
 static uint32_t loop_wait_us(void)
 {
 	uint32_t wait = held_back ? pace_wait_us(now_us()) : REMAPPR_APP_LOOP_FOREVER_US;
+
+	wait = MIN(wait, node_mark_good_wait_us());
 
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	wait = node_engine_wait_us(wait); /* tap-hold, macro steps */

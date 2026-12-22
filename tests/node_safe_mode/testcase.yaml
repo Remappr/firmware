@@ -1,0 +1,7 @@
+tests:
+  remappr.node_safe_mode:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr safe_mode mouse node
