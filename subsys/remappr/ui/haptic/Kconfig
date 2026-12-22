@@ -4,20 +4,31 @@
 config REMAPPR_HAPTIC_SVC
 	bool "Remappr haptic service"
 	depends on REMAPPR
-	depends on REMAPPR_NODE_BUS
 	select REMAPPR_HAPTIC
 	select REMAPPR_MODULE_MGR
 	select PWM
 	help
-	  Node-bus glue that drives the pure lib/haptic envelope onto a PWM
-	  actuator. An event source floods one HAPTIC_TRIGGER verb over the §7
-	  downstream CONTROL plane; every addressed node latches it and samples
-	  the amplitude envelope onto the chosen `remappr,haptic` PWM channel.
+	  Drives the pure lib/haptic envelope onto a PWM actuator: a fired
+	  effect is latched and its amplitude envelope sampled onto the chosen
+	  `remappr,haptic` PWM channel. The service runs standalone (single
+	  board, no node bus); the cluster flood/sink is the optional
+	  REMAPPR_HAPTIC_SVC_SYNC sub-option.
 
 	  The actuator is optional: a node without one (or native_sim) latches +
 	  evaluates the envelope but skips the PWM push (native_sim-testable).
 
 if REMAPPR_HAPTIC_SVC
+
+config REMAPPR_HAPTIC_SVC_SYNC
+	bool "Cluster haptics over the node bus"
+	depends on REMAPPR_NODE_BUS
+	default y if REMAPPR_NODE_BUS
+	select REMAPPR_NODE_PROTO
+	help
+	  Carry a fired effect across the cluster: the event source floods one
+	  HAPTIC_TRIGGER verb over the §7 downstream CONTROL plane and every
+	  addressed node plays it on its own actuator. Without it an effect
+	  plays only on the device that fires it.
 
 config REMAPPR_HAPTIC_TICK_MS
 	int "Envelope sample period (ms)"

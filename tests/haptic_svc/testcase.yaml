@@ -14,3 +14,8 @@ tests:
     extra_args: "DTC_OVERLAY_FILE=app.overlay"
     extra_configs:
       - CONFIG_REMAPPR_CONTROL=y
+  # No node bus: firing an effect drives this device's own actuator.
+  remappr.haptic_svc.local:
+    extra_args:
+      - CONF_FILE=prj_local.conf
+      - DTC_OVERLAY_FILE=local.overlay
