@@ -14,7 +14,7 @@ set(NODE_DIR ${FW_DIR}/app/remappr/src/node)
 set(DEVRT_DIR ${FW_DIR}/subsys/remappr/device_runtime)
 target_sources(app PRIVATE src/node_run.c
 	${NODE_DIR}/main.c ${NODE_DIR}/node_bringup.c ${NODE_DIR}/node_safe_mode.c
-	${NODE_DIR}/node_sinks.c
+	${NODE_DIR}/node_sinks.c ${NODE_DIR}/node_input.c
 	${DEVRT_DIR}/device_runtime_control.c ${DEVRT_DIR}/device_runtime_input.c
 	${DEVRT_DIR}/device_runtime_system.c)
 target_sources_ifdef(CONFIG_REMAPPR_RGB_LED app PRIVATE ${NODE_DIR}/node_lighting.c)

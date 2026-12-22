@@ -6,7 +6,7 @@
 # In an image whose .config does not set CONFIG_<feature>, no symbol may match.
 # Every regex below was checked to match in the images that do turn the feature
 # on (twister -T app --all, 2026-11-18), so a rule cannot pass by matching
-# nothing. The seven marked "source" are on in no CI scenario; their names come
+# nothing. The six marked "source" are on in no CI scenario; their names come
 # from the feature's own sources.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
@@ -71,7 +71,10 @@ CONFIG_REMAPPR_MOUSE               ^remappr_mouse_
 CONFIG_REMAPPR_JOYSTICK            ^remappr_joy_
 CONFIG_REMAPPR_PAW3395             ^paw3395_
 CONFIG_REMAPPR_REPORT_RATE         ^remappr_report_rate_
-CONFIG_REMAPPR_UI_INPUT_SVC        ^remappr_ui_input_svc_              # source
+CONFIG_REMAPPR_NODE_INPUT_ENCODER  ^node_input_encoder$
+CONFIG_REMAPPR_NODE_INPUT_POINTER  ^node_input_(motion|sync)$
+CONFIG_REMAPPR_NODE_INPUT_AXIS     ^node_input_axis$
+CONFIG_REMAPPR_NODE_INPUT_REMOTE   ^node_input_remote$
 
 # UI and power
 CONFIG_REMAPPR_RGB_LED             ^(remappr_rgb|node_lighting)_

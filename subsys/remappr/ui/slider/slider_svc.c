@@ -4,8 +4,9 @@
  * position.
  *
  * Each `remappr,slider` node is an input device (drivers/input/slider/remappr_slider.c)
- * that reports its position 0..255. The input callback only latches the newest
- * position; remappr_slider_poll() applies it from the thread that owns the
+ * that reports its position 0..255. The image's input callback hands it over
+ * (remappr_slider_feed), which only latches the newest position;
+ * remappr_slider_poll() applies it from the thread that owns the
  * state a slider changes (the keyboard run loop), so a slider never races that
  * thread. The meaning is the config's TBL_SLIDER through the image's binding
  * hook; a slider no entry names falls back to its devicetree `function`. A
@@ -18,7 +19,7 @@
 #define DT_DRV_COMPAT remappr_slider
 
 #include <zephyr/devicetree.h>
-#include <zephyr/input/input.h>
+#include <zephyr/device.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
@@ -109,25 +110,24 @@ static atomic_t slider_pending;
 static atomic_t slider_pos[SLIDER_N];
 static int16_t slider_last[SLIDER_N] = {[0 ... SLIDER_N - 1] = NO_POS};
 
-static void slider_input(struct input_event *evt, void *user)
-{
-	const uintptr_t i = (uintptr_t)user;
-
-	if (evt->type != INPUT_EV_ABS || evt->code != REMAPPR_SLIDER_ABS_CODE) {
-		return;
-	}
-	atomic_set(&slider_pos[i], evt->value);
-	atomic_set_bit(&slider_pending, i);
-	remappr_app_loop_wake(); /* remappr_slider_poll() runs on the run loop */
-}
-
-#define SLIDER_CB(n) INPUT_CALLBACK_DEFINE(DEVICE_DT_INST_GET(n), slider_input, (void *)(n));
-
-DT_INST_FOREACH_STATUS_OKAY(SLIDER_CB)
-
 #define SLIDER_DEV(n) [n] = DEVICE_DT_INST_GET(n),
 
 static const struct device *const slider_dev[SLIDER_N] = {DT_INST_FOREACH_STATUS_OKAY(SLIDER_DEV)};
+
+void remappr_slider_feed(const struct device *dev, uint16_t code, int32_t value)
+{
+	if (code != REMAPPR_SLIDER_ABS_CODE) {
+		return;
+	}
+	for (size_t i = 0; i < SLIDER_N; i++) {
+		if (slider_dev[i] == dev) {
+			atomic_set(&slider_pos[i], value);
+			atomic_set_bit(&slider_pending, i);
+			remappr_app_loop_wake(); /* remappr_slider_poll() runs on the run loop */
+			return;
+		}
+	}
+}
 
 /* Slider instance @p i moved to @p pos: through the config, else its fallback. */
 static void slider_apply(size_t i, uint8_t pos, remappr_slider_bind_fn bind)

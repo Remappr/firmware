@@ -24,6 +24,7 @@
 #include <remappr/node_proto.h>
 
 #include "kb_internal.h"
+#include "node_input.h"
 
 LOG_MODULE_REGISTER(remappr_cluster, LOG_LEVEL_INF);
 
@@ -31,7 +32,7 @@ LOG_MODULE_REGISTER(remappr_cluster, LOG_LEVEL_INF);
 #define KBD_SRC   6U
 
 /* Small on purpose: one entry per motion record would overrun it at once. */
-K_MSGQ_DEFINE(kb_msgq, sizeof(struct kb_event), 4, 4);
+NODE_INPUT_DEFINE(1, 4);
 
 /* ---- Stubbed node bus: the member's records reach the coordinator's sink ---- */
 static remappr_node_bus_input_cb coord_sink;
@@ -184,12 +185,13 @@ static void member_report(uint8_t buttons, int16_t dx, int16_t dy, int8_t wheel,
 }
 
 /* The coordinator's run-loop pass: the queued pointer edges (keyboard.c's
- * kb_handle_event), then the pointer tick. */
+ * node_input_remote), then the pointer tick. */
 static void coord_pass(void)
 {
-	struct kb_event ev;
+	struct node_input_event ev;
 
-	while (k_msgq_get(&kb_msgq, &ev, K_NO_WAIT) == 0) {
+	while (k_msgq_get(&node_input_msgq, &ev, K_NO_WAIT) == 0) {
+		zassert_equal(ev.route, NODE_INPUT_REMOTE);
 		zassert_equal(ev.code, REMAPPR_KB_POINTER_CODE);
 		kb_pointer_remote_edge(KB_POINTER_EVT_SRC(ev.value), KB_POINTER_EVT_OP(ev.value),
 				       KB_POINTER_EVT_CODE(ev.value),
@@ -236,7 +238,7 @@ static void before(void *f)
 	ARG_UNUSED(f);
 	link_up = true;
 	parent_caps = REMAPPR_NODE_CAP_MOTION;
-	k_msgq_purge(&kb_msgq);
+	k_msgq_purge(&node_input_msgq);
 	/* Coordinated again, then release whatever a test left held. */
 	(void)remappr_cluster_uplink_poll();
 	member_report(0U, 0, 0, 0, 0);
@@ -361,18 +363,18 @@ ZTEST(cluster_mouse, test_refused_record_keeps_its_motion)
 
 ZTEST(cluster_mouse, test_motion_flood_keeps_key_releases)
 {
-	/* A member's motion flood never takes a kb_msgq entry ... */
+	/* A member's motion flood never takes a queue entry ... */
 	for (int i = 0; i < 1000; i++) {
 		send_remote(MOUSE_SRC, REMAPPR_INPUT_MOTION, 0x0101U, false);
 	}
-	zassert_equal(k_msgq_num_used_get(&kb_msgq), 0U, "motion queued per record");
+	zassert_equal(k_msgq_num_used_get(&node_input_msgq), 0U, "motion queued per record");
 
 	/* ... so a key release and a button release behind it both land. */
 	send_remote(KBD_SRC, REMAPPR_INPUT_POINTER, (REMAPPR_MOUSE_KEY << 8) | 0U, true);
 	send_remote(KBD_SRC, REMAPPR_INPUT_KEY, 0x04U, false);
 	send_remote(KBD_SRC, REMAPPR_INPUT_POINTER, (REMAPPR_MOUSE_KEY << 8) | 0U, false);
 	zassert_equal(remote_key_releases, 1U);
-	zassert_equal(k_msgq_num_used_get(&kb_msgq), 2U);
+	zassert_equal(k_msgq_num_used_get(&node_input_msgq), 2U);
 
 	coord_pass();
 	zassert_equal(host.dx, 1000, "the flood is one summed move");
@@ -466,7 +468,7 @@ ZTEST(cluster_mouse, test_axis_is_dropped)
 	send_remote(MOUSE_SRC, REMAPPR_INPUT_AXIS, 0x1234U, false); /* joystick: D5 defers */
 	coord_pass();
 	zassert_equal(host.reports, 0U);
-	zassert_equal(k_msgq_num_used_get(&kb_msgq), 0U);
+	zassert_equal(k_msgq_num_used_get(&node_input_msgq), 0U);
 }
 
 ZTEST_SUITE(cluster_mouse, NULL, suite_setup, before, NULL, NULL);

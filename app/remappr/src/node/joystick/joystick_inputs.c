@@ -15,6 +15,7 @@
 #include <zephyr/sys/util.h>
 
 #include "joystick_app.h"
+#include "node_input.h"
 
 #define KEY_CODE(child) DT_PROP(child, zephyr_code),
 #define KEYS_OF(node)   DT_FOREACH_CHILD_STATUS_OKAY(node, KEY_CODE)
@@ -37,7 +38,7 @@ static const struct {
 	{INPUT_BTN_DPAD_LEFT, 6},
 };
 
-int joystick_key_position(uint16_t code)
+int node_input_position(uint16_t code)
 {
 	for (size_t i = 0; i < KEY_COUNT; i++) {
 		if (key_codes[i] == code) {

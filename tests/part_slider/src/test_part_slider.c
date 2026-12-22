@@ -44,6 +44,7 @@ static void on_input(struct input_event *evt, void *user)
 		last_pos = evt->value;
 		reports++;
 	}
+	remappr_slider_feed(evt->dev, evt->code, evt->value); /* as a node's router does */
 }
 
 INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(DT_NODELABEL(fader)), on_input, NULL);

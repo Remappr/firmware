@@ -1,0 +1,94 @@
+/*
+ * One of every input a node may have: two encoders and a motion sensor that all
+ * report REL events, a slider and a stick that both report ABS events, a button.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+&adc0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	channel@0 {
+		reg = <0>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+	};
+};
+
+/ {
+	enc_a: qdec-a {
+		compatible = "gpio-qdec";
+		gpios = <&gpio0 0 GPIO_PULL_UP>, <&gpio0 1 GPIO_PULL_UP>;
+		steps-per-period = <4>;
+		zephyr,axis = <INPUT_REL_WHEEL>;
+		sample-time-us = <2000>;
+		idle-timeout-ms = <200>;
+		zephyr,deferred-init;
+	};
+
+	enc_b: qdec-b {
+		compatible = "gpio-qdec";
+		gpios = <&gpio0 2 GPIO_PULL_UP>, <&gpio0 3 GPIO_PULL_UP>;
+		steps-per-period = <4>;
+		zephyr,axis = <INPUT_REL_WHEEL>;
+		sample-time-us = <2000>;
+		idle-timeout-ms = <200>;
+		zephyr,deferred-init;
+	};
+
+	fader: fader {
+		compatible = "remappr,slider";
+		io-channels = <&adc0 0>;
+		zephyr,deferred-init;
+	};
+
+	stick: analog_axis {
+		compatible = "analog-axis";
+		poll-period-ms = <1000>;
+		zephyr,deferred-init;
+
+		axis_x {
+			io-channels = <&adc0 0>;
+			in-min = <0>;
+			in-max = <4095>;
+			out-min = <0>;
+			out-max = <4095>;
+			zephyr,axis = <INPUT_ABS_X>;
+		};
+	};
+
+	buttons: buttons {
+		compatible = "gpio-keys";
+		zephyr,deferred-init;
+
+		push {
+			gpios = <&gpio0 4 GPIO_PULL_UP>;
+			zephyr,code = <INPUT_KEY_A>;
+		};
+	};
+
+	spi_emul: spi@33334444 {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		compatible = "zephyr,spi-emul-controller";
+		reg = <0x33334444 0x1000>;
+		cs-gpios = <&gpio0 5 GPIO_ACTIVE_LOW>;
+
+		paw: paw3395@0 {
+			compatible = "pixart,paw3395";
+			reg = <0>;
+			spi-max-frequency = <8000000>;
+			motion-gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
+			zephyr,axis-x = <INPUT_REL_X>;
+			zephyr,axis-y = <INPUT_REL_Y>;
+			res-cpi = <1600>;
+			zephyr,deferred-init;
+		};
+	};
+};

@@ -41,9 +41,6 @@ static inline uint8_t joystick_input_count(void)
 	return remappr_axes_count();
 }
 
-/** The binding position of button code @p code (gpio-keys order), or -1. */
-int joystick_key_position(uint16_t code);
-
 /** The button code at binding position @p pos (its gpio-keys code). */
 uint16_t joystick_key_code(uint16_t pos);
 

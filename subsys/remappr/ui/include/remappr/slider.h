@@ -8,15 +8,18 @@
  * binding hook (the keyboard hands it to its engine). A slider no TBL_SLIDER
  * entry names falls back to its devicetree `function`, if it has one.
  *
- * Caller-driven: the image calls remappr_slider_poll() from the thread that owns
- * the state a slider changes (the keyboard run loop: the engine and RGB), so a
- * slider never races that thread.
+ * Caller-driven: the image's input callback hands every slider event to
+ * remappr_slider_feed(), and the image calls remappr_slider_poll() from the
+ * thread that owns the state a slider changes (the keyboard run loop: the
+ * engine and RGB), so a slider never races that thread.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #ifndef REMAPPR_SLIDER_H_
 #define REMAPPR_SLIDER_H_
+
+#include <zephyr/device.h>
 
 #include <remappr/behavior.h>
 
@@ -30,6 +33,12 @@ typedef enum remappr_slider_result (*remappr_slider_bind_fn)(const struct remapp
 							      struct remappr_slider_level *level);
 
 #if defined(CONFIG_REMAPPR_SLIDER_SVC)
+
+/** Slider @p dev reported ABS event @p code (REMAPPR_SLIDER_ABS_CODE: its
+ *  position): kept for the next poll, the newest one wins, and the loop is
+ *  woken. For the image's input callback: never blocks, any context. Only in an
+ *  image with a `remappr,slider` node. */
+void remappr_slider_feed(const struct device *dev, uint16_t code, int32_t value);
 
 /** Apply every slider that moved since the last call: through @p bind (NULL =
  *  no config meaning), else its devicetree `function`. Cheap when none moved. */

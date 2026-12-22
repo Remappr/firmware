@@ -30,6 +30,8 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 
 #include <string.h>
 
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
 #include <remappr/watchdog.h>
 #include <remappr/action.h>
 #include <remappr/app_loop.h>
@@ -58,6 +60,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include "node_action.h"
 #include "node_bringup.h"
 #include "node_hold.h"
+#include "node_input.h"
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include "node_lighting.h"
 #endif
@@ -310,22 +313,23 @@ static void engine_mouse(void *user, enum remappr_mouse_op op, uint8_t code, boo
 
 /* A physical button edge (plan §1 button contract): its direct action, else
  * the engine when the keymap binds it, else its native control. */
-static void button_edge(int physical, bool pressed)
+void node_input_key(uint16_t physical, bool pressed, uint32_t time_us)
 {
-	if (physical < 0 || bound_edge((uint8_t)physical, pressed)) {
+	ARG_UNUSED(time_us);
+	if (bound_edge((uint8_t)physical, pressed)) {
 		return;
 	}
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	if (node_engine_owns((uint16_t)physical)) {
-		node_engine_edge((uint16_t)physical, pressed);
+	if (node_engine_owns(physical)) {
+		node_engine_edge(physical, pressed);
 		return;
 	}
 #endif
-	native_edge((uint16_t)physical, pressed);
+	native_edge(physical, pressed);
 }
 
 /* End of an input report: transform its deltas, accumulate, send. */
-static void sample_done(void)
+void node_input_sync(void)
 {
 	const struct remappr_mouse_motion *m = mouse_config_motion();
 	int32_t out[2];
@@ -370,110 +374,13 @@ static void follow_settings(void)
 	flush();
 }
 
-#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+/* ---- the input router's side (node_input.h) ---- */
 
-/* ---- Phase E: shared UI input service (opt-in) --------------------------
- *
- * The shared subsys/remappr/ui/input ingress owns the INPUT_CALLBACK + queue;
- * this loop drains a neutral remappr_ui_raw and routes it through the pure
- * lib/ui/input pointer normalizer. Enabled with CONFIG_REMAPPR_UI_INPUT_SVC=y;
- * the legacy hand-rolled path below is the default. */
-
-#include <remappr/ui_input.h>
-#include <remappr/ui_input_svc.h>
-
-static void apply_event(const struct remappr_ui_raw *ev)
-{
-	if (ev->type == REMAPPR_UI_EV_REL) {
-		switch (remappr_ui_pointer_axis(ev->code)) {
-		case REMAPPR_UI_AXIS_DX:     raw.dx += ev->value; break;
-		case REMAPPR_UI_AXIS_DY:     raw.dy += ev->value; break;
-		case REMAPPR_UI_AXIS_WHEEL:  raw.wheel += ev->value; break;
-		case REMAPPR_UI_AXIS_HWHEEL: raw.hwheel += ev->value; break;
-		default: break;
-		}
-	} else if (ev->type == REMAPPR_UI_EV_KEY) {
-		button_edge(remappr_ui_pointer_button_index(ev->code),
-			    remappr_ui_value_pressed(ev->value));
-	}
-	if (ev->sync) {
-		sample_done();
-	}
-}
-
-/* Sleep until the shared ingress wakes the loop (it has no queue of ours to
- * wait on), then apply what it queued. */
-static void wait_events(uint32_t wait_us)
-{
-	struct remappr_ui_raw ev;
-
-	remappr_app_loop_wait(NULL, wait_us);
-	for (uint32_t i = 0; i < CONFIG_REMAPPR_UI_INPUT_SVC_QUEUE_DEPTH &&
-			     remappr_ui_input_get(&ev, K_NO_WAIT) == 0; i++) {
-		apply_event(&ev);
-	}
-}
-
-static void ingress_init(void)
-{
-	(void)remappr_ui_input_svc_init();
-}
-
-#else /* legacy hand-rolled ingress (default) */
-
-#include <zephyr/input/input.h>
-#include <zephyr/dt-bindings/input/input-event-codes.h>
-
-/* Raw pointer event handed from the input callback to the report loop. The
- * sync flag marks an input report boundary — the cue to coalesce and submit. */
-struct mouse_evt {
-	int32_t  value; /* widest first: 8 bytes per queued sample, not 12 */
-	uint16_t code;
-	uint8_t  type;
-	uint8_t  sync;
-};
-
-K_MSGQ_DEFINE(mouse_msgq, sizeof(struct mouse_evt), CONFIG_REMAPPR_MOUSE_EVENT_QUEUE_DEPTH, 4);
-
-/* Buttons whose release found the queue full: the loop releases them once it
- * has drained what was queued before (a dropped release is a button stuck
- * down on the host). A later press that queues clears the debt. */
-static ATOMIC_DEFINE(mouse_lost_release, REMAPPR_MOUSE_BUTTONS);
-
-static struct remappr_device_runtime_input mouse_input = {
-	.msgq = &mouse_msgq,
-	.lost = mouse_lost_release,
-};
-
-static int button_index(uint16_t code);
-
-static void input_cb(struct input_event *evt, void *user_data)
-{
-	ARG_UNUSED(user_data);
-
-	if (evt->type != INPUT_EV_REL && evt->type != INPUT_EV_KEY) {
-		return;
-	}
-
-	struct mouse_evt me = {
-		.type = evt->type,
-		.code = evt->code,
-		.value = evt->value,
-		.sync = evt->sync,
-	};
-	/* Never blocks the reporting driver (audit 2026-11 #10). A dropped
-	 * motion sample is merely lost; a button release that finds the queue
-	 * full is owed instead, and paid by the loop after it drains. */
-	const int b = (evt->type == INPUT_EV_KEY) ? button_index(evt->code) : -1;
-
-	(void)remappr_device_runtime_input_put(&mouse_input, &me, b, evt->value != 0);
-}
-
-INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
+NODE_INPUT_DEFINE(REMAPPR_MOUSE_BUTTONS, CONFIG_REMAPPR_MOUSE_EVENT_QUEUE_DEPTH);
 
 /* Map a BTN_* code to its 0-based HID mouse button index, or -1 if unhandled.
  * Bit 0 left, 1 right, 2 middle, then back/forward/side/extra/task. */
-static int button_index(uint16_t code)
+int node_input_position(uint16_t code)
 {
 	switch (code) {
 	case INPUT_BTN_LEFT:    return 0;
@@ -488,61 +395,17 @@ static int button_index(uint16_t code)
 	}
 }
 
-static void apply_event(const struct mouse_evt *me)
+void node_input_motion(uint16_t code, int32_t value)
 {
-	if (me->type == INPUT_EV_REL) {
-		switch (me->code) {
-		case INPUT_REL_X:      raw.dx += me->value; break;
-		case INPUT_REL_Y:      raw.dy += me->value; break;
-		case INPUT_REL_WHEEL:  raw.wheel += me->value; break;
-		case INPUT_REL_HWHEEL:
-		case INPUT_REL_MISC:   raw.hwheel += me->value; break;
-		default: break;
-		}
-	} else { /* INPUT_EV_KEY */
-		button_edge(button_index(me->code), me->value != 0);
-	}
-	if (me->sync) {
-		sample_done();
+	switch (code) {
+	case INPUT_REL_X:      raw.dx += value; break;
+	case INPUT_REL_Y:      raw.dy += value; break;
+	case INPUT_REL_WHEEL:  raw.wheel += value; break;
+	case INPUT_REL_HWHEEL:
+	case INPUT_REL_MISC:   raw.hwheel += value; break;
+	default: break;
 	}
 }
-
-/* Release the buttons whose release the full queue could not take. */
-static void release_lost(void)
-{
-	bool any = false;
-	int b;
-
-	while ((b = remappr_device_runtime_input_take_lost(&mouse_input,
-							   REMAPPR_MOUSE_BUTTONS)) >= 0) {
-		LOG_WRN("Button %d: release recovered from a full queue", b);
-		button_edge(b, false);
-		any = true;
-	}
-	if (any) {
-		flush();
-	}
-}
-
-/* Sleep until an event, a wake or @p wait_us, then apply everything queued
- * (bounded, so control is served between bursts) and any owed release. */
-static void wait_events(uint32_t wait_us)
-{
-	struct mouse_evt me;
-
-	remappr_app_loop_wait(&mouse_msgq, wait_us);
-	for (uint32_t i = 0; i < CONFIG_REMAPPR_MOUSE_EVENT_QUEUE_DEPTH &&
-			     k_msgq_get(&mouse_msgq, &me, K_NO_WAIT) == 0; i++) {
-		apply_event(&me);
-	}
-	release_lost();
-}
-
-static void ingress_init(void)
-{
-}
-
-#endif /* CONFIG_REMAPPR_UI_INPUT_SVC */
 
 #if !defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
 #error "the mouse boots through remappr_boot_run() (CONFIG_REMAPPR_BOOT_SEQUENCE)"
@@ -591,7 +454,6 @@ static int boot_pipelines(const struct remappr_role_output *role)
 	seen_generation = mouse_config_generation();
 	seen_applied = mouse_config_applied();
 
-	ingress_init();
 	remappr_mouse_reset(&acc);
 	remappr_mouse_xform_reset(&xform);
 	return 0;
@@ -629,7 +491,9 @@ static const struct remappr_boot_ops boot_ops = {
 /* One loop pass (the node runtime feeds the watchdog around it). */
 static void step(void)
 {
-	wait_events(loop_wait_us());
+	if (node_input_run(loop_wait_us(), CONFIG_REMAPPR_MOUSE_EVENT_QUEUE_DEPTH)) {
+		flush(); /* a release the full queue could not take */
+	}
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	if (node_engine_poll()) {
 		flush(); /* a decision or macro step that fell due */
