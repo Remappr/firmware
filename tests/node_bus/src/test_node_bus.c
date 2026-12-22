@@ -136,12 +136,16 @@ static uint32_t nb_hello_caps;
 /* The side inject_hello() claims (0xFF: none, no side tail). */
 __maybe_unused static uint8_t nb_hello_side = 0xFFU;
 
+/* The columns of the one row of keys inject_hello() declares (0: no geometry). */
+__maybe_unused static uint8_t nb_hello_keys;
+
 __maybe_unused static void inject_hello(uint16_t src)
 {
 	struct remappr_hello hello = {
 		.proto_min = REMAPPR_NODE_PROTO_VERSION,
 		.proto_max = REMAPPR_NODE_PROTO_VERSION,
-		.caps = nb_hello_caps | ((nb_hello_side != 0xFFU) ? REMAPPR_NODE_CAP_SIDE : 0U),
+		.caps = nb_hello_caps | ((nb_hello_side != 0xFFU) ? REMAPPR_NODE_CAP_SIDE : 0U) |
+			((nb_hello_keys != 0U) ? REMAPPR_NODE_CAP_GEOMETRY : 0U),
 		.port_count = 1,
 		.max_baud = 1000000,
 		.uid_len = 4,
@@ -149,6 +153,9 @@ __maybe_unused static void inject_hello(uint16_t src)
 		.has_side = nb_hello_side != 0xFFU,
 		.side = nb_hello_side,
 		.side_source = 2U,
+		.has_geometry = nb_hello_keys != 0U,
+		.rows = 1U,
+		.cols = nb_hello_keys,
 	};
 	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD];
 	int n = remappr_hello_encode(&hello, pl, sizeof(pl));
@@ -678,6 +685,7 @@ ZTEST(node_bus_config_sync, test_source_adopts_later_and_refusal_latches)
 	cfg_serve(&blob, &hdr);
 	zassert_equal(src_adopts, 1, "the pulled blob goes to the source");
 	zassert_mem_equal(src_got, blob.buf, blob.len, "the source gets the whole blob");
+	zassert_equal(remappr_node_bus_config_src_positions(), 0, "a parent that declared no keys");
 	zassert_equal(remappr_node_bus_config_version(), 0, "adopted only when it says so");
 
 	/* While the source adopts, the same identity starts no second pull. */
@@ -695,7 +703,9 @@ ZTEST(node_bus_config_sync, test_source_adopts_later_and_refusal_latches)
 
 	/* The parent re-HELLOs after its COMMIT (the link stays up, we stay
 	 * joined): its next identity must still be pulled. */
+	nb_hello_keys = 40U;
 	inject_hello(0);
+	nb_hello_keys = 0U;
 	k_sleep(K_MSEC(40));
 
 	/* A newer one is adopted; the identity comes from the source's commit. */
@@ -703,6 +713,7 @@ ZTEST(node_bus_config_sync, test_source_adopts_later_and_refusal_latches)
 	zassert_equal(remappr_blob_validate(blob.buf, blob.len, &hdr), REMAPPR_CONFIG_OK);
 	cfg_serve(&blob, &hdr);
 	zassert_equal(src_adopts, 2);
+	zassert_equal(remappr_node_bus_config_src_positions(), 40, "the keys its HELLO declared");
 	remappr_node_bus_config_changed(hdr.config_version, hdr.crc32);
 	remappr_node_bus_config_adopted(0);
 	k_sleep(K_MSEC(40));

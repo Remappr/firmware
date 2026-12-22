@@ -115,7 +115,7 @@ enum remappr_cluster_verb {
 
 /** Why a member kept its own config instead of the coordinator's (§5.5, §5.9). */
 #define REMAPPR_CLUSTER_REFUSE_DEVICE 0x01U /* names another personality */
-#define REMAPPR_CLUSTER_REFUSE_TABLE  0x02U /* a table this image cannot apply */
+#define REMAPPR_CLUSTER_REFUSE_TABLE  0x02U /* a table, or a key count, not for this member */
 #define REMAPPR_CLUSTER_REFUSE_SIZE   0x03U /* larger than this member holds */
 #define REMAPPR_CLUSTER_REFUSE_MAJOR  0x04U /* the coordinator runs another major */
 #define REMAPPR_CLUSTER_REFUSE_STORE  0x05U /* not stored (version, flash) */

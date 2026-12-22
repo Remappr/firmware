@@ -1041,7 +1041,10 @@ void kb_config_sync_poll(void)
 static bool kb_config_is_synced(const uint8_t *buf)
 {
 	remappr_node_bus_config_changed(sys_get_le32(&buf[8]), sys_get_le32(&buf[16]));
-	if (!kb_config_booted) {
+	/* At boot, and when a pulled config failed to apply and the one before it
+	 * runs again: the mark is that config's already. */
+	if (!kb_config_booted ||
+	    (kb_cfg_from_sync && memcmp(&buf[8], &kb_sync_blob[8], 4U) != 0)) {
 		return remappr_cluster_config_synced();
 	}
 	if (remappr_cluster_config_synced() != kb_cfg_from_sync) {
@@ -1148,6 +1151,21 @@ static const struct remappr_config_shared_rules kb_shared_rules = {
 #endif
 };
 
+/* A coordinator's config also has to be for this node's keys (§5.5): a module
+ * keeps its own rather than take the keymap of the board it plugs into. */
+static int kb_config_check_synced(const uint8_t *blob, size_t len)
+{
+#if defined(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC) && defined(CONFIG_REMAPPR_CLUSTER)
+	if (kb_cfg_from_sync) {
+		return remappr_config_check_geometry(blob, len, KB_NUM_POSITIONS,
+						     remappr_node_bus_config_src_positions());
+	}
+#endif
+	ARG_UNUSED(blob);
+	ARG_UNUSED(len);
+	return REMAPPR_CONFIG_OK;
+}
+
 /* Store gate, the keyboard's part: only a keyboard config with a keymap (audit
  * 2026-11 E #27), whose shared tables pass the shared check, whose &peripheral
  * keys name a driven peripheral and whose encoder and slider bindings name
@@ -1164,6 +1182,12 @@ static int kb_config_check(const uint8_t *blob, size_t len)
 	if (rc != REMAPPR_CONFIG_OK) {
 		LOG_WRN("Config v%u refused: not a keyboard config (%d)",
 			sys_get_le32(&blob[8]), rc);
+		return rc;
+	}
+	rc = kb_config_check_synced(blob, len);
+	if (rc != REMAPPR_CONFIG_OK) {
+		LOG_WRN("Coordinator's config v%u refused: not for this node's %u keys",
+			sys_get_le32(&blob[8]), KB_NUM_POSITIONS);
 		return rc;
 	}
 	rc = remappr_config_check_shared(blob, len, &kb_shared_rules);

@@ -66,6 +66,13 @@ static bool     nb_adopting;
 static uint32_t nb_adopt_version;
 static uint32_t nb_adopt_crc;
 
+static uint16_t nb_adopt_positions; /* its sender's key count */
+
+uint16_t remappr_node_bus_config_src_positions(void)
+{
+	return nb_adopt_positions;
+}
+
 /* §5.5: this node keeps its own config; the app hears why. */
 static void nb_cfg_refused(uint32_t version, uint32_t crc, int reason)
 {
@@ -251,6 +258,8 @@ void nb_cfg_on_chunk(struct nb_port *p, const uint8_t *payload,
 		if (nb_cfg_src != NULL && nb_cfg_src->active(&own, &own_len) == 0) {
 			remappr_config_splice_cluster_psk(nb_cfg_reasm, total, own, own_len);
 		}
+
+		nb_adopt_positions = p->peer_positions;
 
 		int rc = (nb_cfg_src != NULL) ? nb_cfg_src->adopt(nb_cfg_reasm, total)
 					      : -REMAPPR_CLUSTER_REFUSE_STORE;

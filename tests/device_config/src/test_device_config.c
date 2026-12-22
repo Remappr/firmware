@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
+#include <errno.h>
 #include <string.h>
 
 #include <zephyr/storage/flash_map.h>
@@ -481,6 +482,123 @@ ZTEST(device_config, test_push_check_skips_a_synced_config)
 	/* The flag ends with the adopt: a host push is checked again. */
 	zassert_not_equal(push(22, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK);
 	zassert_equal(applied_version, 21U);
+}
+
+/* ---- a cluster coordinator's config on a module of 17 keys (§5.5) --------- */
+
+#define MODULE_KEYS 17U
+
+/* A keyboard config: @p layers of @p positions keys, all the same behavior. */
+static void build_kb(struct bb *b, uint32_t ver, uint16_t layers, uint16_t positions)
+{
+	uint16_t idx[256] = {0};
+
+	zassert_true((uint32_t)layers * positions <= ARRAY_SIZE(idx), "fits");
+	bb_init(b);
+	bb_layer(b, layers, positions, 200, 5);
+	(void)bb_behaviors_begin(b, 1);
+	bb_behavior(b, REMAPPR_BH_KEY, 0, 0, 4, 0, 0, 0, 0);
+	bb_behaviors_end(b);
+	bb_bindings(b, idx, (uint32_t)layers * positions);
+	bb_finalize(b, 1, 1, ver);
+	while ((b->len % 16U) != 0U) {
+		bb_put8(b, 0);
+	}
+}
+
+/* The keyboard's apply: its decode may still refuse what the gate passed. */
+static struct remappr_behavior mod_behaviors[4];
+static struct remappr_behavior mod_cells[4U * MODULE_KEYS];
+static struct remappr_keymap mod_km;
+
+static int module_apply(const uint8_t *blob, size_t len)
+{
+	const struct remappr_config_pools pools = {
+		.behaviors = mod_behaviors, .behaviors_cap = ARRAY_SIZE(mod_behaviors),
+		.cells = mod_cells, .cells_cap = ARRAY_SIZE(mod_cells),
+	};
+
+	if (blob != NULL &&
+	    remappr_config_decode_keymap(blob, len, &pools, &mod_km) != REMAPPR_CONFIG_OK) {
+		return -EINVAL;
+	}
+	return apply(blob, len);
+}
+
+static bool syncing; /* the config offered is the coordinator's */
+
+static int module_check(const uint8_t *blob, size_t len)
+{
+	const int rc = remappr_config_check_keyboard(blob, len);
+
+	/* The keyboard asks this of a coordinator's config only (kb_config.c). */
+	return (rc != 0 || !syncing) ? rc
+				     : remappr_config_check_geometry(blob, len, MODULE_KEYS, 80U);
+}
+
+static int sync_config(const struct bb *b)
+{
+	syncing = true;
+	const int rc = remappr_device_config_adopt(b->buf, b->len);
+
+	syncing = false;
+	return rc;
+}
+
+/* A module running its own 17-key config, v5. */
+static void module_boot(void)
+{
+	static struct bb b;
+	struct remappr_device_config_desc *d;
+
+	wipe();
+	d = boot(true);
+	d->check = module_check;
+	d->apply = module_apply;
+	zassert_ok(remappr_device_config_init(d));
+	build_kb(&b, 5, 1, MODULE_KEYS);
+	zassert_ok(remappr_device_config_adopt(b.buf, b.len));
+	zassert_equal(applied_version, 5U);
+}
+
+static void expect_own_config(void)
+{
+	uint32_t ver = 0;
+
+	zassert_true(remappr_device_config_active(&ver), "a config is stored");
+	zassert_equal(ver, 5U, "its own is still the stored one (v%u is)", ver);
+	zassert_equal(applied_version, 5U, "and the one it runs");
+	zassert_equal(mod_km.num_positions, MODULE_KEYS, "with its own keys");
+}
+
+ZTEST(device_config, test_module_refuses_a_config_of_another_geometry)
+{
+	static struct bb b;
+
+	module_boot();
+	build_kb(&b, 9, 1, 80);
+	zassert_equal(sync_config(&b), -EBADMSG);
+	expect_own_config();
+	/* One its pools could hold is still not its own. */
+	build_kb(&b, 10, 1, 40);
+	zassert_equal(sync_config(&b), -EBADMSG);
+	expect_own_config();
+	/* Its own geometry syncs as before. */
+	build_kb(&b, 11, 2, MODULE_KEYS);
+	zassert_ok(sync_config(&b));
+	zassert_equal(applied_version, 11U);
+}
+
+/* Its key count, but more layers than its pools hold: only the decode sees it,
+ * after the commit, which must then not cost the module its own config. */
+ZTEST(device_config, test_adopt_that_fails_to_apply_keeps_the_old_config)
+{
+	static struct bb b;
+
+	module_boot();
+	build_kb(&b, 9, 5, MODULE_KEYS);
+	zassert_equal(sync_config(&b), -EBADMSG);
+	expect_own_config();
 }
 
 ZTEST_SUITE(device_config, NULL, NULL, NULL, NULL, NULL);

@@ -183,3 +183,71 @@ ZTEST(cluster_sides, test_coordinator_swap_keeps_numbering)
 	zassert_equal(placed->position_base + 7U, left_key_7_left_coord);
 	zassert_equal(right.position_base + 7U, right_key_7_left_coord);
 }
+
+/* ---- which member takes a coordinator's config (§5.5) --------------------- */
+
+/* A keymap of @p keymap positions, with a side map when @p n is not 0. */
+static int geometry(uint16_t keymap, const struct remappr_cluster_side *sides, uint8_t n,
+		    uint16_t own, uint16_t parent)
+{
+	struct bb b;
+
+	bb_init(&b);
+	bb_layer(&b, 1, keymap, 200, 0);
+	if (n != 0U) {
+		bb_cluster_v2(&b, NULL, 0, sides, n);
+	}
+	bb_finalize(&b, 2, 1, 1);
+	return remappr_config_check_geometry(b.buf, b.len, own, parent);
+}
+
+ZTEST(cluster_sides, test_geometry_equal_and_mismatch)
+{
+	zassert_equal(geometry(17, NULL, 0, 17, 80), REMAPPR_CONFIG_OK, "its own key count");
+	zassert_equal(geometry(80, NULL, 0, 17, 80), REMAPPR_CONFIG_ERR_BOUNDS, "a bigger board");
+	zassert_equal(geometry(17, NULL, 0, 80, 17), REMAPPR_CONFIG_ERR_BOUNDS, "a smaller one");
+	zassert_equal(geometry(34, NULL, 0, 17, 34), REMAPPR_CONFIG_ERR_BOUNDS,
+		      "twice its keys is not a split of it");
+	zassert_equal(geometry(80, NULL, 0, 17, 0), REMAPPR_CONFIG_ERR_BOUNDS,
+		      "a parent that declares nothing");
+}
+
+ZTEST(cluster_sides, test_geometry_side_map_covers)
+{
+	/* two_sides: 30 and 24 keys. */
+	zassert_equal(geometry(54, two_sides, 2, 30, 24), REMAPPR_CONFIG_OK);
+	zassert_equal(geometry(54, two_sides, 2, 24, 30), REMAPPR_CONFIG_OK);
+	zassert_equal(geometry(71, two_sides, 2, 24, 30), REMAPPR_CONFIG_OK,
+		      "room for a module above the map");
+	zassert_equal(geometry(71, two_sides, 2, 17, 30), REMAPPR_CONFIG_ERR_BOUNDS,
+		      "the module itself is not in it");
+	zassert_equal(geometry(40, two_sides, 2, 24, 30), REMAPPR_CONFIG_ERR_BOUNDS,
+		      "a keymap that stops short of its map");
+}
+
+/* No side map: the build's own applies, so the parent must be the same build. */
+ZTEST(cluster_sides, test_geometry_derived_side_map)
+{
+	zassert_equal(geometry(80, NULL, 0, 40, 40), REMAPPR_CONFIG_OK, "both halves");
+	zassert_equal(geometry(97, NULL, 0, 40, 40), REMAPPR_CONFIG_OK,
+		      "both halves and room for a module");
+	zassert_equal(geometry(80, NULL, 0, 40, 80), REMAPPR_CONFIG_ERR_BOUNDS,
+		      "a 40-key module on an 80-key board");
+}
+
+ZTEST(cluster_sides, test_geometry_bad_layer_table)
+{
+	struct bb b;
+
+	bb_init(&b);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_check_geometry(b.buf, b.len, 17, 17),
+		      REMAPPR_CONFIG_ERR_MISSING);
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_LAYER, 1);
+	bb_put16(&b, 1);
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_check_geometry(b.buf, b.len, 17, 17),
+		      REMAPPR_CONFIG_ERR_TABLE_FRAME);
+}

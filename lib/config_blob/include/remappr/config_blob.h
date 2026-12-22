@@ -1458,6 +1458,24 @@ int remappr_config_decode_actions(const uint8_t *buf, size_t len,
 int remappr_config_check_keyboard(const uint8_t *buf, size_t len);
 
 /**
+ * The geometry gate for a keyboard config a cluster coordinator syncs (§5.5): a
+ * member of @p positions keys takes it only when
+ *   - the keymap has exactly @p positions; or
+ *   - the config's TBL_CLUSTER v2 side map has a side of that many keys and the
+ *     keymap holds the whole map; or
+ *   - it has no side map and the parent it came from declares the same key count
+ *     (@p parent_positions, 0 = not known): the same-image split the derived
+ *     side map stands for (§5.3), whatever the size of its keymap.
+ * Any side of the right size will do: a half may not have settled on its own
+ * side yet, and a refusal is latched.
+ *
+ * @return REMAPPR_CONFIG_OK; REMAPPR_CONFIG_ERR_BOUNDS for another geometry;
+ *         REMAPPR_CONFIG_ERR_MISSING / _TABLE_FRAME for a bad TBL_LAYER.
+ */
+int remappr_config_check_geometry(const uint8_t *buf, size_t len, uint16_t positions,
+				  uint16_t parent_positions);
+
+/**
  * The &peripheral gate (audit 2026-11 E #34): every REMAPPR_BH_PERIPHERAL record
  * in TBL_BEHAVIOR and TBL_SUBS must name a kind (its `tap`, enum
  * remappr_peripheral_kind) in @p kinds, a bitmask with bit k set for each kind

@@ -350,7 +350,16 @@ int remappr_device_config_adopt(const uint8_t *blob, size_t len)
 	if (remappr_config_store_active(&store, &buf, &n) != REMAPPR_STORE_OK) {
 		return -EIO;
 	}
-	return activate(NULL, buf, n) == 0 ? 0 : -EBADMSG;
+	if (activate(NULL, buf, n) == 0) {
+		return 0;
+	}
+	/* As the control core does for a failed COMMIT: back to the config that
+	 * worked, in the store and running. */
+	(void)remappr_config_store_revert_commit(&store);
+	if (remappr_config_store_active(&store, &buf, &n) == REMAPPR_STORE_OK) {
+		(void)activate(NULL, buf, n);
+	}
+	return -EBADMSG;
 }
 
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
