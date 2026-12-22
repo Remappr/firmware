@@ -4,8 +4,8 @@
  * Sits between the behavior engine's discrete action callbacks (system / mouse /
  * output / lighting) and a board's transports. On each engine callback it builds
  * the matching semantic struct remappr_action, runs it through the pure resolver
- * remappr_action_resolve() against the boot-resolved personality (so a MOUSE_NODE
- * cannot emit a keyboard/lighting action, etc.), and on success hands the
+ * remappr_action_resolve() against what this node can carry out (so an image
+ * without the function or service an action needs drops it), and on success hands the
  * concrete output descriptor to the app-supplied route sink — which performs the
  * actual emission with the app's existing transport code. The adapter is policy
  * (translate + resolve + personality-gate); the route sink is mechanism (drive
@@ -38,8 +38,8 @@ struct remappr_engine; /* fully defined via <remappr/behavior.h> in the .c */
 
 /**
  * App-supplied routing sink: emit a RESOLVED output descriptor on the live
- * transports. Called only for actions the personality may emit (the adapter has
- * already validated and personality-gated @p desc). The app typically switches
+ * transports. Called only for actions the node may emit (the adapter has
+ * already validated and capability-gated @p desc). The app typically switches
  * on @p desc->kind and delegates to its existing per-kind transport handlers.
  */
 typedef void (*remappr_personality_route_cb)(
@@ -51,11 +51,13 @@ typedef void (*remappr_personality_route_cb)(
  *
  * @param engine      the behavior engine to bind to (already engine_init'd).
  * @param personality the boot-resolved identity the resolver gates against.
+ * @param caps        what this node has a route for; must outlive the adapter.
  * @param route       sink invoked with each resolved descriptor (NULL = drop).
  * @param user        opaque pointer passed back to @p route.
  */
 void remappr_personality_adapter_init(struct remappr_engine *engine,
 				      enum remappr_personality personality,
+				      const struct remappr_action_caps *caps,
 				      remappr_personality_route_cb route,
 				      void *user);
 
@@ -77,12 +79,13 @@ void remappr_personality_adapter_set_action_bindings(
 
 /**
  * Feed a raw key event (physical @p position, @p pressed edge) to the §F action
- * bindings: if a binding is present for @p position, resolve it for the active
- * personality and route the output (the personality-OUTPUT path). The input glue
+ * bindings: if a binding is present for @p position, resolve it for this node
+ * and route the output (the personality-OUTPUT path). The input glue
  * calls this per key event; whether it ALSO runs the position through the
  * behavior engine (additive) or suppresses it (replace) is the glue's policy —
- * the adapter only reports whether a binding matched. @return true if a binding
- * handled @p position, false if none matched.
+ * the adapter only reports whether a binding ran. @return true if a binding
+ * handled @p position, false if none matched or this node cannot do its action
+ * (the position then keeps its own function).
  */
 bool remappr_personality_adapter_key(uint16_t position, bool pressed);
 

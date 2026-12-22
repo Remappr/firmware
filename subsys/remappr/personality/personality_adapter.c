@@ -16,6 +16,7 @@
 static struct {
 	struct remappr_engine       *engine;
 	enum remappr_personality     personality;
+	const struct remappr_action_caps *caps;
 	remappr_personality_route_cb route;
 	void                        *user;
 } adapter;
@@ -24,16 +25,19 @@ static struct {
 static const struct remappr_action_binding *act_bindings;
 static size_t act_binding_count;
 
-/* Resolve @p a for the active personality and, if emittable, route it. */
-static void emit(const struct remappr_action *a, bool pressed)
+/* Resolve @p a for this node and, if emittable, route it. @return true when it
+ * was routed. */
+static bool emit(const struct remappr_action *a, bool pressed)
 {
 	struct remappr_output_descriptor desc;
 
-	if (remappr_action_resolve(adapter.personality, a, pressed, &desc) ==
-		    REMAPPR_ACTION_OK &&
-	    adapter.route != NULL) {
-		adapter.route(adapter.user, &desc);
+	if (remappr_action_resolve(adapter.personality, adapter.caps, a, pressed, &desc) !=
+		    REMAPPR_ACTION_OK ||
+	    adapter.route == NULL) {
+		return false;
 	}
+	adapter.route(adapter.user, &desc);
+	return true;
 }
 
 static void on_system(void *user, enum remappr_system_action action)
@@ -82,11 +86,13 @@ static void on_consumer(void *user, uint16_t usage)
 
 void remappr_personality_adapter_init(struct remappr_engine *engine,
 				      enum remappr_personality personality,
+				      const struct remappr_action_caps *caps,
 				      remappr_personality_route_cb route,
 				      void *user)
 {
 	adapter.engine = engine;
 	adapter.personality = personality;
+	adapter.caps = caps;
 	adapter.route = route;
 	adapter.user = user;
 
@@ -112,28 +118,27 @@ void remappr_personality_adapter_set_action_bindings(
 
 /* A Consumer binding shares the engine's one-usage channel, so its edges go
  * through the engine's held owner and come back via on_consumer. */
-static void emit_binding(uint16_t position, const struct remappr_action *a, bool pressed)
+static bool emit_binding(uint16_t position, const struct remappr_action *a, bool pressed)
 {
 	struct remappr_output_descriptor desc;
 
 	if (a->kind != REMAPPR_ACT_CONSUMER || adapter.engine == NULL) {
-		emit(a, pressed);
-		return;
+		return emit(a, pressed);
 	}
-	if (remappr_action_resolve(adapter.personality, a, pressed, &desc) !=
+	if (remappr_action_resolve(adapter.personality, adapter.caps, a, pressed, &desc) !=
 	    REMAPPR_ACTION_OK) {
-		return;
+		return false;
 	}
 	remappr_engine_binding_consumer(adapter.engine, position,
 					pressed ? desc.u.consumer.usage : 0U);
+	return true;
 }
 
 bool remappr_personality_adapter_key(uint16_t position, bool pressed)
 {
 	for (size_t i = 0U; i < act_binding_count; i++) {
 		if (act_bindings[i].position == position) {
-			emit_binding(position, &act_bindings[i].action, pressed);
-			return true;
+			return emit_binding(position, &act_bindings[i].action, pressed);
 		}
 	}
 	return false;

@@ -3,7 +3,7 @@
  * behavior engine through the adapter and asserts that each discrete engine
  * action (system / mouse / output / lighting) is translated, resolved against
  * the active personality, and forwarded to the route sink as the right output
- * descriptor — and that a personality which cannot emit a kind drops it (the
+ * descriptor — and that a node which cannot carry a kind out drops it (the
  * route sink is never called). The keyboard bitmap path is untouched.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
@@ -11,6 +11,7 @@
 
 #include <remappr/personality_adapter.h>
 #include <remappr/behavior.h>
+#include <remappr/function.h>
 #include <remappr/config_blob.h> /* struct remappr_action_binding */
 #include <zephyr/ztest.h>
 
@@ -42,7 +43,20 @@ static struct remappr_keymap km;
 static struct remappr_pos_state engine_pos[REMAPPR_BEHAVIOR_POSITIONS_MAX];
 static struct remappr_engine engine;
 
-static void setup_engine(enum remappr_personality pers, struct spy *s)
+/* The default keyboard and mouse images, and a mouse with every sink. */
+static const struct remappr_action_caps kbd_caps = {
+	.functions = REMAPPR_FN_KBD | REMAPPR_FN_CONSUMER | REMAPPR_FN_POINTER,
+	.services = BIT(REMAPPR_ACT_OUTPUT) | BIT(REMAPPR_ACT_LIGHTING),
+	.verbs = BIT_MASK(REMAPPR_SYS_ACTION_LAST + 1),
+};
+static const struct remappr_action_caps mouse_caps = {
+	.functions = REMAPPR_FN_POINTER,
+	.services = BIT(REMAPPR_ACT_DEVICE),
+	.verbs = BIT(REMAPPR_SYS_BATTERY_SHOW),
+};
+
+static void setup_engine_caps(enum remappr_personality pers,
+			      const struct remappr_action_caps *caps, struct spy *s)
 {
 	cells[POS_SYSTEM] = (struct remappr_behavior){
 		.type = REMAPPR_BH_SYSTEM, .tap = REMAPPR_SYS_RESET };
@@ -67,7 +81,13 @@ static void setup_engine(enum remappr_personality pers, struct spy *s)
 	*s = (struct spy){0};
 	remappr_engine_set_positions(&engine, engine_pos, REMAPPR_BEHAVIOR_POSITIONS_MAX);
 	remappr_engine_init(&engine, &km, noop_report, NULL);
-	remappr_personality_adapter_init(&engine, pers, spy_route, s);
+	remappr_personality_adapter_init(&engine, pers, caps, spy_route, s);
+}
+
+static void setup_engine(enum remappr_personality pers, struct spy *s)
+{
+	setup_engine_caps(pers, (pers == REMAPPR_PERSONALITY_MOUSE_NODE) ? &mouse_caps : &kbd_caps,
+			  s);
 }
 
 /* ---- keyboard personality: emits all the discrete kinds it should ------- */
@@ -129,7 +149,7 @@ ZTEST(personality_adapter, test_keyboard_pointer_press_and_release)
 	zassert_false(s.last.pressed);
 }
 
-/* ---- mouse personality: pointer/output only; the rest are dropped ------- */
+/* ---- a mouse: what its image has; the rest are dropped ------------------ */
 
 ZTEST(personality_adapter, test_mouse_pointer_routed)
 {
@@ -149,7 +169,7 @@ ZTEST(personality_adapter, test_mouse_drops_lighting)
 	setup_engine(REMAPPR_PERSONALITY_MOUSE_NODE, &s);
 	remappr_engine_key(&engine, POS_LIGHTING, true, 1000);
 
-	/* MOUSE_NODE cannot emit lighting -> UNSUPPORTED -> never routed. */
+	/* This mouse has no lighting service -> UNSUPPORTED -> never routed. */
 	zassert_equal(s.count, 0);
 }
 
@@ -161,6 +181,20 @@ ZTEST(personality_adapter, test_mouse_drops_system)
 	remappr_engine_key(&engine, POS_SYSTEM, true, 1000);
 
 	zassert_equal(s.count, 0);
+}
+
+/* The same mouse in an image that has the sinks routes both. */
+ZTEST(personality_adapter, test_mouse_with_the_sinks_routes_lighting_and_system)
+{
+	struct spy s;
+
+	setup_engine_caps(REMAPPR_PERSONALITY_MOUSE_NODE, &kbd_caps, &s);
+	remappr_engine_key(&engine, POS_LIGHTING, true, 1000);
+	zassert_equal(s.count, 1);
+	zassert_equal(s.last.kind, REMAPPR_ACT_LIGHTING);
+	remappr_engine_key(&engine, POS_SYSTEM, true, 1000);
+	zassert_equal(s.count, 2);
+	zassert_equal(s.last.kind, REMAPPR_ACT_SYSTEM);
 }
 
 ZTEST(personality_adapter, test_active_personality_reported)
@@ -228,17 +262,21 @@ ZTEST(personality_adapter, test_action_binding_unbound_position_ignored)
 	zassert_equal(s.count, 0);
 }
 
-ZTEST(personality_adapter, test_action_binding_personality_gated)
+ZTEST(personality_adapter, test_action_binding_refused_is_not_handled)
 {
 	struct spy s;
 
-	/* A MOUSE_NODE cannot emit a keyboard action: the binding MATCHES (key
-	 * returns true) but resolves UNSUPPORTED, so nothing is routed. */
+	/* This mouse cannot emit a keyboard or a consumer action: the binding
+	 * matches but resolves UNSUPPORTED, so nothing is routed and the key is
+	 * reported unhandled (it keeps its own function). */
 	setup_engine(REMAPPR_PERSONALITY_MOUSE_NODE, &s);
 	ab[0] = (struct remappr_action_binding){
 		.position = 10, .action = remappr_action_keyboard(0x04, 0) };
-	remappr_personality_adapter_set_action_bindings(ab, 1);
-	zassert_true(remappr_personality_adapter_key(10, true));
+	ab[1] = (struct remappr_action_binding){
+		.position = 11, .action = remappr_action_consumer(0x00E9) };
+	remappr_personality_adapter_set_action_bindings(ab, 2);
+	zassert_false(remappr_personality_adapter_key(10, true));
+	zassert_false(remappr_personality_adapter_key(11, true));
 	zassert_equal(s.count, 0);
 }
 

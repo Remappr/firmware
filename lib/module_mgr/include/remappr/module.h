@@ -49,15 +49,15 @@ extern "C" {
  * the standard 0 / negative result (see docs/standards/error-handling.md).
  *
  * Enablement: a module runs iff the board provides every bit in @ref
- * required_caps AND it is requested. @ref request_bits are the capability bits a
- * personality must ask for to activate this module; 0 means "always on once its
+ * required_caps AND it is requested. @ref request_bits mark an optional module:
+ * every personality but RECOVERY requests them; 0 means "always on once its
  * hardware is present" (core services like control/config). The request mask
  * reuses the enum remappr_capability bit-space.
  */
 struct remappr_module {
 	const char *name;
 	uint32_t    required_caps; /* board must provide these (enum remappr_capability) */
-	uint32_t    request_bits;  /* personality must request these; 0 = always on */
+	uint32_t    request_bits;  /* off in recovery; 0 = always on */
 	uint8_t     priority_class; /* REMAPPR_MODULE_P0..P6: start order, low first */
 
 	int  (*init)(void);                                       /* acquire resources */

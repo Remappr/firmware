@@ -11,7 +11,8 @@ The node keeps its hardware dispatch (motion, axes, reports) and calls
 
 1. A direct action (`TBL_ACTION_BINDING`) wins, explicit disable included, and
    never enters the engine. A combo naming such a button is refused at the
-   store gate.
+   store gate. An action this node has no function or route for
+   (`node_action.h`) does not win: the button goes on to 2.
 2. Otherwise, while the config has a keymap, the engine takes the edge. A cell
    transparent down to the base runs the native control
    (`CONFIG_REMAPPR_BEHAVIOR_NATIVE_FALLBACK`); `&block` consumes the press.

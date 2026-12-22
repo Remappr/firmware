@@ -27,7 +27,7 @@ static int rgb_led_module_stop(void)
 	return remappr_rgb_led_set(&off);
 }
 
-/* Runs when the board has REMAPPR_CAP_RGB and the personality requests it. */
+/* Runs when the board has REMAPPR_CAP_RGB, on any personality but recovery. */
 REMAPPR_MODULE_DEFINE(rgb_led_module,
 		      .name = "rgb_led",
 		      .priority_class = REMAPPR_MODULE_P4,

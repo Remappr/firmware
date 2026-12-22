@@ -11,6 +11,7 @@
  */
 
 #include "blob_builder.h"
+#include <remappr/function.h>
 #include <remappr/action.h>
 #include <zephyr/ztest.h>
 
@@ -120,7 +121,9 @@ ZTEST(blob_action, test_decode_round_trips_through_resolver)
 		      REMAPPR_CONFIG_OK);
 
 	/* The decoded action feeds the pure resolver unchanged. */
-	zassert_equal(remappr_action_resolve(REMAPPR_PERSONALITY_KEYBOARD_NODE,
+	const struct remappr_action_caps caps = {.functions = REMAPPR_FN_KBD};
+
+	zassert_equal(remappr_action_resolve(REMAPPR_PERSONALITY_KEYBOARD_NODE, &caps,
 					     &out[0].action, true, &desc),
 		      REMAPPR_ACTION_OK);
 	zassert_equal(desc.kind, REMAPPR_ACT_KEYBOARD);

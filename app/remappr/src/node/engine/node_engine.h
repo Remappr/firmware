@@ -68,6 +68,16 @@ bool node_engine_owns(uint16_t pos);
 /** One physical edge of button @p pos (call only when node_engine_owns()). */
 void node_engine_edge(uint16_t pos, bool pressed);
 
+/** The node has a route for a direct Consumer action (node_engine_consumer). */
+#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_HOST_LINK) &&                    \
+	REMAPPR_BEHAVIOR_HAS_CONSUMER_CHANNEL
+#define NODE_ENGINE_HAS_CONSUMER 1
+
+/** Hold media key @p usage (0 = release) for the direct action on button
+ *  @p pos, merged with the keymap's own; a new config releases it. */
+void node_engine_consumer(uint16_t pos, uint16_t usage);
+#endif
+
 /** Fire due deadlines (tap-hold, macros, ...). Call once per loop pass.
  *  @return true when it ran the engine (outputs may have changed). */
 bool node_engine_poll(void);

@@ -12,10 +12,12 @@
 
 #include <remappr/behavior.h>
 #include <remappr/config_blob.h>
+#include <remappr/function.h>
 #include <remappr/mouse.h>
 
 #include "blob_builder.h"
 #include "engine/node_engine.h"
+#include "node_action.h"
 
 #define POSITIONS REMAPPR_MOUSE_BUTTONS
 
@@ -205,6 +207,72 @@ ZTEST(node_engine, test_pools_are_the_limits)
 
 	zassert_equal(p->cells_cap, CONFIG_REMAPPR_NODE_ENGINE_LAYERS * POSITIONS);
 	zassert_equal(p->behaviors_cap, CONFIG_REMAPPR_NODE_ENGINE_CFG_BEHAVIORS);
+}
+
+/* ---- direct actions (node_action.h) ---------------------------------------- */
+
+static int routed;
+static uint16_t routed_pos;
+
+static bool take(uint16_t pos, const struct remappr_output_descriptor *d)
+{
+	ARG_UNUSED(d);
+	routed++;
+	routed_pos = pos;
+	return true;
+}
+
+static bool key_only(uint16_t pos, const struct remappr_output_descriptor *d)
+{
+	return d->u.pointer.op == REMAPPR_MOUSE_KEY && take(pos, d);
+}
+
+/* An action runs only where the image allows it AND the node has a route. Any
+ * other is refused on both edges, so the button stays native, not dead. */
+ZTEST(node_engine, test_action_without_a_route_is_refused)
+{
+	static const struct remappr_action_caps caps = {
+		.functions = REMAPPR_FN_KBD | REMAPPR_FN_CONSUMER | REMAPPR_FN_POINTER,
+		.services = BIT(REMAPPR_ACT_OUTPUT) | BIT(REMAPPR_ACT_LIGHTING),
+	};
+	static const node_route_fn routes[] = {
+		[REMAPPR_ACT_CONSUMER] = take,
+		[REMAPPR_ACT_POINTER] = key_only,
+		[REMAPPR_ACT_DEVICE] = take,
+	};
+	const struct remappr_lighting_event light = {.action = REMAPPR_LIGHT_TOGGLE};
+	const struct {
+		struct remappr_action a;
+		bool runs;
+	} rows[] = {
+		{remappr_action_consumer(0x00E9), true},
+		{remappr_action_pointer(REMAPPR_MOUSE_KEY, REMAPPR_MBTN_LEFT, 0), true},
+		{remappr_action_pointer(REMAPPR_MOUSE_SCROLL, REMAPPR_MDIR_UP, 0), false},
+		{remappr_action_keyboard(0x04, 0), false},       /* hole in the table */
+		{remappr_action_output(REMAPPR_OUT_USB, 0), false},
+		{remappr_action_lighting(&light), false},
+		{remappr_action_device(REMAPPR_DEV_DPI_CYCLE, 0), false}, /* routed, not allowed */
+		{remappr_action_gamepad_button(1), false},       /* past the table */
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(rows); i++) {
+		for (int edge = 1; edge >= 0; edge--) {
+			routed = 0;
+			zassert_equal(node_action_run(REMAPPR_PERSONALITY_MOUSE_NODE, &caps, routes,
+						      ARRAY_SIZE(routes), &rows[i].a, 6, edge != 0),
+				      rows[i].runs, "row %zu edge %d", i, edge);
+			zassert_equal(routed, rows[i].runs ? 1 : 0, "row %zu", i);
+		}
+	}
+	zassert_equal(routed_pos, 6);
+
+	/* A button disabled on purpose is taken, and does nothing. */
+	const struct remappr_action none = {.kind = REMAPPR_ACT_NONE};
+
+	routed = 0;
+	zassert_true(node_action_run(REMAPPR_PERSONALITY_MOUSE_NODE, &caps, routes,
+				     ARRAY_SIZE(routes), &none, 0, true));
+	zassert_equal(routed, 0);
 }
 
 ZTEST_SUITE(node_engine, NULL, NULL, reset, NULL, NULL);

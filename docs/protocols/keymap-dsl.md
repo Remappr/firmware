@@ -79,9 +79,11 @@ exists in-tree:
   ([input-layout plan](../plans/input-layout-joystick-plan.md) §3), then the first
   gamepad kinds: 16 `GAMEPAD_BUTTON`, 17 `GAMEPAD_HAT`, 18 `GAMEPAD_AXIS`
   (§4; 19–23 stay reserved).
-- **Per-personality gate** (`remappr_personality_can_emit(personality, kind)`) — a
-  node advertises which kinds it can emit (today: keyboard → keyboard/consumer/
-  pointer/system/output/lighting; mouse → pointer/output/device).
+- **Capability gate** (`remappr_personality_can_emit(personality, caps, kind)`) — a
+  node can emit a kind when its image has the function (keyboard, consumer,
+  pointer, gamepad) or service (output, lighting, device, system) and a route for
+  it. The personality does not limit it, except RECOVERY (a minimal keyboard). A
+  mouse or joystick button bound to anything else keeps its native function.
 - **Personality adapter** (`subsys/remappr/personality`) — routes resolved actions to
   the node's output sink; one per image, personality-agnostic.
 

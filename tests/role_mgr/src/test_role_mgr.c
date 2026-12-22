@@ -124,8 +124,38 @@ ZTEST(role_mgr, test_mouse_with_pointer_resolves)
 	zassert_false(out.fallback);
 	zassert_equal(out.role, REMAPPR_ROLE_NODE);
 	zassert_equal(out.personality, REMAPPR_PERSONALITY_MOUSE_NODE);
-	/* Mouse defaults are RGB|LEDS; board has LEDS only. */
+	/* Trimmed to the one optional module the board has. */
 	zassert_equal(out.enabled_modules, (uint32_t)REMAPPR_CAP_LEDS);
+}
+
+/* Every node starts every optional module the board has: a mouse or joystick
+ * with a display and haptics gets them, as a keyboard does. */
+ZTEST(role_mgr, test_personality_does_not_limit_modules)
+{
+	static const enum remappr_personality nodes[] = {
+		REMAPPR_PERSONALITY_KEYBOARD_NODE, REMAPPR_PERSONALITY_MOUSE_NODE,
+		REMAPPR_PERSONALITY_JOYSTICK_NODE};
+	static const uint32_t optional[] = {REMAPPR_CAP_RGB, REMAPPR_CAP_LEDS,
+					    REMAPPR_CAP_DISPLAY, REMAPPR_CAP_HAPTIC};
+
+	for (size_t n = 0; n < ARRAY_SIZE(nodes); n++) {
+		for (uint32_t mix = 0; mix < BIT(ARRAY_SIZE(optional)); mix++) {
+			struct remappr_role_input in = {
+				.board = {.bits = REMAPPR_CAP_POINTER | REMAPPR_CAP_BUTTONS},
+				.declared = nodes[n],
+			};
+			struct remappr_role_output out;
+			uint32_t want = 0U;
+
+			for (size_t i = 0; i < ARRAY_SIZE(optional); i++) {
+				want |= (mix & BIT(i)) ? optional[i] : 0U;
+			}
+			in.board.bits |= want;
+			zassert_equal(remappr_role_resolve(&in, &out), REMAPPR_ROLE_OK);
+			zassert_equal(out.enabled_modules, want, "personality %d mix 0x%x",
+				      nodes[n], mix);
+		}
+	}
 }
 
 /* A joystick is buttons, axes or both (input-layout plan §4): either cap

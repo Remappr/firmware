@@ -36,6 +36,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include <remappr/board_caps.h>
 #include <remappr/boot.h>
 #include <remappr/device_runtime.h>
+#include <remappr/function.h>
 #include <remappr/hid_mouse.h>
 #if defined(CONFIG_REMAPPR_HID)
 #include <remappr/hid.h> /* keyboard interface beside the pointer */
@@ -62,6 +63,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #endif
 
 #include "mouse_config.h"
+#include "node_action.h"
 #include "node_hold.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
@@ -201,34 +203,57 @@ static uint32_t loop_wait_us(void)
 
 /* A mouse button reported as a button (POINTER KEY). Other pointer ops (move,
  * scroll) are not a mouse button's to make yet. */
-static void route_pointer(const struct remappr_output_descriptor *d)
+static bool route_pointer(uint16_t pos, const struct remappr_output_descriptor *d)
 {
-	if (d->u.pointer.op == REMAPPR_MOUSE_KEY) {
-		hold_button(d->u.pointer.code, d->pressed);
+	ARG_UNUSED(pos);
+	if (d->u.pointer.op != REMAPPR_MOUSE_KEY) {
+		return false;
 	}
+	hold_button(d->u.pointer.code, d->pressed);
+	return true;
 }
 
-static void route_device(const struct remappr_output_descriptor *d)
+static bool route_device(uint16_t pos, const struct remappr_output_descriptor *d)
 {
+	ARG_UNUSED(pos);
 	mouse_config_device_action(d->u.device.action, d->u.device.value,
 				   d->pressed);
+	return true;
 }
 
-/* The system verbs a mouse does (remappr_personality_can_system), on press:
- * show the charge on its LEDs / display (no battery service = nothing shown),
- * and forget its dongle to pair afresh. */
-static void route_system(const struct remappr_output_descriptor *d)
+/* The system verbs a mouse does (action_caps), on press: show the charge on its
+ * LEDs / display (no battery service = nothing shown), and forget its dongle to
+ * pair afresh. */
+static bool route_system(uint16_t pos, const struct remappr_output_descriptor *d)
 {
+	ARG_UNUSED(pos);
 	if (d->pressed) {
 		(void)remappr_device_runtime_system_action((uint8_t)d->u.system.action);
 	}
+	return true;
 }
 
-typedef void (*route_fn)(const struct remappr_output_descriptor *d);
+#if defined(NODE_ENGINE_HAS_CONSUMER)
+static bool route_consumer(uint16_t pos, const struct remappr_output_descriptor *d)
+{
+	node_engine_consumer(pos, d->pressed ? d->u.consumer.usage : 0U);
+	return true;
+}
+#endif
 
-/* Where a resolved action goes, by kind. NONE (a disabled button) and OUTPUT
- * (no transport switch on the mouse yet) go nowhere. */
-static const route_fn routes[] = {
+/* What this image can carry out. */
+static const struct remappr_action_caps action_caps = {
+	.functions = REMAPPR_FUNCTION_BITS,
+	.services = BIT(REMAPPR_ACT_DEVICE),
+	.verbs = REMAPPR_DEVICE_RUNTIME_VERBS,
+};
+
+/* Where a resolved action goes, by kind. One left out has no route here yet
+ * and is refused (node_action.h). */
+static const node_route_fn routes[] = {
+#if defined(NODE_ENGINE_HAS_CONSUMER)
+	[REMAPPR_ACT_CONSUMER] = route_consumer,
+#endif
 	[REMAPPR_ACT_POINTER] = route_pointer,
 	[REMAPPR_ACT_SYSTEM] = route_system,
 	[REMAPPR_ACT_DEVICE] = route_device,
@@ -239,17 +264,10 @@ static const route_fn routes[] = {
 static bool bound_edge(uint8_t physical, bool pressed)
 {
 	const struct remappr_action *a = mouse_config_binding(physical);
-	struct remappr_output_descriptor d;
 
-	if (a == NULL ||
-	    remappr_action_resolve(REMAPPR_PERSONALITY_MOUSE_NODE, a, pressed,
-				   &d) != REMAPPR_ACTION_OK) {
-		return false;
-	}
-	if (d.kind < ARRAY_SIZE(routes) && routes[d.kind] != NULL) {
-		routes[d.kind](&d);
-	}
-	return true;
+	return a != NULL &&
+	       node_action_run(REMAPPR_PERSONALITY_MOUSE_NODE, &action_caps, routes,
+			       ARRAY_SIZE(routes), a, physical, pressed);
 }
 
 /* The button's native control: the button the config maps it to. */

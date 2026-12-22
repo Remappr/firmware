@@ -29,6 +29,7 @@
 #include <remappr/behavior.h>
 #include <remappr/host_link.h>            /* register built-in transports with the arbiter */
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+#include <remappr/function.h>
 #include <remappr/personality_adapter.h>
 #endif
 
@@ -214,6 +215,17 @@ static struct remappr_keymap eng_keymap;
  * through remappr_personality_can_emit(). */
 enum remappr_personality kb_adapter_personality =
 	REMAPPR_PERSONALITY_KEYBOARD_NODE;
+
+/* What adapter_route() has a sink for. Not REMAPPR_FN_KBD: keys go out in the
+ * engine's report only. A follower forwards pointer edges to its coordinator,
+ * so it needs no pointer interface of its own. */
+static const struct remappr_action_caps kb_action_caps = {
+	.functions = (REMAPPR_FUNCTION_BITS & ~REMAPPR_FN_KBD) |
+		     (IS_ENABLED(CONFIG_REMAPPR_NODE_BUS) ? REMAPPR_FN_POINTER : 0U),
+	.services = (IS_ENABLED(CONFIG_REMAPPR_BLE) ? BIT(REMAPPR_ACT_OUTPUT) : 0U) |
+		    (IS_ENABLED(CONFIG_REMAPPR_RGB_LED) ? BIT(REMAPPR_ACT_LIGHTING) : 0U),
+	.verbs = BIT_MASK(REMAPPR_SYS_ACTION_LAST + 1), /* engine_system_action(): all */
+};
 #endif
 
 /* ---- Keymap layers from `actions` (keymap-dsl §5.2/§5.4) ------------------
@@ -512,11 +524,11 @@ void engine_setup(void)
 
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	/* §F opt-in: the adapter registers the discrete sinks (system/mouse/output/
-	 * lighting), routing each through the action resolver + personality gate.
+	 * lighting), routing each through the action resolver + capability gate.
 	 * It REPLACES engine_register_sinks() so exactly one path registers — no
 	 * double-emit. The keyboard bitmap path (engine_report) is unchanged. */
 	remappr_personality_adapter_init(&engine, kb_adapter_personality,
-					 adapter_route, NULL);
+					 &kb_action_caps, adapter_route, NULL);
 #else
 	engine_register_sinks();
 #endif
