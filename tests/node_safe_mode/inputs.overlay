@@ -1,0 +1,50 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception */
+/* A vertical and a horizontal wheel, and a slider that dims the lights when the
+ * config leaves it alone (test_node_inputs.c). */
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/ {
+	enc_wheel: enc-wheel {
+		compatible = "gpio-qdec";
+		gpios = <&gpio0 16 GPIO_PULL_UP>, <&gpio0 17 GPIO_PULL_UP>;
+		steps-per-period = <4>;
+		zephyr,axis = <INPUT_REL_WHEEL>;
+		sample-time-us = <2000>;
+		idle-timeout-ms = <200>;
+	};
+
+	enc_hwheel: enc-hwheel {
+		compatible = "gpio-qdec";
+		gpios = <&gpio0 18 GPIO_PULL_UP>, <&gpio0 19 GPIO_PULL_UP>;
+		steps-per-period = <4>;
+		zephyr,axis = <INPUT_REL_HWHEEL>;
+		sample-time-us = <2000>;
+		idle-timeout-ms = <200>;
+	};
+
+	fader: fader {
+		compatible = "remappr,slider";
+		io-channels = <&adc_slider 0>;
+		poll-ms = <10>;
+		function = "rgb-brightness";
+	};
+
+	adc_slider: adc-slider {
+		compatible = "zephyr,adc-emul";
+		nchannels = <1>;
+		ref-internal-mv = <3300>;
+		#io-channel-cells = <1>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		channel@0 {
+			reg = <0>;
+			zephyr,gain = "ADC_GAIN_1";
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <12>;
+		};
+	};
+};

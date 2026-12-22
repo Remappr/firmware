@@ -14,8 +14,8 @@ description: |
           remappr,setting-defaults = <REMAPPR_SENSOR_AXIS_INVERT 1>;
       };
 
-  What the slider does is the device's config (the keyboard's slider
-  bindings). `function` is a fallback for a device with no such binding. The
+  What the slider does is the device's config (its slider bindings, on a
+  keyboard, mouse or joystick). `function` is a fallback for a device with no such binding. The
   ADC channel itself is configured on the ADC node as usual (gain, reference,
   resolution).
 

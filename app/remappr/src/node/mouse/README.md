@@ -37,6 +37,14 @@ cluster coordinator; without one GET_BEHAVIORS reports the output missing and
 a config that uses it is refused. `Minimal` builds the engine out (0.1.0
 behavior).
 
+## Wheels, encoders and sliders
+
+Every `gpio-qdec` in the devicetree is a wheel by default: it scrolls on its
+`zephyr,axis` (`INPUT_REL_WHEEL`, or `INPUT_REL_HWHEEL` for sideways) with the
+config's scroll settings. A keymap may bind any of them, per layer; on that layer the
+binding runs instead of the scroll (rules: [`../engine/README.md`](../engine/README.md)).
+A `remappr,slider` may be bound the same way, else it does its devicetree `function`.
+
 ## Lights and haptics
 
 With `CONFIG_REMAPPR_RGB_LED` and an LED device the mouse shows the lights of its

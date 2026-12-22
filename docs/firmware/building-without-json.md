@@ -328,6 +328,9 @@ A rotary encoder uses Zephyr's `gpio-qdec`:
 };
 ```
 
+What it does is the config's: a keyboard, mouse or joystick can bind every encoder.
+On a mouse one without a binding scrolls on its `zephyr,axis`.
+
 ### Sliders
 
 An analog slider is a wiper on an ADC channel (`remappr,slider`). Configure

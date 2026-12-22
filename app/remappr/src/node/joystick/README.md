@@ -40,6 +40,12 @@ cluster coordinator; without one GET_BEHAVIORS reports the output missing and
 a config that uses it is refused. `Minimal` builds the engine out (0.1.0
 behavior).
 
+## Encoders and sliders
+
+A keymap may bind every `gpio-qdec` and `remappr,slider` in the devicetree, per
+layer (rules: [`../engine/README.md`](../engine/README.md)). An encoder without a
+binding does nothing; a slider without one does its devicetree `function`.
+
 ## Lights and haptics
 
 With `CONFIG_REMAPPR_RGB_LED` and an LED device the joystick shows the lights of its

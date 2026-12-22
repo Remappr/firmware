@@ -8,12 +8,15 @@ DT_CONFIG_SLOTS := $(dt_nodelabel_enabled,config_a_partition)
 config TEST_NODE_SINKS
 	bool "Test the node's sinks (test_node_sinks.c), not its safe mode"
 
+config TEST_NODE_INPUTS
+	bool "Test the node's encoders and sliders (test_node_inputs.c)"
+
 config TEST_NODE_BLE
 	bool "The node has BLE (stubbed)"
 
 # The app turns it on with the function's USB interface, which is stubbed here.
 config REMAPPR_NODE_ENGINE
-	default y if TEST_NODE_SINKS
+	default y if TEST_NODE_SINKS || TEST_NODE_INPUTS
 
 rsource "../../app/remappr/src/node/Kconfig"
 
