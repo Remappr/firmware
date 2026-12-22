@@ -29,6 +29,7 @@ enum {
 	B_MB4,
 	B_LAYER1,    /* momentary layer 1 */
 	B_LAYERTAP1, /* layer 1 while held, else a key */
+	B_BLOCK,
 	B_COUNT,
 };
 
@@ -89,6 +90,7 @@ static void begin(void)
 	}
 	bb_behavior(&blob, REMAPPR_BH_MOMENTARY, 0, 0, 0, 1, 0, 0, 0);
 	bb_behavior(&blob, REMAPPR_BH_LAYER_TAP, 0, 0, 0x04, 1, 0, 0, 0);
+	bb_behavior(&blob, REMAPPR_BH_NONE, 0, 0, 0, 0, 0, 0, 0);
 	bb_behaviors_end(&blob);
 	bb_bindings(&blob, idx, ARRAY_SIZE(idx));
 }
@@ -169,6 +171,29 @@ ZTEST(node_inputs, test_encoder_follows_the_layer)
 	node_engine_encoder(0, REMAPPR_ENCODER_DIR_CW);
 	EXPECT(REMAPPR_MBTN_LEFT, REMAPPR_MBTN_RIGHT, REMAPPR_MBTN_MIDDLE, REMAPPR_MBTN_LEFT);
 	zassert_equal(releases, presses, "each detent is a whole tap");
+}
+
+/* The caller runs the native control only where no entry owns the encoder, or
+ * where it says &pass, and never through the buttons' native callback. */
+ZTEST(node_inputs, test_encoder_says_who_takes_the_detent)
+{
+	zassert_false(node_engine_encoder(0, REMAPPR_ENCODER_DIR_CW), "no keymap");
+	begin();
+	bb_encoders_begin(&blob, 2);
+	bb_encoder(&blob, 0, 0, B_LEFT, NONE, NONE);
+	bb_encoder(&blob, 0, 1, B_TRANS, B_BLOCK, NONE);
+	bb_encoders_end(&blob);
+	finish(4);
+	load();
+	zassert_true(node_engine_encoder(0, REMAPPR_ENCODER_DIR_CW));
+	zassert_true(node_engine_encoder(0, REMAPPR_ENCODER_DIR_CCW), "owned, bound to nothing");
+	zassert_false(node_engine_encoder(1, REMAPPR_ENCODER_DIR_CW), "no entry");
+	node_engine_edge(0, true, 0U);
+	zassert_false(node_engine_encoder(0, REMAPPR_ENCODER_DIR_CW), "&pass");
+	zassert_true(node_engine_encoder(0, REMAPPR_ENCODER_DIR_CCW), "&block");
+	node_engine_edge(0, false, 0U);
+	EXPECT(REMAPPR_MBTN_LEFT);
+	zassert_equal(native_edges, 0);
 }
 
 ZTEST(node_inputs, test_two_encoders)

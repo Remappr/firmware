@@ -73,9 +73,17 @@ void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
 	note('k', pos, pressed);
 }
 
-void node_input_encoder(uint8_t index, int32_t dir)
+/* Which detents the function leaves to the pointer stream: from this one on. */
+static int leave_from = INT_MAX;
+
+bool node_input_encoder(uint8_t index, int32_t dir)
 {
+	if (leave_from <= 0) {
+		return false;
+	}
+	leave_from--;
 	note('e', index, dir);
+	return true;
 }
 
 void node_input_motion(uint16_t code, int32_t value)
@@ -123,6 +131,7 @@ static void before(void *f)
 {
 	ARG_UNUSED(f);
 	(void)run();
+	leave_from = INT_MAX;
 	atomic_clear(&node_input.drops);
 }
 
@@ -141,8 +150,8 @@ ZTEST(node_input, test_rel_sources_stay_apart)
 	(void)run();
 
 	if (ENCODERS && POINTER) {
-		EXPECT({'e', 1, REMAPPR_ENCODER_DIR_CW}, {'m', INPUT_REL_X, 7},
-		       {'m', INPUT_REL_Y, -3}, {'s'}, {'e', 0, REMAPPR_ENCODER_DIR_CCW});
+		EXPECT({'e', 1, REMAPPR_ENCODER_DIR_CW}, {'s'}, {'m', INPUT_REL_X, 7},
+		       {'m', INPUT_REL_Y, -3}, {'s'}, {'e', 0, REMAPPR_ENCODER_DIR_CCW}, {'s'});
 	} else if (ENCODERS) {
 		EXPECT({'e', 1, REMAPPR_ENCODER_DIR_CW}, {'e', 0, REMAPPR_ENCODER_DIR_CCW});
 	} else if (POINTER) {
@@ -155,14 +164,36 @@ ZTEST(node_input, test_rel_sources_stay_apart)
 	zassert_equal(atomic_get(&node_input.drops), 0);
 }
 
-ZTEST(node_input, test_one_event_per_detent)
+/* One call per detent. An event of several steps is one queue slot where it may
+ * scroll, else one per detent. */
+ZTEST(node_input, test_one_call_per_detent)
 {
 	Z_TEST_SKIP_IFNDEF(CONFIG_REMAPPR_NODE_INPUT_ENCODER);
 	(void)input_report_rel(enc_a, INPUT_REL_WHEEL, -3, true, K_NO_WAIT);
-	(void)input_report_rel(enc_a, INPUT_REL_WHEEL, 0, true, K_NO_WAIT);
+	zassert_equal(k_msgq_num_used_get(&node_input_msgq), POINTER ? 1U : 3U);
 	(void)run();
-	EXPECT({'e', 0, REMAPPR_ENCODER_DIR_CCW}, {'e', 0, REMAPPR_ENCODER_DIR_CCW},
-	       {'e', 0, REMAPPR_ENCODER_DIR_CCW});
+	if (POINTER) {
+		EXPECT({'e', 0, REMAPPR_ENCODER_DIR_CCW}, {'e', 0, REMAPPR_ENCODER_DIR_CCW},
+		       {'e', 0, REMAPPR_ENCODER_DIR_CCW}, {'s'});
+	} else {
+		EXPECT({'e', 0, REMAPPR_ENCODER_DIR_CCW}, {'e', 0, REMAPPR_ENCODER_DIR_CCW},
+		       {'e', 0, REMAPPR_ENCODER_DIR_CCW});
+	}
+}
+
+/* The detents the function leaves are motion on the encoder's own axis. */
+ZTEST(node_input, test_a_detent_left_alone_is_motion)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_REMAPPR_NODE_INPUT_ENCODER);
+	leave_from = 1;
+	(void)input_report_rel(enc_b, INPUT_REL_HWHEEL, 3, true, K_NO_WAIT);
+	(void)run();
+	if (POINTER) {
+		EXPECT({'e', 1, REMAPPR_ENCODER_DIR_CW}, {'m', INPUT_REL_HWHEEL, 1},
+		       {'m', INPUT_REL_HWHEEL, 1}, {'s'});
+	} else {
+		EXPECT({'e', 1, REMAPPR_ENCODER_DIR_CW});
+	}
 }
 
 #if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)

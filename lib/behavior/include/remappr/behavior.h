@@ -645,8 +645,11 @@ enum remappr_encoder_dir {
  * when the encoder/direction is unbound, the keymap has no encoder table, or the
  * matrix already claims every tracked position (no free tap slot). Call from the
  * engine thread like remappr_engine_key.
+ *
+ * @return true when an entry owns the encoder on the active layer, also when it
+ *         binds nothing to @p dir; false leaves the detent to the caller.
  */
-void remappr_engine_encoder(struct remappr_engine *e, uint8_t encoder_index,
+bool remappr_engine_encoder(struct remappr_engine *e, uint8_t encoder_index,
 			    enum remappr_encoder_dir dir);
 
 /** One slider move (slider part design §4b): which slider (its rank among the

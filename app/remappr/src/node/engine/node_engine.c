@@ -94,6 +94,7 @@ static const struct remappr_keymap idle_km = {.num_layers = 1, .default_tapping_
 static struct remappr_engine eng;
 static struct remappr_pos_state eng_pos[NE_ENGINE_POSITIONS];
 static struct node_engine_desc node;
+static bool tap_passed; /* the detent's binding was &pass */
 
 static uint32_t now_us(void)
 {
@@ -178,6 +179,10 @@ static void sysctrl(void *user, uint16_t usage)
 static void native(void *user, uint16_t pos, bool pressed)
 {
 	ARG_UNUSED(user);
+	if (NE_ENGINE_POSITIONS > NODE_POSITIONS && pos >= NODE_POSITIONS) {
+		tap_passed = true; /* the tap slot is no button */
+		return;
+	}
 	node.native(pos, pressed);
 }
 
@@ -340,10 +345,14 @@ void node_engine_edge(uint16_t pos, bool pressed, uint32_t time_us)
 /* The binding is the active layer's, so a hold that fell due before the turn
  * or the move counts first. */
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
-void node_engine_encoder(uint8_t index, int32_t dir)
+bool node_engine_encoder(uint8_t index, int32_t dir)
 {
+	if (!active || keymap.num_encoders == 0U) {
+		return false;
+	}
 	remappr_engine_pump(&eng, now_us());
-	remappr_engine_encoder(&eng, index, (enum remappr_encoder_dir)dir);
+	tap_passed = false;
+	return remappr_engine_encoder(&eng, index, (enum remappr_encoder_dir)dir) && !tap_passed;
 }
 #endif
 

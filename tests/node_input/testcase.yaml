@@ -16,7 +16,8 @@ tests:
       - CONFIG_REMAPPR_NODE_INPUT_POINTER=y
       - CONFIG_REMAPPR_NODE_INPUT_AXIS=y
       - CONFIG_REMAPPR_NODE_INPUT_REMOTE=y
-  # The routes of today's three functions.
+  # The routes of today's three functions; a mouse and a joystick also without
+  # an encoder or a slider.
   remappr.node_input.keyboard:
     extra_configs:
       - CONFIG_REMAPPR_NODE_KEYBOARD=y
@@ -25,7 +26,17 @@ tests:
       - CONFIG_REMAPPR_NODE_INPUT_REMOTE=y
   remappr.node_input.mouse:
     extra_configs:
+      - CONFIG_REMAPPR_NODE_INPUT_ENCODER=y
+      - CONFIG_REMAPPR_NODE_INPUT_SLIDER=y
+      - CONFIG_REMAPPR_NODE_INPUT_POINTER=y
+  remappr.node_input.mouse.plain:
+    extra_configs:
       - CONFIG_REMAPPR_NODE_INPUT_POINTER=y
   remappr.node_input.joystick:
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_INPUT_ENCODER=y
+      - CONFIG_REMAPPR_NODE_INPUT_SLIDER=y
+      - CONFIG_REMAPPR_NODE_INPUT_AXIS=y
+  remappr.node_input.joystick.plain:
     extra_configs:
       - CONFIG_REMAPPR_NODE_INPUT_AXIS=y
