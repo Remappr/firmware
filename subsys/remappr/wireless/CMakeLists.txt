@@ -27,6 +27,11 @@ if(CONFIG_REMAPPR_RADIO_PHY_ESB)
   zephyr_library_sources_ifdef(CONFIG_REMAPPR_RADIO_LINK_SVC nordic/phy_esb_dev.c)
   zephyr_library_sources_ifdef(CONFIG_REMAPPR_DONGLE_HUB     nordic/phy_esb_hub.c)
 endif()
+# The nRF flash driver's radio sync backend: its interface header is private.
+if(CONFIG_SOC_FLASH_NRF_RADIO_SYNC_ESB)
+  zephyr_library_sources(nordic/flash_sync_esb.c)
+  zephyr_library_include_directories(${ZEPHYR_BASE}/drivers/flash)
+endif()
 
 # The one owner of the radio when both roles are built (ESB peer, §8.4).
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE phy_role.c)

@@ -414,6 +414,11 @@ uint32_t remappr_election_rx_beacon(struct remappr_election *e,
 		e->state = REMAPPR_ELECT_FOLLOWER;
 		return REMAPPR_ELECT_ACT_BECOME_FOLLOWER;
 	}
+	if (e->state == REMAPPR_ELECT_MAIN) {
+		/* Two mains elected apart in one epoch: a beacon carries no score,
+		 * so offer ours. The weaker of the two hands over (rx_offer). */
+		return REMAPPR_ELECT_ACT_BROADCAST_OFFER;
+	}
 	return REMAPPR_ELECT_ACT_NONE;
 }
 

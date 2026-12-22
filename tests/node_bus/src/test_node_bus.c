@@ -18,6 +18,7 @@
 
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
+#include <remappr/node_roster.h>
 #include <remappr/node_election.h>
 #include <remappr/node_timesync.h>
 #include <remappr/config_sync.h>
@@ -290,6 +291,14 @@ ZTEST(node_bus_auto, test_auto_port_turns_with_the_role)
 	k_sleep(K_MSEC(60));
 	zassert_true(tx_has_control(REMAPPR_PKT_NODE_INFO),
 		     "back to coordinator, the port must grant short-ids again");
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ROSTER)
+	/* The id granted before the turn went with the role: no ghost member. */
+	struct remappr_roster r;
+
+	zassert_ok(remappr_node_bus_roster_get(&r));
+	zassert_equal(r.count, 2U, "itself and one member, not %u", r.count);
+#endif
 }
 
 ZTEST_SUITE(node_bus_auto, NULL, nb_setup, NULL, NULL, NULL);

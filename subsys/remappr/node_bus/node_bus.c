@@ -1454,9 +1454,11 @@ static void nb_port_departed(struct nb_port *p, uint32_t now)
 	nb_run_actions(p, remappr_join_detect(&p->join, false, now), now);
 
 	if (p->dir == NB_DOWNSTREAM) {
-		if (nb_role_is_main()) {
-			nb_release_port_ids(p); /* the subtree's ids, roster, identity */
-		} else if (had_id && sid != 0U) {
+		/* The subtree's ids, roster, identity. Also on a main that just lost
+		 * the role (its port turns): what it granted ends with it. A relay
+		 * granted none, so this is a no-op there. */
+		nb_release_port_ids(p);
+		if (!nb_role_is_main() && had_id && sid != 0U) {
 			nb_route_release((uint8_t)(p - nb_ports), sid); /* tell the main */
 		}
 		return;

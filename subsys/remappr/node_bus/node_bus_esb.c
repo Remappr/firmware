@@ -192,6 +192,18 @@ static void esb_take_input(struct nb_port *p)
 	}
 }
 
+/* No election has run since boot. It needs a link that holds, so a first link
+ * that dropped decided nothing: the bond's hub must keep the hub role, or both
+ * halves end up in the device role and never meet again. */
+static bool esb_unelected(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	return remappr_election_state_get(&nb_elect) == REMAPPR_ELECT_IDLE;
+#else
+	return false;
+#endif
+}
+
 /* Node-bus thread: give the radio the role the port's direction wants. */
 static void esb_service(struct nb_port *p, uint32_t now)
 {
@@ -224,7 +236,8 @@ static void esb_service(struct nb_port *p, uint32_t now)
 		/* Before any election the bond's hub, or a half pairing as the
 		 * hub, takes the hub role so the other half can find it. */
 		.hub_first = remappr_peer_esb_pairing_hub() ||
-			     (bond_side == REMAPPR_PEER_BOND_HUB && !linked_once),
+			     (bond_side == REMAPPR_PEER_BOND_HUB &&
+			      (!linked_once || esb_unelected())),
 		.linked = linked,
 		/* The election is settled: our coordinator admitted us, or we
 		 * granted a short-id to a member whose heartbeat says it follows

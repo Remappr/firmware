@@ -168,7 +168,7 @@ bool nb_roster_drop_member(uint16_t short_id)
 {
 	bool changed = false;
 
-	if (!nb_role_is_main() || short_id == NB_MY_NODE_ID) {
+	if (short_id == NB_MY_NODE_ID) {
 		return false;
 	}
 	K_SPINLOCK(&nb_roster_lock) {

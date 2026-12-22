@@ -1669,13 +1669,13 @@ notifications.
   one whose central has the lower address stays. The cluster ids then merge
   over the link (§5.1).
 - *Unlinked.* Both halves record the role of their last link, and a bonded
-  half runs that role first: the central scans, the
-  peripheral advertises. With no record the half with a host link scans
-  first. The two roles then alternate every
-  `CONFIG_REMAPPR_CLUSTER_BLE_PEER_YIELD_MS` (3 s) plus a skew of up to half
-  that, taken from the half's identity address. Two halves that recorded the
-  same role and lost the link together would otherwise turn in step and never
-  meet (HIL part 6); with different periods they drift apart.
+  half runs that role all the time: the central scans, the
+  peripheral advertises. With no record the half with a host link scans.
+  Every second period of `CONFIG_REMAPPR_CLUSTER_BLE_PEER_YIELD_MS` (3 s)
+  plus a skew of up to half that, taken from the half's identity address,
+  the other role joins in, for two halves that recorded the same role. Until
+  2026-12-22 the two roles took turns; a half that rebooted could then miss
+  the other one for more than 11 s.
 - *No role swap.* Once linked the link stays, whichever half the election
   makes coordinator; only a new pairing window drops it. The pipe runs both
   ways in either role: the peripheral notifies on UP, the central writes DOWN.

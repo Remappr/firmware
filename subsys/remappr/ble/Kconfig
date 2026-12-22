@@ -151,6 +151,16 @@ config BT_EXT_ADV_MAX_ADV_SET
 	int
 	default 2 if REMAPPR_CLUSTER_BLE_PEER
 
+# A whole-page erase halts the CPU for ~85 ms, a dozen connection events of the
+# peer link: a config save would cost the coordinator its role. MPSL
+# grants the slices one by one; at 10 ms each costs an event or two, where the
+# stock 3 ms make a config slot's erase outlast the host's request timeout.
+config SOC_FLASH_NRF_PARTIAL_ERASE
+	default y if REMAPPR_CLUSTER_BLE_PEER
+
+config SOC_FLASH_NRF_PARTIAL_ERASE_MS
+	default 10 if REMAPPR_CLUSTER_BLE_PEER
+
 # A node-bus frame rides one or two peer-pipe chunks at ATT MTU 247 (§8.5);
 # the remappr-ble snippet sets the same for the host link.
 config BT_L2CAP_TX_MTU

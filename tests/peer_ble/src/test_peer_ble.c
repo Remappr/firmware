@@ -112,8 +112,8 @@ ZTEST(peer_ble, test_link_keeps_its_roles)
 	zassert_equal(pl.scan, REMAPPR_PBLE_SCAN_OFF);
 }
 
-/* Ruling 4 fallback: the last role first, then the two in turns. */
-ZTEST(peer_ble, test_reconnect_alternates_from_the_last_role)
+/* Ruling 4 fallback: the last role all the time, the other one in turns. */
+ZTEST(peer_ble, test_reconnect_adds_the_other_role_in_turns)
 {
 	remappr_pble_restore(&p, true, REMAPPR_PBLE_CENTRAL);
 	remappr_pble_link_down(&p, T0);
@@ -122,8 +122,27 @@ ZTEST(peer_ble, test_reconnect_alternates_from_the_last_role)
 	zassert_equal(tick(T0).adv, REMAPPR_PBLE_ADV_OFF);
 	zassert_equal(tick(T0 + YIELD - 1U).scan, REMAPPR_PBLE_SCAN_RECONNECT);
 	zassert_equal(tick(T0 + YIELD).adv, REMAPPR_PBLE_ADV_BONDED, "its turn to advertise");
-	zassert_equal(tick(T0 + YIELD).scan, REMAPPR_PBLE_SCAN_OFF);
+	zassert_equal(tick(T0 + YIELD).scan, REMAPPR_PBLE_SCAN_RECONNECT, "keeps its role");
 	zassert_equal(tick(T0 + 2U * YIELD).scan, REMAPPR_PBLE_SCAN_RECONNECT);
+	zassert_equal(tick(T0 + 2U * YIELD).adv, REMAPPR_PBLE_ADV_OFF);
+}
+
+/* Halves that recorded opposite roles can meet at any moment, however far apart
+ * they lost the link: one of them rebooting must not wait for the turns to line
+ * up. */
+ZTEST(peer_ble, test_opposite_records_always_meet)
+{
+	static struct remappr_pble q;
+
+	remappr_pble_restore(&p, true, REMAPPR_PBLE_CENTRAL);
+	remappr_pble_link_down(&p, T0);
+	remappr_pble_init(&q, YIELD + YIELD / 3U, T0 + 5U * YIELD / 2U);
+	remappr_pble_restore(&q, true, REMAPPR_PBLE_PERIPHERAL);
+
+	for (uint32_t t = T0 + 5U * YIELD / 2U; t < T0 + 12U * YIELD; t += YIELD / 8U) {
+		zassert_equal(tick(t).scan, REMAPPR_PBLE_SCAN_RECONNECT, "at %u", t);
+		zassert_equal(remappr_pble_tick(&q, t).adv, REMAPPR_PBLE_ADV_BONDED, "at %u", t);
+	}
 }
 
 /* No recorded role: the half with its own host link scans first. */

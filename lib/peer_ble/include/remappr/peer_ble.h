@@ -10,9 +10,9 @@
  * - Pairing window: advertise pairable; a half with its own host link also
  *   scans (it connects, so it is the central). Two halves both on a host both
  *   scan; if two links form, the one whose central has the lower address stays.
- * - Bonded, unlinked: the recorded role of the last link goes first (central
- *   scans, peripheral advertises) and the two alternate every yield period, so
- *   two halves that both recorded one role still meet.
+ * - Bonded, unlinked: the recorded role of the last link runs all the time
+ *   (central scans, peripheral advertises) and the other one joins it every
+ *   second yield period, so two halves that both recorded one role still meet.
  * - Linked: the link keeps the roles it formed with, whichever half the
  *   election makes coordinator (§8.5, amended ruling 2); its role is recorded
  *   for the next reconnect.
