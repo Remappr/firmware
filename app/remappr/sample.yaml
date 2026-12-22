@@ -182,6 +182,15 @@ tests:
       - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/mouse/nrf52840dk.overlay;../../tests/rigs/mouse/nrf52840dk_ui.overlay"
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
+  # Encoders and a slider the config may bind (src/node/engine/README.md).
+  app.remappr.mouse.nrf52840dk.inputs:
+    build_only: true
+    extra_args:
+      - FILE_SUFFIX=mouse
+      - REMAPPR_FLASHMAP=nrf52840dk
+      - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/mouse/nrf52840dk.overlay;../../tests/rigs/inputs/nrf52840dk.overlay"
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.mouse.nrf52840dk.release:
     build_only: true
     extra_args:
@@ -263,6 +272,15 @@ tests:
       - FILE_SUFFIX=joystick
       - REMAPPR_FLASHMAP=nrf52840dk
       - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/joystick/nrf52840dk.overlay
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  # Encoders and a slider the config may bind (src/node/engine/README.md).
+  app.remappr.joystick.nrf52840dk.inputs:
+    build_only: true
+    extra_args:
+      - FILE_SUFFIX=joystick
+      - REMAPPR_FLASHMAP=nrf52840dk
+      - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/joystick/nrf52840dk.overlay;../../tests/rigs/inputs/nrf52840dk.overlay"
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.joystick.nrf52840dk.release:
