@@ -15,8 +15,9 @@ set(CL_DIR ${FW_DIR}/subsys/remappr/cluster)
 target_sources(app PRIVATE src/test_cluster_mouse.c src/log_node.c
 	${CL_DIR}/cluster_fwd.c ${CL_DIR}/cluster_uplink.c
 	${KB_DIR}/kb_node_bus.c ${KB_DIR}/kb_pointer.c)
-target_include_directories(app PRIVATE ${KB_DIR})
+target_include_directories(app PRIVATE ${KB_DIR} ${KB_DIR}/..)
 target_compile_definitions(app PRIVATE
+	CONFIG_REMAPPR_NODE_KEYBOARD=1
 	CONFIG_REMAPPR_HID=1 CONFIG_REMAPPR_HID_MOUSE=1 CONFIG_REMAPPR_NODE_BUS=1
 	CONFIG_REMAPPR_HOST_LINK=1
 	CONFIG_REMAPPR_CLUSTER_FWD=1 CONFIG_REMAPPR_CLUSTER_FWD_MOUSE=1

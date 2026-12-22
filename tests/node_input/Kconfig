@@ -1,0 +1,28 @@
+# The routes a node may have (app/remappr/src/node/Kconfig derives them from its
+# function and its parts); each scenario picks its own set.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+
+config REMAPPR_NODE_KEYBOARD
+	bool "Key events carry their capture time"
+
+config REMAPPR_NODE_INPUT_ENCODER
+	bool "Encoder bindings"
+
+config REMAPPR_NODE_INPUT_SLIDER
+	bool "Slider bindings"
+
+config REMAPPR_NODE_INPUT_POINTER
+	bool "Pointer stream"
+
+config REMAPPR_NODE_INPUT_AXIS
+	bool "Axis stream"
+
+config REMAPPR_NODE_INPUT_REMOTE
+	bool "Cluster members' events"
+
+# The app turns it on for its loop.
+config REMAPPR_APP_LOOP
+	default y
+
+source "Kconfig.zephyr"

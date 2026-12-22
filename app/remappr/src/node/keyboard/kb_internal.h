@@ -25,6 +25,9 @@
 #include <zephyr/devicetree.h>
 
 #include <remappr/app_loop.h> /* wake the run loop from another thread */
+#if defined(CONFIG_REMAPPR_PART)
+#include <remappr/part_registry.h> /* each encoder is an ENCODER part */
+#endif
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 #include <remappr/node_bus.h> /* the follower routing predicates below */
 #endif
@@ -95,7 +98,7 @@ struct keymap_entry {
 #define KB_GEOM_ROWS ((uint8_t)DIV_ROUND_UP(KB_NUM_POSITIONS, KB_GEOM_COLS))
 
 /* Engine positions: the per-position state remappr_engine is given (main.c).
- * A node's engine only ever sees its own positions (code_to_position), plus
+ * A node's engine only ever sees its own positions (node_input_position), plus
  * the slot an encoder tap borrows past the keymap. A mode-A build can be the
  * coordinator, whose engine runs the whole cluster's keymap with positions
  * forwarded by its followers, so it keeps room for the widest keymap the
@@ -128,27 +131,30 @@ struct keymap_entry {
 /* Rotary encoders this node owns: its ENCODER parts. Used to declare our own
  * geometry at join and as the floor of the cluster encoder space — a follower's
  * encoders are placed above the ones we own. */
-uint8_t kb_num_encoders(void);
+static inline uint8_t kb_num_encoders(void)
+{
+#if defined(CONFIG_REMAPPR_PART)
+	return remappr_part_class_count(REMAPPR_SENSOR_CLASS_ENCODER);
+#else
+	return 0U; /* no part registry: no encoder adapter, so no encoder */
+#endif
+}
 
-/* An encoder detent reaches the run loop through kb_msgq like a key, in a code
- * space of its own: code = REMAPPR_KB_ENCODER_BASE + cluster encoder index, with
- * the DIRECTION in kb_event.value (enum remappr_encoder_dir). Chosen above the
- * §N4c cluster-position space so the three ranges cannot alias. The index is a
- * u8, so only REMAPPR_KB_ENCODER_BASE + 0..255 is ever used. */
-#define REMAPPR_KB_ENCODER_BASE 0xC000U
-/* A follower's detent the coordinator resolved to a cluster encoder index sits
- * 0x100 above, so the run loop offsets only this node's own detents (§5.3). */
-#define REMAPPR_KB_CLUSTER_ENCODER_BASE (REMAPPR_KB_ENCODER_BASE + 0x100U)
+/* ---- A cluster member's events in the input queue ------------------------
+ *
+ * The node-bus RX thread queues what a follower sent as NODE_INPUT_REMOTE
+ * (node_input.h), so the engine and the pointer state have one owner, the run
+ * loop. The code says what it is; the ranges below do not overlap.
+ *
+ * A follower's encoder detent: the base + its cluster encoder index (a u8),
+ * the DIRECTION in value (enum remappr_encoder_dir). */
+#define REMAPPR_KB_CLUSTER_ENCODER_BASE 0xC000U
 
-/* A mode-A follower's slider move (slider cluster proposal A1) reaches the run
- * loop the same way: code = REMAPPR_KB_SLIDER_BASE + cluster slider index, the
- * position 0..255 in kb_event.value. Above the encoder range (a u8 index there
- * ends at 0xC0FF), below the pointer code. */
+/* A mode-A follower's slider move (slider cluster proposal A1): the base + its
+ * cluster slider index, the position 0..255 in value. */
 #define REMAPPR_KB_SLIDER_BASE 0xD000U
 
-/* A follower-forwarded §F pointer edge (node-bus RX thread) reaches the pointer
- * state on the run-loop thread through kb_msgq too, so that state has exactly one
- * owner. One reserved code, far above every encoder index; kb_event.value packs
+/* A follower-forwarded §F pointer edge: one reserved code; value packs
  * op << 16 | code << 8 | pressed (KB_POINTER_EVT_* below). */
 #define REMAPPR_KB_POINTER_CODE 0xFFFFU
 #define KB_POINTER_EVT_PACK(op, code, pressed)                                 \
@@ -165,12 +171,6 @@ uint8_t kb_num_encoders(void);
 		   (uint32_t)KB_POINTER_EVT_PACK(op, code, pressed)))
 #define KB_POINTER_EVT_SRC(v) ((uint8_t)((uint32_t)(v) >> 24))
 #endif
-
-/* Which encoder the input device @p src is: its rank among the board's
- * ENCODER parts (devicetree order), or -1 when @p src is not an encoder. The
- * device names the encoder, not the axis code it reports, so two encoders on
- * the same axis stay two encoders. */
-int kb_encoder_index(const void *src);
 
 /* §15 TBL_MOUSE pointer settings from the active blob (owned by kb_config.c).
  * An absent table reads as all-zero = keep the built-in ramp; NULL on a board
@@ -235,22 +235,18 @@ void kb_unicode_mode_restore(struct remappr_engine *e);
 
 /* keymap[] is owned by kb_layout.c. layout_build() resolves each position's
  * physical geometry at boot; kb_key_geom() returns it (keymap-dsl §6, for
- * GET_KEY_LAYOUT). code_to_position() maps a raw input code back to its engine
- * position. */
+ * GET_KEY_LAYOUT). node_input_position() (node_input.h) maps a raw input code back
+ * to its engine position. */
 extern const struct keymap_entry keymap[KB_NUM_POSITIONS];
 struct remappr_key_geom; /* <remappr/keymap_parse.h> */
 void layout_build(void);
 const struct remappr_key_geom *kb_key_geom(uint16_t position);
-int code_to_position(uint16_t code);
 
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode-A: an absolute whole-cluster position the coordinator RX path
- * (kb_node_bus.c) resolved from a follower's raw event rides kb_msgq as
- * REMAPPR_KB_CLUSTER_POS_BASE + position, so it reaches the engine on the run-loop
- * thread like a local key; code_to_position maps it straight back to the position
- * (the engine bounds-checks it against the loaded cluster keymap's num_positions).
- * Chosen above the matrix code space (REMAPPR_KB_POS_BASE = 0x1000) and every
- * INPUT_KEY_* code so a real input code can never alias a cluster position. */
+ * (kb_node_bus.c) resolved from a follower's raw event is queued as
+ * REMAPPR_KB_CLUSTER_POS_BASE + position (NODE_INPUT_REMOTE). The engine
+ * bounds-checks it against the loaded cluster keymap's num_positions. */
 #define REMAPPR_KB_CLUSTER_POS_BASE 0x8000U
 
 /* §N4c mode-A: the coordinator's decoded + validated cluster address map
@@ -312,29 +308,6 @@ void kb_cluster_modea_drops(uint32_t *no_node, uint32_t *oob);
 void kb_cluster_lock(void);
 void kb_cluster_unlock(void);
 #endif
-
-/* ---- Raw input ingress (owned by kb_input.c) -----------------------------
- *
- * The input callback posts physical key/encoder events into kb_msgq; the run
- * loop drains it. struct k_msgq is left incomplete here — every consumer of
- * kb_msgq already includes <zephyr/kernel.h> for the queue ops. */
-struct kb_event {
-	uint16_t code;
-	int32_t value;
-	/* Capture time (µs, now_us() domain), so the engine times a key by when it
-	 * was pressed, not when the run loop got to it: kb_input.c stamps local keys
-	 * at the input callback, and a forwarded mode-A cluster event (§N4c) carries
-	 * the follower's press time. 0 = unstamped (e.g. a synthesized bench tap),
-	 * where the run loop substitutes its own arrival time. */
-	uint32_t time_us;
-};
-
-extern struct k_msgq kb_msgq;
-/* kb_msgq as this node's own input producers see it (kb_input.c): the put that
- * never blocks, and the positions whose release found the queue full, which
- * the run loop releases after it drains the queue. */
-struct remappr_device_runtime_input;
-extern struct remappr_device_runtime_input kb_input;
 
 /* ---- Stored config (owned by kb_config.c) --------------------------------
  *

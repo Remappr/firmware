@@ -34,8 +34,6 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 
 #include <string.h>
 
-#include <zephyr/input/input.h>
-
 #include <remappr/watchdog.h>
 #include <remappr/app_loop.h>
 #include <remappr/board_caps.h>
@@ -54,6 +52,7 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #include "joystick_app.h"
 #include "node_action.h"
 #include "node_bringup.h"
+#include "node_input.h"
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include "node_lighting.h"
 #endif
@@ -63,25 +62,7 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #include "engine/node_engine.h"
 #endif
 
-/* One input event handed from the input callback to the report loop. */
-struct joy_evt {
-	const struct device *dev;
-	int32_t value;
-	uint16_t code;
-	uint8_t type;
-};
-
-K_MSGQ_DEFINE(joy_msgq, sizeof(struct joy_evt), CONFIG_REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH, 4);
-
-/* Buttons (by binding position) whose release found the queue full: the loop
- * releases them once it has drained what was queued before. A later press
- * that queues clears the debt. */
-static ATOMIC_DEFINE(joy_lost_release, MAX(JOYSTICK_KEY_COUNT, 1));
-
-static struct remappr_device_runtime_input joy_input = {
-	.msgq = &joy_msgq,
-	.lost = joy_lost_release,
-};
+NODE_INPUT_DEFINE(JOYSTICK_POSITIONS_MAX, CONFIG_REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH);
 
 static struct remappr_joy_state st;
 static int16_t value[REMAPPR_JOY_INPUTS_MAX];
@@ -141,7 +122,7 @@ static void axes_rebuild(void)
 	}
 }
 
-static void abs_edge(const struct device *dev, uint16_t code, int32_t v)
+void node_input_axis(const struct device *dev, uint16_t code, int32_t v)
 {
 	const int input = remappr_axes_feed(dev, code, v);
 
@@ -223,28 +204,24 @@ static void native_edge(uint16_t pos, bool pressed)
 /* A button edge (behavior-editing plan §1 button contract): its direct action,
  * else (none, or one a joystick cannot do) the engine when the keymap binds
  * the button, else its native control. */
-static void key_edge(uint16_t code, bool pressed)
+void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
 {
-	int pos = joystick_key_position(code);
+	ARG_UNUSED(time_us);
 
-	if (pos < 0) {
-		return;
-	}
+	const struct remappr_action *bound = joystick_binding(pos);
 
-	const struct remappr_action *bound = joystick_binding((uint16_t)pos);
-
-	if (bound != NULL && emit(bound, (uint16_t)pos, pressed)) {
+	if (bound != NULL && emit(bound, pos, pressed)) {
 		dirty = true;
 		return;
 	}
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	if (node_engine_owns((uint16_t)pos)) {
-		node_engine_edge((uint16_t)pos, pressed);
+	if (node_engine_owns(pos)) {
+		node_engine_edge(pos, pressed);
 		dirty = true;
 		return;
 	}
 #endif
-	native_edge((uint16_t)pos, pressed);
+	native_edge(pos, pressed);
 }
 
 /* ---- the report ------------------------------------------------------------- */
@@ -306,52 +283,7 @@ static void follow_settings(void)
 	}
 }
 
-/* ---- input ingress ---------------------------------------------------------- */
-
-static void input_cb(struct input_event *evt, void *user_data)
-{
-	ARG_UNUSED(user_data);
-
-	if (evt->type != INPUT_EV_ABS && evt->type != INPUT_EV_KEY) {
-		return;
-	}
-
-	struct joy_evt je = {
-		.dev = evt->dev,
-		.value = evt->value,
-		.code = evt->code,
-		.type = evt->type,
-	};
-	/* Never blocks the reporting driver (audit 2026-11 #10). A dropped axis
-	 * sample is replaced by the next one; a button release that finds the
-	 * queue full is owed instead, and paid by the loop after it drains. */
-	const int pos = (evt->type == INPUT_EV_KEY) ? joystick_key_position(evt->code) : -1;
-
-	(void)remappr_device_runtime_input_put(&joy_input, &je, pos, evt->value != 0);
-}
-
-INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
-
-static void apply_event(const struct joy_evt *je)
-{
-	if (je->type == INPUT_EV_ABS) {
-		abs_edge(je->dev, je->code, je->value);
-		return;
-	}
-	key_edge(je->code, je->value != 0);
-}
-
-/* Release the buttons whose release the full queue could not take. */
-static void release_lost(void)
-{
-	int pos;
-
-	while ((pos = remappr_device_runtime_input_take_lost(&joy_input, JOYSTICK_KEY_COUNT)) >=
-	       0) {
-		LOG_WRN("Button %d: release recovered from a full queue", pos);
-		key_edge(joystick_key_code((uint16_t)pos), false);
-	}
-}
+/* ---- the loop's sleep --------------------------------------------------------- */
 
 /* Not asleep: a report the host has not taken is still worth retrying. */
 static bool awake(void)
@@ -373,18 +305,12 @@ static void wait_events(void)
 	const bool busy = (dirty && awake()) || remappr_axes_calibrating();
 	uint32_t wait_us = busy ? CONFIG_REMAPPR_JOYSTICK_BUSY_TICK_MS * 1000U
 				: REMAPPR_APP_LOOP_FOREVER_US;
-	struct joy_evt je;
 
 	wait_us = MIN(wait_us, node_mark_good_wait_us());
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	wait_us = node_engine_wait_us(wait_us); /* tap-hold, macro steps */
 #endif
-	remappr_app_loop_wait(&joy_msgq, wait_us);
-	for (uint32_t i = 0; i < CONFIG_REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH &&
-			     k_msgq_get(&joy_msgq, &je, K_NO_WAIT) == 0; i++) {
-		apply_event(&je);
-	}
-	release_lost();
+	(void)node_input_run(wait_us, CONFIG_REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH);
 }
 
 #if !defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
@@ -472,7 +398,7 @@ static void step(void)
 #if defined(CONFIG_REMAPPR_RGB_LED) && defined(CONFIG_REMAPPR_NODE_ENGINE)
 	node_lighting_follow(node_engine_layer());
 #endif
-	if (k_msgq_num_used_get(&joy_msgq) == 0U) {
+	if (k_msgq_num_used_get(&node_input_msgq) == 0U) {
 		flush();
 	}
 }

@@ -77,7 +77,7 @@ config REMAPPR_KB_EVENT_QUEUE_DEPTH
 	default 32
 	range 8 256
 	help
-	  Depth of kb_msgq, the queue between the input sources (matrix scan,
+	  Depth of the queue between the input sources (matrix scan,
 	  encoders, the node-bus RX path) and the run loop. A source that finds
 	  it full drops the event, and a dropped release is a stuck key, so it
 	  is sized for a whole-hand chord settling in one scan pass plus

@@ -71,6 +71,10 @@ CONFIG_REMAPPR_MOUSE               ^remappr_mouse_
 CONFIG_REMAPPR_JOYSTICK            ^remappr_joy_
 CONFIG_REMAPPR_PAW3395             ^paw3395_
 CONFIG_REMAPPR_REPORT_RATE         ^remappr_report_rate_
+CONFIG_REMAPPR_NODE_INPUT_ENCODER  ^node_input_encoder$
+CONFIG_REMAPPR_NODE_INPUT_POINTER  ^node_input_(motion|sync)$
+CONFIG_REMAPPR_NODE_INPUT_AXIS     ^node_input_axis$
+CONFIG_REMAPPR_NODE_INPUT_REMOTE   ^node_input_remote$
 
 # UI and power
 CONFIG_REMAPPR_RGB_LED             ^(remappr_rgb|node_lighting)_

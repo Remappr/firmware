@@ -99,9 +99,9 @@ static uint16_t kb_ptr_accel_mult(void)
 }
 
 /* Owned by the run-loop thread: kb_pointer_action runs from the engine / §F
- * adapter callbacks, and a follower's forwarded edge is marshalled through
- * kb_msgq (REMAPPR_KB_POINTER_CODE) by the node-bus RX path, so every caller
- * reaches here on that one thread — no lock. */
+ * adapter callbacks, and a follower's forwarded edge is marshalled through the
+ * input queue (REMAPPR_KB_POINTER_CODE) by the node-bus RX path, so every
+ * caller reaches here on that one thread — no lock. */
 static struct remappr_mouse_acc kb_ptr_acc;
 
 static void kb_ptr_dir_delta(uint8_t dirs, int32_t rate, int32_t *dx, int32_t *dy)
@@ -207,7 +207,7 @@ void kb_pointer_remote_edge(uint8_t src, uint8_t op, uint8_t code, bool pressed)
 
 /* What members moved since the run loop last looked: written on the node_bus
  * RX thread, one record per member report, so it is summed here and the loop
- * takes the sum. One kb_msgq entry per record would, at a sensor's pace, fill
+ * takes the sum. One queue entry per record would, at a sensor's pace, fill
  * the queue and drop a key release (a stuck key). */
 struct kb_ptr_rx_sum {
 	int32_t dx;

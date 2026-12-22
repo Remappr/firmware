@@ -10,9 +10,10 @@ config REMAPPR_SLIDER_SVC
 	  Applies each `remappr,slider` position: through the config's
 	  TBL_SLIDER (the image's binding hook), else the node's devicetree
 	  `function` (for example the RGB brightness). The slider input driver
-	  (CONFIG_REMAPPR_SLIDER) reads the wiper; this service only latches
-	  its position, and the image calls remappr_slider_poll() from the
-	  thread that owns the state a slider changes.
+	  (CONFIG_REMAPPR_SLIDER) reads the wiper; the image hands its events
+	  to remappr_slider_feed(), which only latches the position, and calls
+	  remappr_slider_poll() from the thread that owns the state a slider
+	  changes.
 
 if REMAPPR_SLIDER_SVC
 

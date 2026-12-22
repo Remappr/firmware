@@ -1915,9 +1915,9 @@ Rulings (2026-11-26):
   `CONFIG_REMAPPR_CLUSTER_MOTION` = HID mouse interface + keyboard HID +
   cluster): MOTION and SCROLL are summed under a spinlock on the node_bus RX
   thread, the run loop is woken, and the next `kb_pointer_tick` adds the sum to
-  the pointer accumulator unshaped. They never take a `kb_msgq` entry, so a
+  the pointer accumulator unshaped. They never take an input queue entry, so a
   motion flood cannot drop a key release. Pointer edges carry their source id
-  through `kb_msgq`, and buttons are held per source (the coordinator's own
+  through the input queue, and buttons are held per source (the coordinator's own
   keys as one more source), so one source's release never clears another's
   hold. The node advertises cap 13; AXIS and unknown kinds are still dropped.
 - **Images**: only `nucleo_u5a5.bench14.node_bus_main` builds the coordinator

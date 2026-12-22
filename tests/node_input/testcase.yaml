@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  extra_args: "DTC_OVERLAY_FILE=app.overlay"
+  tags: remappr node input keyboard mouse joystick
+tests:
+  # Every route on one node.
+  remappr.node_input.all:
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_KEYBOARD=y
+      - CONFIG_REMAPPR_NODE_INPUT_ENCODER=y
+      - CONFIG_REMAPPR_NODE_INPUT_SLIDER=y
+      - CONFIG_REMAPPR_NODE_INPUT_POINTER=y
+      - CONFIG_REMAPPR_NODE_INPUT_AXIS=y
+      - CONFIG_REMAPPR_NODE_INPUT_REMOTE=y
+  # The routes of today's three functions.
+  remappr.node_input.keyboard:
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_KEYBOARD=y
+      - CONFIG_REMAPPR_NODE_INPUT_ENCODER=y
+      - CONFIG_REMAPPR_NODE_INPUT_SLIDER=y
+      - CONFIG_REMAPPR_NODE_INPUT_REMOTE=y
+  remappr.node_input.mouse:
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_INPUT_POINTER=y
+  remappr.node_input.joystick:
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_INPUT_AXIS=y

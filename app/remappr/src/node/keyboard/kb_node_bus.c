@@ -27,6 +27,7 @@
 #include <string.h>
 
 #include "kb_internal.h"
+#include "node_input.h"
 
 #if defined(CONFIG_REMAPPR_NODE_BUS) && defined(CONFIG_REMAPPR_HID) &&          \
 	defined(CONFIG_REMAPPR_BEHAVIOR)
@@ -104,7 +105,7 @@ static uint32_t kb_modea_capture_us(uint16_t ts16)
 	/* Both clocks are free-running u32 µs that wrap (~71.6 min), so this is a
 	 * plain modular difference — never a `now > age` comparison, which breaks
 	 * at the wrap; the engine compares times wrap-safely. 0 is the "unstamped"
-	 * sentinel in kb_event, so an exact 0 is nudged to 1 µs. */
+	 * sentinel in node_input_event, so an exact 0 is nudged to 1 µs. */
 	uint32_t t = (uint32_t)(now_us() - age);
 
 	return (t != 0U) ? t : 1U;
@@ -195,15 +196,16 @@ static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 	/* Feed the absolute position to THIS node's engine as if it were a local key —
 	 * the coordinator resolves the whole-cluster keymap. The RX sink runs on the
 	 * node_bus thread while the engine is single-threaded on the run-loop thread,
-	 * so marshal through kb_msgq (thread-safe) rather than touch the engine here;
-	 * kb_run_loop maps REMAPPR_KB_CLUSTER_POS_BASE + pos back and posts it. */
-	struct kb_event kev = {
+	 * so marshal through the input queue (thread-safe) rather than touch the
+	 * engine here; node_input_remote() maps it back and posts it. */
+	struct node_input_event kev = {
+		.route = NODE_INPUT_REMOTE,
 		.code = (uint16_t)(REMAPPR_KB_CLUSTER_POS_BASE + abs_pos),
 		.value = ev->pressed ? 1 : 0,
 		.time_us = kb_modea_capture_us(ev->timestamp),
 	};
 
-	if (k_msgq_put(&kb_msgq, &kev, K_NO_WAIT) != 0) {
+	if (k_msgq_put(&node_input_msgq, &kev, K_NO_WAIT) != 0) {
 		LOG_WRN("mode-A: input queue full, dropping cluster pos %u", abs_pos);
 	} else {
 		LOG_DBG("mode-A: src %u local-pos %u -> cluster pos %u %s", ev->src,
@@ -217,8 +219,8 @@ static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 /* §N4c mode-A encoder: map a follower's local encoder index into the cluster
  * encoder space and queue the detent for the run loop, which fires this node's
  * encoder table. Mirrors kb_coordinator_apply_mode_a for keys — same source
- * lookup, same marshalling through kb_msgq (the RX sink runs on the node_bus
- * thread, the engine on the run-loop thread).
+ * lookup, same marshalling through the input queue (the RX sink runs on the
+ * node_bus thread, the engine on the run-loop thread).
  *
  * @return true when the event was handled as mode A (including a drop). */
 static bool kb_coordinator_apply_mode_a_encoder(const struct remappr_input_event *ev)
@@ -245,13 +247,14 @@ static bool kb_coordinator_apply_mode_a_encoder(const struct remappr_input_event
 		return true;
 	}
 
-	struct kb_event kev = {
+	struct node_input_event kev = {
+		.route = NODE_INPUT_REMOTE,
 		.code = (uint16_t)(REMAPPR_KB_CLUSTER_ENCODER_BASE + abs_index),
 		.value = ev->pressed ? REMAPPR_ENCODER_DIR_CW : REMAPPR_ENCODER_DIR_CCW,
 		.time_us = kb_modea_capture_us(ev->timestamp),
 	};
 
-	if (k_msgq_put(&kb_msgq, &kev, K_NO_WAIT) != 0) {
+	if (k_msgq_put(&node_input_msgq, &kev, K_NO_WAIT) != 0) {
 		LOG_WRN("mode-A: input queue full, dropping encoder %u", abs_index);
 	} else {
 		LOG_DBG("mode-A: src %u encoder %u -> cluster encoder %u %s", ev->src,
@@ -296,13 +299,14 @@ static bool kb_coordinator_apply_mode_a_slider(const struct remappr_input_event 
 		return true;
 	}
 
-	struct kb_event kev = {
+	struct node_input_event kev = {
+		.route = NODE_INPUT_REMOTE,
 		.code = (uint16_t)(REMAPPR_KB_SLIDER_BASE + abs),
 		.value = (int32_t)(ev->input_id >> 8),
 		.time_us = kb_modea_capture_us(ev->timestamp),
 	};
 
-	if (k_msgq_put(&kb_msgq, &kev, K_NO_WAIT) != 0) {
+	if (k_msgq_put(&node_input_msgq, &kev, K_NO_WAIT) != 0) {
 		LOG_WRN("mode-A: input queue full, dropping slider %u", abs);
 	}
 	return true;
@@ -388,8 +392,9 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 		 * a local binding would be — the coordinator owns the pointer state
 		 * and the host link, so held motion repeats on ITS tick. That state
 		 * belongs to the run-loop thread, so marshal the edge there through
-		 * kb_msgq rather than touching it from this (node_bus) thread. */
-		struct kb_event kev = {
+		 * the input queue rather than touching it from this (node_bus) thread. */
+		struct node_input_event kev = {
+			.route = NODE_INPUT_REMOTE,
 			.code = REMAPPR_KB_POINTER_CODE,
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_MOTION)
 			/* Its source rides along: buttons are held per source. */
@@ -403,7 +408,7 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 #endif
 		};
 
-		if (k_msgq_put(&kb_msgq, &kev, K_NO_WAIT) != 0) {
+		if (k_msgq_put(&node_input_msgq, &kev, K_NO_WAIT) != 0) {
 			LOG_WRN("input queue full, dropping remote pointer edge");
 		}
 		LOG_DBG("remote pointer op %u code %u %s (node %u)",
@@ -416,7 +421,7 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 	case REMAPPR_INPUT_MOTION:
 	case REMAPPR_INPUT_SCROLL:
 		/* D5: a mouse member's motion or scroll, summed for the run loop
-		 * (never one kb_msgq entry per record: that would crowd out a
+		 * (never one queue entry per record: that would crowd out a
 		 * key release). */
 		kb_pointer_remote_motion(ev);
 		break;
