@@ -1,0 +1,48 @@
+      0  leds 800000 800000 800000 800000
+      5  > slider at 12 %
+     20  media 0e9
+     20  media 000
+    105  > slider at 45 %
+    120  media 0e9
+    120  media 000
+    120  media 0e9
+    120  media 000
+    120  media 0e9
+    120  media 000
+    205  > slider at 46 %
+    220  media 0e9
+    220  media 000
+    305  > slider at 0 %
+    320  media 0ea
+    320  media 000
+    320  media 0ea
+    320  media 000
+    320  media 0ea
+    320  media 000
+    320  media 0ea
+    320  media 000
+    320  media 0ea
+    320  media 000
+    405  # the brightness, on layer 1
+    405  > key 0 down
+    425  > slider at 50 %
+    440  leds 640000 640000 640000 640000
+    525  > slider at 100 %
+    540  leds c80000 c80000 c80000 c80000
+    625  > key 0 up
+    645  # back on layer 0, from where it is now
+    645  > slider at 80 %
+    660  media 0ea
+    660  media 000
+    660  media 0ea
+    660  media 000
+    745  # layer 2 has no slider
+    745  > key 1 down
+    765  > slider at 20 %
+    865  > key 1 up
+    885  # a layer key and a move in one instant
+    885  > key 0 down
+    885  > slider at 60 %
+    900  leds 780000 780000 780000 780000
+    985  > key 0 up
+   1985  end

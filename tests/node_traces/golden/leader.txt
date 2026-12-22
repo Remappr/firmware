@@ -1,0 +1,53 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 0 down
+     20  > key 0 up
+     40  > key 1 down
+     60  > key 1 up
+     80  > key 2 down
+     80  keys mods 00 : 1
+     80  keys mods 00
+    100  > key 2 up
+    520  > key 0 down
+    540  > key 0 up
+    560  > key 3 down
+    560  keys mods 01 : s
+    560  keys mods 00
+    580  > key 3 up
+   1000  > key 0 down
+   1020  > key 0 up
+   1040  > key 1 down
+   1060  > key 1 up
+   1080  > key 3 down
+   1100  > key 3 up
+   1120  > key 4 down
+   1120  keys mods 00 : 3
+   1120  keys mods 00
+   1140  > key 4 up
+   1560  # no such sequence
+   1560  > key 0 down
+   1580  > key 0 up
+   1600  > key 1 down
+   1620  > key 1 up
+   1640  > key 5 down
+   1660  > key 5 up
+   1680  > key 2 down
+   1680  keys mods 00 : c
+   1700  > key 2 up
+   1705  keys mods 00
+   2120  # too slow
+   2120  > key 0 down
+   2140  > key 0 up
+   2160  > key 1 down
+   2180  > key 1 up
+   2550  > key 2 down
+   2550  keys mods 00 : c
+   2570  > key 2 up
+   2575  keys mods 00
+   2590  # alone
+   2590  > key 0 down
+   2610  > key 0 up
+   3030  > key 3 down
+   3030  keys mods 00 : d
+   3050  > key 3 up
+   3055  keys mods 00
+   4070  end

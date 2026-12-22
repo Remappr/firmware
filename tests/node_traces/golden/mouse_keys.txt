@@ -1,0 +1,60 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 0 down
+      0  mouse buttons 01
+     30  > key 0 up
+     35  mouse buttons 00
+     60  # two buttons, and a drag
+     60  > key 0 down
+     60  mouse buttons 01
+     80  > key 1 down
+     80  mouse buttons 11
+    100  > key 1 up
+    105  mouse buttons 01
+    120  > key 2 down
+    120  mouse 8 0 wheel 0 0 every 5 ms, up to 50 ms
+    163  > key 2 up
+    263  > key 0 up
+    268  mouse buttons 00
+    363  # one tick, a ramp, a diagonal
+    363  > key 2 down
+    363  mouse 8 0 wheel 0 0, up to 10 ms
+    366  > key 2 up
+    466  > key 2 down
+    466  mouse 8 0 wheel 0 0 every 5 ms, up to 50 ms
+    510~ mouse 16 0 wheel 0 0 every 5 ms, up to 50 ms
+    560~ mouse 32 0 wheel 0 0 every 5 ms, up to 200 ms
+    669  > key 2 up
+    769  > key 2 down
+    769  mouse 8 0 wheel 0 0 every 5 ms, up to 50 ms
+    810~ mouse 16 0 wheel 0 0, up to 10 ms
+    822  > key 3 down
+    820~ mouse 16 -16 wheel 0 0 every 5 ms, up to 40 ms
+    860~ mouse 32 -32 wheel 0 0, up to 10 ms
+    872  > key 2 up
+    870~ mouse 0 -32 wheel 0 0 every 5 ms, up to 50 ms
+    922  > key 3 up
+   1022  # the wheel, both ways
+   1022  > key 4 down
+   1037  mouse 0 0 wheel 1 0 every 20 ms, up to 90 ms
+   1125  > key 4 up
+   1225  > key 5 down
+   1240  mouse 0 0 wheel 0 1 every 20 ms, up to 90 ms
+   1328  > key 5 up
+   1428  # typing while the pointer moves
+   1428  > key 2 down
+   1428  mouse 8 0 wheel 0 0 every 5 ms, up to 30 ms
+   1451  > key 7 down
+   1451  keys mods 00 : h
+   1450~ mouse 8 0 wheel 0 0 every 5 ms, up to 20 ms
+   1471  > key 7 up
+   1476  keys mods 00
+   1470~ mouse 16 0 wheel 0 0 every 5 ms, up to 20 ms
+   1491  > key 2 up
+   1541  # the layer goes while a button is down
+   1541  > key 6 down
+   1561  > key 0 down
+   1561  mouse buttons 01
+   1581  > key 6 up
+   1601  > key 0 up
+   1606  mouse buttons 00
+   2601  end

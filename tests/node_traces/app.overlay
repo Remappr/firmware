@@ -1,0 +1,180 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception */
+/*
+ * The keyboard of the traces: 16 matrix keys (positions 0 to 15), the push of
+ * encoder 0 (position 16), two encoders, a slider, four LEDs, a haptic motor
+ * and a switched peripheral rail. The matrix is scanned but its pins never move:
+ * the scripts report its keys themselves.
+ */
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <zephyr/dt-bindings/input/keymap.h>
+#include <dt-bindings/remappr/keys.h>
+#include <dt-bindings/remappr/layout.h>
+#include <dt-bindings/remappr/sensor.h>
+#include <remappr/keymap-tokens.dtsi>
+#include <remappr/behavior-tokens.dtsi>
+
+/* The two config slots, after native_sim's own partitions. */
+&flash0 {
+	partitions {
+		config_a_partition: partition@100000 {
+			label = "config_a";
+			reg = <0x00100000 0x00004000>;
+		};
+		config_b_partition: partition@104000 {
+			label = "config_b";
+			reg = <0x00104000 0x00004000>;
+		};
+	};
+};
+
+/ {
+	chosen {
+		remappr,led-strip = &count_strip;
+	};
+
+	kbd_matrix: kbd-matrix {
+		compatible = "remappr,kbd-matrix";
+		/* A scan takes no time, so it moves nothing in the recordings. */
+		settle-time-us = <0>;
+		poll-period-ms = <50>;
+		row-gpios = <&gpio0 8 GPIO_PULL_DOWN>, <&gpio0 9 GPIO_PULL_DOWN>,
+			    <&gpio0 10 GPIO_PULL_DOWN>, <&gpio0 11 GPIO_PULL_DOWN>;
+		col-gpios = <&gpio0 12 0>, <&gpio0 13 0>, <&gpio0 14 0>, <&gpio0 15 0>;
+
+		keymap {
+			compatible = "input-keymap";
+			keymap = <
+				MATRIX_KEY(0, 0, REMAPPR_KB_POS_BASE + 0)
+				MATRIX_KEY(0, 1, REMAPPR_KB_POS_BASE + 1)
+				MATRIX_KEY(0, 2, REMAPPR_KB_POS_BASE + 2)
+				MATRIX_KEY(0, 3, REMAPPR_KB_POS_BASE + 3)
+				MATRIX_KEY(1, 0, REMAPPR_KB_POS_BASE + 4)
+				MATRIX_KEY(1, 1, REMAPPR_KB_POS_BASE + 5)
+				MATRIX_KEY(1, 2, REMAPPR_KB_POS_BASE + 6)
+				MATRIX_KEY(1, 3, REMAPPR_KB_POS_BASE + 7)
+				MATRIX_KEY(2, 0, REMAPPR_KB_POS_BASE + 8)
+				MATRIX_KEY(2, 1, REMAPPR_KB_POS_BASE + 9)
+				MATRIX_KEY(2, 2, REMAPPR_KB_POS_BASE + 10)
+				MATRIX_KEY(2, 3, REMAPPR_KB_POS_BASE + 11)
+				MATRIX_KEY(3, 0, REMAPPR_KB_POS_BASE + 12)
+				MATRIX_KEY(3, 1, REMAPPR_KB_POS_BASE + 13)
+				MATRIX_KEY(3, 2, REMAPPR_KB_POS_BASE + 14)
+				MATRIX_KEY(3, 3, REMAPPR_KB_POS_BASE + 15)
+			>;
+			row-size = <4>;
+			col-size = <4>;
+		};
+	};
+
+	/* The built-in keymap: what a keyboard with no config types. */
+	remappr_keymap: remappr-keymap {
+		compatible = "remappr,keymap";
+		scan = <&kbd_matrix>;
+		columns = <4>;
+		max-layers = <4>;
+		extra-input-codes = <INPUT_KEY_F13>;
+		placement = <
+			KEY() KEY() KEY() KEY()
+			KEY() KEY() KEY() KEY()
+			KEY() KEY() KEY() KEY()
+			KEY() KEY() KEY() KEY()
+			KEY()
+		>;
+
+		layer_0 {
+			compatible = "remappr,keymap-layer";
+			index = <0>;
+			actions = <
+				&key RK_A &key RK_B &key RK_C &momentary 1
+				&modtap 0x02 RK_E &key RK_F &key RK_G &key RK_H
+				&key RK_I &key RK_J &key RK_K &key RK_L
+				&key RK_M &key RK_N &key RK_O &key RK_P
+				&key RK_Q
+			>;
+		};
+
+		layer_1 {
+			compatible = "remappr,keymap-layer";
+			index = <1>;
+			actions = <
+				&macro_hi &multitap_cx &pass &pass
+				&pass &pass &pass &pass
+				&pass &pass &pass &pass
+				&pass &pass &pass &pass
+				&pass
+			>;
+		};
+	};
+
+	enc_a: qdec-a {
+		compatible = "gpio-qdec";
+		gpios = <&gpio0 0 GPIO_PULL_UP>, <&gpio0 1 GPIO_PULL_UP>;
+		steps-per-period = <4>;
+		zephyr,axis = <INPUT_REL_WHEEL>;
+		sample-time-us = <2000>;
+		idle-timeout-ms = <200>;
+	};
+
+	enc_b: qdec-b {
+		compatible = "gpio-qdec";
+		gpios = <&gpio0 2 GPIO_PULL_UP>, <&gpio0 3 GPIO_PULL_UP>;
+		steps-per-period = <4>;
+		zephyr,axis = <INPUT_REL_WHEEL>;
+		sample-time-us = <2000>;
+		idle-timeout-ms = <200>;
+	};
+
+	fader: fader {
+		compatible = "remappr,slider";
+		io-channels = <&adc_slider 0>;
+		poll-ms = <10>;
+		remappr,setting-defaults = <REMAPPR_SENSOR_DEADBAND 2>;
+	};
+
+	adc_slider: adc-slider {
+		compatible = "zephyr,adc-emul";
+		nchannels = <1>;
+		ref-internal-mv = <3300>;
+		#io-channel-cells = <1>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		channel@0 {
+			reg = <0>;
+			zephyr,gain = "ADC_GAIN_1";
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <12>;
+		};
+	};
+
+	count_strip: count-strip {
+		compatible = "vnd,counting-strip";
+		chain-length = <4>;
+	};
+
+	test_pwm: test-pwm@f0000000 {
+		compatible = "vnd,pwm";
+		reg = <0xf0000000 0x1000>;
+		#pwm-cells = <3>;
+	};
+
+	haptic {
+		compatible = "remappr,haptic";
+		pwms = <&test_pwm 0 1000000 0>;
+	};
+
+	switched-rail {
+		compatible = "gpio-leds";
+
+		ext_power: ext-power {
+			gpios = <&gpio0 7 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+};
+
+REMAPPR_MACRO(macro_hi, &key RK_H &key RK_I)
+REMAPPR_MULTITAP(multitap_cx, 130, &key RK_C, &key RK_X)

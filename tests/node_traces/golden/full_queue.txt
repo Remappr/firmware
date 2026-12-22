@@ -1,0 +1,213 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 0 down
+      0  keys mods 00 : a
+     20  # sixteen taps, then a release and a tap that find no room
+     20  > key 1 down
+     20  > key 1 up
+     20  > key 2 down
+     20  > key 2 up
+     20  > key 3 down
+     20  > key 3 up
+     20  > key 4 down
+     20  > key 4 up
+     20  > key 5 down
+     20  > key 5 up
+     20  > key 6 down
+     20  > key 6 up
+     20  > key 7 down
+     20  > key 7 up
+     20  > key 8 down
+     20  > key 8 up
+     20  > key 9 down
+     20  > key 9 up
+     20  > key 10 down
+     20  > key 10 up
+     20  > key 11 down
+     20  > key 11 up
+     20  > key 12 down
+     20  > key 12 up
+     20  > key 13 down
+     20  > key 13 up
+     20  > key 14 down
+     20  > key 14 up
+     20  > key 15 down
+     20  > key 15 up
+     20  > key 16 down
+     20  > key 16 up
+     20  > key 0 up
+     20  > key 5 down
+     20  > key 5 up
+     20  keys mods 00 : a b
+     20  keys mods 00 : a b c
+     20  keys mods 00 : a b c d
+     20  keys mods 00 : a b c d e
+     20  keys mods 00 : a b c d e f
+     20  keys mods 00 : a b c d e f g
+     20  keys mods 00 : a b c d e f g h
+     20  keys mods 00 : a b c d e f g h i
+     20  keys mods 00 : a b c d e f g h i j
+     20  keys mods 00 : a b c d e f g h i j k
+     20  keys mods 00 : a b c d e f g h i j k l
+     20  keys mods 02 : a b c d e f g h i j k l
+     20  keys mods 03 : a b c d e f g h i j k l
+     20  keys mods 43 : a b c d e f g h i j k l
+     20  keys mods 43 : a b c d e f g h i j k l x2c
+     20  keys mods 43 : a b c d e f g h i j k l q x2c
+     25  keys mods 43 : b c d e f g h i j k l q x2c
+     25  keys mods 43 : c d e f g h i j k l q x2c
+     25  keys mods 43 : d e f g h i j k l q x2c
+     25  keys mods 43 : e f g h i j k l q x2c
+     25  keys mods 43 : f g h i j k l q x2c
+     25  keys mods 43 : g h i j k l q x2c
+     25  keys mods 43 : h i j k l q x2c
+     25  keys mods 43 : i j k l q x2c
+     25  keys mods 43 : j k l q x2c
+     25  keys mods 43 : k l q x2c
+     25  keys mods 43 : l q x2c
+     25  keys mods 43 : q x2c
+     25  keys mods 41 : q x2c
+     25  keys mods 40 : q x2c
+     25  keys mods 00 : q x2c
+     25  keys mods 00 : q
+     25  keys mods 00
+     70  # a lost release, and the key is down again before the loop runs
+     70  > key 0 down
+     70  keys mods 00 : a
+     90  > key 1 down
+     90  > key 1 up
+     90  > key 2 down
+     90  > key 2 up
+     90  > key 3 down
+     90  > key 3 up
+     90  > key 4 down
+     90  > key 4 up
+     90  > key 5 down
+     90  > key 5 up
+     90  > key 6 down
+     90  > key 6 up
+     90  > key 7 down
+     90  > key 7 up
+     90  > key 8 down
+     90  > key 8 up
+     90  > key 9 down
+     90  > key 9 up
+     90  > key 10 down
+     90  > key 10 up
+     90  > key 11 down
+     90  > key 11 up
+     90  > key 12 down
+     90  > key 12 up
+     90  > key 13 down
+     90  > key 13 up
+     90  > key 14 down
+     90  > key 14 up
+     90  > key 15 down
+     90  > key 15 up
+     90  > key 16 down
+     90  > key 16 up
+     90  > key 0 up
+     90  > key 0 down
+     90  keys mods 00 : a b
+     90  keys mods 00 : a b c
+     90  keys mods 00 : a b c d
+     90  keys mods 00 : a b c d e
+     90  keys mods 00 : a b c d e f
+     90  keys mods 00 : a b c d e f g
+     90  keys mods 00 : a b c d e f g h
+     90  keys mods 00 : a b c d e f g h i
+     90  keys mods 00 : a b c d e f g h i j
+     90  keys mods 00 : a b c d e f g h i j k
+     90  keys mods 00 : a b c d e f g h i j k l
+     90  keys mods 02 : a b c d e f g h i j k l
+     90  keys mods 03 : a b c d e f g h i j k l
+     90  keys mods 43 : a b c d e f g h i j k l
+     90  keys mods 43 : a b c d e f g h i j k l x2c
+     90  keys mods 43 : a b c d e f g h i j k l q x2c
+     95  keys mods 43 : b c d e f g h i j k l q x2c
+     95  keys mods 43 : c d e f g h i j k l q x2c
+     95  keys mods 43 : d e f g h i j k l q x2c
+     95  keys mods 43 : e f g h i j k l q x2c
+     95  keys mods 43 : f g h i j k l q x2c
+     95  keys mods 43 : g h i j k l q x2c
+     95  keys mods 43 : h i j k l q x2c
+     95  keys mods 43 : i j k l q x2c
+     95  keys mods 43 : j k l q x2c
+     95  keys mods 43 : k l q x2c
+     95  keys mods 43 : l q x2c
+     95  keys mods 43 : q x2c
+     95  keys mods 41 : q x2c
+     95  keys mods 40 : q x2c
+     95  keys mods 00 : q x2c
+     95  keys mods 00 : q
+     95  keys mods 00
+    140  > key 0 up
+    190  # every key still works
+    190  > key 0 down
+    190  keys mods 00 : a
+    200  > key 0 up
+    205  keys mods 00
+    210  > key 1 down
+    210  keys mods 00 : b
+    220  > key 1 up
+    225  keys mods 00
+    230  > key 2 down
+    230  keys mods 00 : c
+    240  > key 2 up
+    245  keys mods 00
+    250  > key 3 down
+    250  keys mods 00 : d
+    260  > key 3 up
+    265  keys mods 00
+    270  > key 4 down
+    270  keys mods 00 : e
+    280  > key 4 up
+    285  keys mods 00
+    290  > key 5 down
+    290  keys mods 00 : f
+    300  > key 5 up
+    305  keys mods 00
+    310  > key 6 down
+    310  keys mods 00 : g
+    320  > key 6 up
+    325  keys mods 00
+    330  > key 7 down
+    330  keys mods 00 : h
+    340  > key 7 up
+    345  keys mods 00
+    350  > key 8 down
+    350  keys mods 00 : i
+    360  > key 8 up
+    365  keys mods 00
+    370  > key 9 down
+    370  keys mods 00 : j
+    380  > key 9 up
+    385  keys mods 00
+    390  > key 10 down
+    390  keys mods 00 : k
+    400  > key 10 up
+    405  keys mods 00
+    410  > key 11 down
+    410  keys mods 00 : l
+    420  > key 11 up
+    425  keys mods 00
+    430  > key 12 down
+    430  keys mods 02
+    440  > key 12 up
+    445  keys mods 00
+    450  > key 13 down
+    450  keys mods 01
+    460  > key 13 up
+    465  keys mods 00
+    470  > key 14 down
+    470  keys mods 40
+    480  > key 14 up
+    485  keys mods 00
+    490  > key 15 down
+    490  keys mods 00 : x2c
+    500  > key 15 up
+    505  keys mods 00
+    510  > key 16 down
+    510  keys mods 00 : q
+    520  > key 16 up
+    525  keys mods 00
+   1530  end

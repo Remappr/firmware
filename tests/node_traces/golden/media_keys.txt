@@ -1,0 +1,50 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 8 down
+      0  media 0e9
+     30  > key 8 up
+     35  media 000
+     60  > key 10 down
+     60  media 192
+     90  > key 10 up
+     95  media 000
+    120  > key 8 down
+    120  media 0e9
+    620  > key 8 up
+    625  media 000
+    720  # the last one down owns the report
+    720  > key 8 down
+    720  media 0e9
+    740  > key 9 down
+    740  media 0ea
+    760  > key 8 up
+    780  > key 9 up
+    785  media 000
+    800  > key 8 down
+    800  media 0e9
+    820  > key 9 down
+    820  media 0ea
+    840  > key 9 up
+    845  media 000
+    860  > key 8 up
+    880  # with a key held
+    880  > key 7 down
+    880  keys mods 00 : h
+    900  > key 8 down
+    900  media 0e9
+    920  > key 8 up
+    925  media 000
+    940  > key 7 up
+    945  keys mods 00
+    960  # system control
+    960  > key 11 down
+    960  system control 82
+    990  > key 11 up
+    995  system control 00
+   1020  > key 11 down
+   1020  system control 82
+   1040  > key 12 down
+   1040  system control 83
+   1060  > key 12 up
+   1065  system control 00
+   1080  > key 11 up
+   2080  end

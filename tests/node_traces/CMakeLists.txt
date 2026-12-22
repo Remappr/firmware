@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+
+cmake_minimum_required(VERSION 3.20.0)
+# The test LED strip's binding.
+list(APPEND DTS_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../rgb_led)
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(remappr_node_traces_test)
+
+# The real keyboard node over a stubbed USB and BLE. Their symbols are set for
+# this app only, so neither stack is built; what reads them (the host-link
+# arbiter, the device runtime) is built here too.
+set(FW_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+set(NODE_DIR ${FW_DIR}/app/remappr/src/node)
+set(DEVRT_DIR ${FW_DIR}/subsys/remappr/device_runtime)
+set(LINK_DIR ${FW_DIR}/subsys/remappr/host_link)
+set(RUN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../node_safe_mode/src)
+file(GLOB function_sources CONFIGURE_DEPENDS ${NODE_DIR}/keyboard/*.c)
+target_sources(app PRIVATE src/trace.c src/test_node_traces.c ${RUN_DIR}/node_run.c
+	${NODE_DIR}/main.c ${NODE_DIR}/node_bringup.c ${NODE_DIR}/node_safe_mode.c
+	${NODE_DIR}/node_sinks.c ${NODE_DIR}/node_lighting.c ${function_sources}
+	${DEVRT_DIR}/device_runtime_control.c ${DEVRT_DIR}/device_runtime_input.c
+	${DEVRT_DIR}/device_runtime_system.c
+	${LINK_DIR}/host_link.c ${LINK_DIR}/host_link_sinks.c)
+target_include_directories(app PRIVATE ${NODE_DIR} ${NODE_DIR}/keyboard ${RUN_DIR}
+	${LINK_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../config_blob/src)
+target_compile_definitions(app PRIVATE CONFIG_REMAPPR_CONTROL_USB=1
+	CONFIG_REMAPPR_DEVICE_RUNTIME=1 CONFIG_REMAPPR_DEVICE_RUNTIME_LOG_LEVEL=2
+	CONFIG_REMAPPR_HID=1 CONFIG_REMAPPR_HID_MOUSE=1 CONFIG_REMAPPR_BLE=1
+	CONFIG_REMAPPR_HOST_LINK=1 CONFIG_REMAPPR_HOST_LINK_REPLAY_MS=20
+	CONFIG_REMAPPR_HOST_LINK_LOG_LEVEL=2
+	TRACE_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
+target_sources(native_simulator INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/host.c)
+# The node owns main(); the test runs it in a thread of its own.
+set_source_files_properties(${NODE_DIR}/main.c PROPERTIES
+	COMPILE_DEFINITIONS main=node_main)

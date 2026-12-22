@@ -1,0 +1,110 @@
+== power-on 1 ==
+      0  > key 0 down
+      0  keys mods 00 : a
+     20  > key 0 up
+     20  keys mods 00
+     40  > key 16 down
+     40  keys mods 00 : q
+     60  > key 16 up
+     60  keys mods 00
+     80  > key 4 down
+    100  > key 4 up
+    100  keys mods 00 : e
+    100  keys mods 00
+    120  > key 4 down
+    320  keys mods 02
+    370  > key 1 down
+    370  keys mods 02 : b
+    390  > key 1 up
+    390  keys mods 02
+    410  > key 4 up
+    410  keys mods 00
+    430  > key 3 down
+    450  > key 0 down
+    450  keys mods 00 : h
+    450  keys mods 00
+    450  keys mods 00 : i
+    450  keys mods 00
+    470  > key 0 up
+    590  > key 1 down
+    610  > key 1 up
+    720  keys mods 00 : c
+    720  keys mods 00
+    830  > key 1 down
+    850  > key 1 up
+    870  > key 1 down
+    890  > key 1 up
+   1000  keys mods 00 : x
+   1000  keys mods 00
+   1110  > key 2 down
+   1110  keys mods 00 : c
+   1130  > key 2 up
+   1130  keys mods 00
+   1150  > key 3 up
+   1170  > encoder 0 turns 1
+   1170  > slider at 50 %
+   2270  end
+== power-on 2 ==
+      0  # the built-in keymap is in the store now
+      0  > key 0 down
+      0  keys mods 00 : a
+     20  > key 0 up
+     20  keys mods 00
+     40  > key 16 down
+     40  keys mods 00 : q
+     60  > key 16 up
+     60  keys mods 00
+     80  > key 4 down
+    100  > key 4 up
+    100  keys mods 00 : e
+    100  keys mods 00
+    120  > key 4 down
+    320  keys mods 02
+    370  > key 1 down
+    370  keys mods 02 : b
+    390  > key 1 up
+    390  keys mods 02
+    410  > key 4 up
+    410  keys mods 00
+    430  > key 3 down
+    450  > key 0 down
+    450  keys mods 00 : h
+    450  keys mods 00
+    450  keys mods 00 : i
+    450  keys mods 00
+    470  > key 0 up
+    590  > key 1 down
+    610  > key 1 up
+    720  keys mods 00 : c
+    720  keys mods 00
+    830  > key 1 down
+    850  > key 1 up
+    870  > key 1 down
+    890  > key 1 up
+   1000  keys mods 00 : x
+   1000  keys mods 00
+   1110  > key 2 down
+   1110  keys mods 00 : c
+   1130  > key 2 up
+   1130  keys mods 00
+   1150  > key 3 up
+   1170  > encoder 0 turns 1
+   1170  > slider at 50 %
+   2270  end
+== power-on 3 ==
+      0  > key 0 down
+      0  keys mods 00 : a
+     20  > key 0 up
+     25  keys mods 00
+     40  > key 16 down
+     60  > key 16 up
+     80  > key 4 down
+    100  > key 4 up
+    120  > key 4 down
+    370  > key 1 down
+    370  keys mods 00 : b
+    390  > key 1 up
+    395  keys mods 00
+    410  > key 4 up
+    430  > key 3 down
+    430  reboot
