@@ -13,6 +13,9 @@
 pairs:
   - scenario: app.remappr.keyboard.nucleo_u5a5.bench14
     device: remappr/bench14
+    # The catalog's generated shield predates board-gen naming the USB product.
+    set:
+      board.usb.product: Remappr Keyboard
   - scenario: app.remappr.keyboard.nucleo_u5a5.matrix
     device: remappr/proto-matrix-u5a5
   - scenario: app.remappr.keyboard.nrf54lm20dk.matrix
