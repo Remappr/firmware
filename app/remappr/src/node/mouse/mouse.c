@@ -38,9 +38,6 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include <remappr/device_runtime.h>
 #include <remappr/function.h>
 #include <remappr/hid_mouse.h>
-#if defined(CONFIG_REMAPPR_HID)
-#include <remappr/hid.h> /* keyboard interface beside the pointer */
-#endif
 #include <remappr/mouse.h>
 #include <remappr/report_rate.h>
 #if defined(CONFIG_REMAPPR_HOST_LINK)
@@ -48,12 +45,6 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
-#endif
-#if defined(CONFIG_REMAPPR_POWER)
-#include <remappr/power_svc.h>
-#endif
-#if defined(CONFIG_REMAPPR_CONTROL_USB)
-#include <remappr/control_usb.h>
 #endif
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 #include <remappr/node_bus.h>
@@ -64,6 +55,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 
 #include "mouse_config.h"
 #include "node_action.h"
+#include "node_bringup.h"
 #include "node_hold.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
@@ -538,25 +530,8 @@ static void ingress_init(void)
 
 static int boot_hal(void)
 {
-	int err;
+	int err = node_usb_start();
 
-#if defined(CONFIG_REMAPPR_CONTROL_USB)
-	/* Registered before the HID mouse starts the shared USB device, so the
-	 * control interface enumerates alongside the pointer. */
-	err = remappr_control_usb_init();
-	if (err) {
-		LOG_ERR("USB control init failed (%d)", err);
-	}
-#endif
-
-#if defined(CONFIG_REMAPPR_HID)
-	/* The board also declares the keyboard interface (keys, media keys and
-	 * system control from the engine): it registers the pointer with its
-	 * own and enables the device once. */
-	err = remappr_hid_init();
-#else
-	err = remappr_hid_mouse_init();
-#endif
 	if (err) {
 		LOG_ERR("HID mouse init failed (%d)", err);
 	}
@@ -603,35 +578,13 @@ static int boot_transports(const struct remappr_role_output *role)
 {
 	ARG_UNUSED(role);
 
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	int err = remappr_radio_init();
-
-	if (err) {
-		LOG_ERR("Radio link init failed (%d)", err);
-		/* Non-fatal: the wired (USB) path still moves. */
-	}
-#endif
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-	/* D5: a cluster member. It joins its parent over the upstream port; a
-	 * failed bus is not fatal, the mouse types alone on its own links. */
-	if (remappr_node_bus_init() != 0) {
-		LOG_ERR("node_bus init failed; running alone");
-	}
-#endif
-#if defined(CONFIG_REMAPPR_POWER)
-	/* Idle clock: inputs keep it awake; after the timeouts the parts and the
-	 * radio sleep (never on external power). */
-	(void)remappr_power_svc_start();
-#endif
-#if defined(CONFIG_REMAPPR_HOST_LINK)
-	/* Register the USB (+ 2.4 GHz) pointer sinks now that their transports are
-	 * up, so the report rides one arbitrated host link (N7). */
-	remappr_host_link_register_builtins();
-#endif
-#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
-	/* Above every local link while coordinated (§5.4): only under a parent
-	 * that advertises cap 13 (MOTION, D5 ruling 6). */
-	remappr_cluster_uplink_register();
+	/* D5: a cluster member. It joins its parent over the upstream port, and
+	 * types through it only while the parent advertises cap 13 (MOTION, D5
+	 * ruling 6). */
+	node_links_start(remappr_node_bus_init);
+#else
+	node_links_start(NULL);
 #endif
 	return 0;
 }

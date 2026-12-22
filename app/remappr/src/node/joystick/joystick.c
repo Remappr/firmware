@@ -43,18 +43,9 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #include <remappr/device_runtime.h>
 #include <remappr/function.h>
 #include <remappr/hid_gamepad.h>
-#if defined(CONFIG_REMAPPR_HID)
-#include <remappr/hid.h> /* keyboard interface beside the gamepad */
-#endif
 #include <remappr/joystick.h>
-#if defined(CONFIG_REMAPPR_CONTROL_USB)
-#include <remappr/control_usb.h>
-#endif
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/host_link.h> /* single-active-transport arbiter */
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-#include <remappr/radio.h>
 #endif
 #if defined(CONFIG_REMAPPR_POWER)
 #include <remappr/power_svc.h>
@@ -62,6 +53,7 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 
 #include "joystick_app.h"
 #include "node_action.h"
+#include "node_bringup.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
@@ -405,26 +397,8 @@ static void wait_events(void)
 
 static int boot_hal(void)
 {
-	int err;
+	int err = node_usb_start();
 
-#if defined(CONFIG_REMAPPR_CONTROL_USB)
-	/* Registered before the gamepad starts the shared USB device, so the
-	 * control interface enumerates alongside it. */
-	err = remappr_control_usb_init();
-	if (err) {
-		LOG_ERR("USB control init failed (%d)", err);
-	}
-#endif
-
-#if defined(CONFIG_REMAPPR_HID)
-	/* The board also declares the keyboard interface (keys, media keys and
-	 * system control from the engine): the gamepad registers first, then
-	 * the keyboard init enables the device once. */
-	err = remappr_hid_gamepad_register();
-	err = (err != 0) ? err : remappr_hid_init();
-#else
-	err = remappr_hid_gamepad_init();
-#endif
 	if (err) {
 		LOG_ERR("HID gamepad init failed (%d)", err);
 	}
@@ -466,23 +440,7 @@ static int boot_transports(const struct remappr_role_output *role)
 {
 	ARG_UNUSED(role);
 
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	int err = remappr_radio_init();
-
-	if (err) {
-		LOG_ERR("Radio link init failed (%d)", err);
-		/* Non-fatal: the wired (USB) path still reports. */
-	}
-#endif
-#if defined(CONFIG_REMAPPR_POWER)
-	/* Idle clock: inputs keep it awake; after the timeouts the parts and the
-	 * radio sleep (never on external power). */
-	(void)remappr_power_svc_start();
-#endif
-#if defined(CONFIG_REMAPPR_HOST_LINK)
-	/* The USB (+ 2.4 GHz) gamepad sinks, now that their transports are up. */
-	remappr_host_link_register_builtins();
-#endif
+	node_links_start(NULL); /* no cluster member: its report has no cluster form */
 	return 0;
 }
 

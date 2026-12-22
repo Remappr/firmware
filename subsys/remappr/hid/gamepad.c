@@ -179,21 +179,3 @@ int remappr_hid_gamepad_register(void)
 	}
 	return err;
 }
-
-int remappr_hid_gamepad_init(void)
-{
-	int err = remappr_hid_gamepad_register();
-
-	if (err) {
-		return err;
-	}
-
-	err = remappr_usbd_start();
-	if (err) {
-		return err;
-	}
-
-	LOG_INF("Remappr HID %s initialized (32 buttons, hat, 6 axes)",
-		APP_USAGE == HID_USAGE_GEN_DESKTOP_JOYSTICK ? "joystick" : "gamepad");
-	return 0;
-}

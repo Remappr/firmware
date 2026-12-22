@@ -56,16 +56,16 @@
   "used_rom": 244736
  },
  "app.remappr.keyboard.nrf52840dk.matrix@nrf52840dk/nrf52840": {
-  "used_ram": 29952,
-  "used_rom": 101376
+  "used_ram": 30464,
+  "used_rom": 102400
  },
  "app.remappr.keyboard.nrf52840dk.radio@nrf52840dk/nrf52840": {
   "used_ram": 87296,
   "used_rom": 200704
  },
  "app.remappr.keyboard.nrf52840dk.release@nrf52840dk/nrf52840": {
-  "used_ram": 34304,
-  "used_rom": 113664
+  "used_ram": 34816,
+  "used_rom": 114688
  },
  "app.remappr.keyboard.nrf54lm20dk.ble.control_auth@nrf54lm20dk/nrf54lm20a/cpuapp": {
   "used_ram": 87040,

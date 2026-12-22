@@ -26,7 +26,7 @@ struct usbd_context *remappr_usbd_init_device(usbd_msg_cb_t msg_cb);
  * Initialize the Remappr USB device with the shared message handler and enable
  * it — at once on a controller without VBUS detection, else on VBUS ready. Call
  * exactly once, after every interface of the image is registered (the keyboard
- * HID init, or the standalone pointer node).
+ * HID init does; an image without it calls this itself).
  *
  * The shared handler latches bus SUSPEND (read with remappr_usbd_suspended())
  * and, on a VBUS-aware controller, enables/disables the device on VBUS

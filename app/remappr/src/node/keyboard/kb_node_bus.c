@@ -510,8 +510,7 @@ int kb_node_bus_start(void)
 	int err = remappr_node_bus_init();
 
 	if (err) {
-		LOG_ERR("node_bus init failed (%d)", err);
-		return err;
+		return err; /* node_links_start() logs it */
 	}
 
 	/* Register the coordinator RX sink unconditionally: whether a forwarded key

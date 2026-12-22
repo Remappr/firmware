@@ -1,0 +1,106 @@
+/*
+ * Node bring-up (see node_bringup.h): the one order in which every node image
+ * starts its USB device and its links.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+#include <remappr/control_usb.h>
+#endif
+#if defined(CONFIG_REMAPPR_HID)
+#include <remappr/hid.h>
+#else
+#include <remappr/usbd.h>
+#endif
+#if defined(CONFIG_REMAPPR_HID_GAMEPAD)
+#include <remappr/hid_gamepad.h>
+#endif
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+#include <remappr/hid_mouse.h>
+#endif
+#if defined(CONFIG_REMAPPR_HOST_LINK)
+#include <remappr/host_link.h> /* single-active-transport arbiter (N7) */
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+#include <remappr/cluster_fwd.h>
+#endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+#include <remappr/radio.h>
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
+
+#include "node_bringup.h"
+
+LOG_MODULE_REGISTER(remappr_node_bringup, LOG_LEVEL_INF);
+
+int node_usb_start(void)
+{
+	int err;
+
+	/* Every interface the devicetree declares registers before the shared USB
+	 * device starts: one left out fails the whole device's init. */
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+	err = remappr_control_usb_init();
+	if (err) {
+		LOG_ERR("USB control init failed (%d)", err);
+	}
+#endif
+#if defined(CONFIG_REMAPPR_HID_GAMEPAD)
+	err = remappr_hid_gamepad_register();
+	if (err) {
+		return err;
+	}
+#endif
+#if defined(CONFIG_REMAPPR_HID)
+	/* Registers the keyboard set and the pointer, then starts the device. */
+	err = remappr_hid_init();
+#else
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+	err = remappr_hid_mouse_register();
+	if (err) {
+		return err;
+	}
+#endif
+	err = remappr_usbd_start();
+#endif
+	return err;
+}
+
+void node_links_start(int (*bus_start)(void))
+{
+	int err;
+
+#if defined(CONFIG_REMAPPR_HOST_LINK)
+	/* Every sink first: a report rides the best link that is ready when it is
+	 * sent, and a cluster member's input may arrive as soon as the bus is up. */
+	remappr_host_link_register_builtins();
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	if (bus_start != NULL) {
+		/* Above every local link while coordinated (§5.4). */
+		remappr_cluster_uplink_register();
+	}
+#endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	err = remappr_radio_init();
+	if (err) {
+		LOG_ERR("Radio link init failed (%d)", err);
+		/* Non-fatal: the wired (USB) path still reports. */
+	}
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	/* Idle clock: inputs keep it awake; after the timeouts the parts and the
+	 * radio sleep (never on external power). */
+	(void)remappr_power_svc_start();
+#endif
+	err = (bus_start != NULL) ? bus_start() : 0;
+	if (err) {
+		LOG_ERR("node_bus init failed (%d); running alone", err);
+	}
+}

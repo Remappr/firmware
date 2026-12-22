@@ -73,6 +73,7 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
 #include <dt-bindings/remappr/actions.h>  /* RO_ RMS_ RL_ RMAC_ value mirrors */
 #include <remappr/keymap_parse.h>         /* pure parser: layout/actions/composites */
 
+#include "node_bringup.h"
 #include "kb_internal.h"                  /* keymap[], code_to_position, DT geometry macros */
 
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
@@ -619,13 +620,11 @@ static void kb_hid_state_changed(void *user)
 }
 #endif
 
-/* Bring up the control plane + output transports in the order the shared usbd
- * device requires: the control vendor-HID interface must register BEFORE
- * remappr_hid_init() enables the device. BLE/radio are non-fatal (the wired USB
- * path still types). The node bus comes up last here — before the RGB boot seed,
- * whose effect is flooded over it — together with the §7 services whose verbs
- * the control plane drives. Shared by both entry points. */
-static int kb_start_transports(void)
+/* Bring up the control plane + output transports (node_bringup.h has the steps
+ * every node shares). USB, BLE and the radio are non-fatal. The node bus comes up
+ * last here — before the RGB boot seed, whose effect is flooded over it —
+ * together with the §7 services whose verbs the control plane drives. */
+static void kb_start_transports(void)
 {
 #if defined(REMAPPR_HAVE_CONTROL)
 	control_setup();
@@ -635,7 +634,7 @@ static int kb_start_transports(void)
 	 * sit behind it (no-op where the board declares no ext_power node). */
 	extpower_init();
 
-	int err = remappr_hid_init();
+	int err = node_usb_start();
 
 	if (err) {
 		LOG_ERR("HID init failed (%d)", err);
@@ -661,19 +660,6 @@ static int kb_start_transports(void)
 #endif
 #endif
 
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	err = remappr_radio_init();
-	if (err) {
-		LOG_ERR("Radio link init failed (%d)", err);
-		/* Non-fatal: the wired (USB) path still types. */
-	}
-#endif
-#if defined(CONFIG_REMAPPR_POWER)
-	/* Idle clock: inputs keep it awake; after the timeouts the parts and the
-	 * radio sleep (never on external power). */
-	(void)remappr_power_svc_start();
-#endif
-
 #if defined(CONFIG_REMAPPR_HID_STATE)
 	/* §5.4 downstream host-state plane: register the LED/LAYER sinks (idempotent)
 	 * so a follower latches what the coordinator floods, and hook the indicator
@@ -684,10 +670,9 @@ static int kb_start_transports(void)
 #endif
 
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-	/* P7 universal node: bring the node-bus link up and arm the role's HID
-	 * forwarding (follower forwards upstream; master merges followers in). Here,
-	 * not in one boot path, so the legacy entry point gets a bus too. */
-	(void)kb_node_bus_start();
+	/* P7 universal node: bring the links up and arm the role's HID forwarding
+	 * (follower forwards upstream; master merges followers in). */
+	node_links_start(kb_node_bus_start);
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	/* The boot role (Kconfig or the config's role_flags) never fires the role
 	 * observer, so push it once: the radio paired as STANDALONE_MAIN. */
@@ -695,9 +680,9 @@ static int kb_start_transports(void)
 					     ? (uint8_t)REMAPPR_ROLE_CLUSTER_MAIN
 					     : (uint8_t)REMAPPR_ROLE_FOLLOWER);
 #endif
+#else
+	node_links_start(NULL);
 #endif
-
-	return 0;
 }
 
 #if defined(CONFIG_REMAPPR_RGB_LED)
@@ -806,11 +791,7 @@ static int kb_boot_transports(const struct remappr_role_output *role)
 {
 	ARG_UNUSED(role);
 
-	int err = kb_start_transports();
-
-	if (err) {
-		return err;
-	}
+	kb_start_transports();
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	/* The boot path already started the modules (rgb_led's core among them);
 	 * this adds the app-specific per-key map + boot effect. */

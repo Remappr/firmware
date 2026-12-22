@@ -458,9 +458,8 @@ REMAPPR_CONTROL_CONTRIBUTOR_DEFINE(kb_control, kb_control_wire);
 
 /* Wire the control core to every compiled transport. load_stored_config()
  * started it (the device config service: the store, the config verbs, the
- * identity, every contributor's verbs, the keyboard's own among them); the USB
- * interface must be registered before remappr_hid_init() enables the shared
- * usbd device (the BLE GATT service is static, so it needs no setup here). */
+ * identity, every contributor's verbs, the keyboard's own among them); the
+ * transports themselves register in node_usb_start() and the BLE init. */
 void control_setup(void)
 {
 	struct remappr_control *c = remappr_device_config_control();
@@ -481,16 +480,6 @@ void control_setup(void)
 	remappr_device_runtime_control_attach(c, remappr_safe_boot_button_pressed());
 #else
 	remappr_device_runtime_control_attach(c, false);
-#endif
-
-#if defined(CONFIG_REMAPPR_CONTROL_USB)
-	{
-		int err = remappr_control_usb_init();
-
-		if (err) {
-			LOG_ERR("Control USB transport init failed (%d)", err);
-		}
-	}
 #endif
 }
 
