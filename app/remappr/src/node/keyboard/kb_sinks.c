@@ -5,7 +5,7 @@
  * behaviors (system / output / lighting-effect / unicode / consumer / sysctrl /
  * ...) report through callbacks and this file maps each onto a real op, and the
  * settled keyboard state fans out to every compiled transport (USB HID / BLE
- * HOGP / 2.4 GHz radio) in engine_report(). engine_register_sinks() wires them to
+ * HOGP / 2.4 GHz radio) in engine_report(). kb_engine_sinks() wires them to
  * the engine; under CONFIG_REMAPPR_PERSONALITY_ADAPTER the resolver routes the
  * same handlers through adapter_route() instead. What every node does the same
  * way (system, output, lighting, peripheral) is ../node_sinks.c and
@@ -31,9 +31,11 @@
 #include <remappr/node_bus.h>
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+#include <remappr/function.h>
 #include <remappr/personality_adapter.h>
 #endif
 
+#include "engine/node_engine.h"
 #include "node_sinks.h" /* system, output, lighting, peripheral */
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
@@ -49,11 +51,24 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
  * mouse interface, CONFIG_REMAPPR_HID_MOUSE).
  */
 
-#if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
-/* Register the §44.3 action sinks against the engine. Call after engine init.
- * The §F personality adapter replaces this (it registers the same engine
- * callbacks through the action resolver), so it is compiled out when the adapter
- * owns the discrete sinks — avoiding an unused-function warning. */
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+/* Personality the output adapter resolves actions for. The boot path sets it
+ * from the resolved role before engine_setup() so recovery labels the adapter
+ * RECOVERY (not the app default) and the safe blob's verbs route correctly
+ * through remappr_personality_can_emit(). */
+enum remappr_personality kb_adapter_personality =
+	REMAPPR_PERSONALITY_KEYBOARD_NODE;
+
+/* What adapter_route() has a sink for. Not REMAPPR_FN_KBD: keys go out in the
+ * engine's report only. A follower forwards pointer edges to its coordinator,
+ * so it needs no pointer interface of its own. */
+static const struct remappr_action_caps kb_action_caps = {
+	.functions = (REMAPPR_FUNCTION_BITS & ~REMAPPR_FN_KBD) |
+		     (IS_ENABLED(CONFIG_REMAPPR_NODE_BUS) ? REMAPPR_FN_POINTER : 0U),
+	.services = NODE_ACTION_SERVICES,
+	.verbs = BIT_MASK(REMAPPR_SYS_ACTION_LAST + 1), /* a key is never native: all */
+};
+#else
 /* REMAPPR_BH_UNICODE observer. The engine itself types the codepoint with the
  * host input-method sequence selected over GET/SET_UNICODE_MODE (§5.2-E); this
  * callback only observes it. */
@@ -108,22 +123,6 @@ static void engine_mouse_action(void *user, enum remappr_mouse_op op, uint8_t co
 }
 #endif
 
-void engine_register_sinks(void)
-{
-	remappr_engine_set_system_cb(&engine, node_system_action, NULL);
-	remappr_engine_set_unicode_cb(&engine, engine_unicode_action, NULL);
-	remappr_engine_set_autocorrect_cb(&engine, engine_autocorrect_action, NULL);
-	remappr_engine_set_consumer_cb(&engine, engine_consumer_action, NULL);
-#if defined(CONFIG_REMAPPR_HID_MOUSE) || defined(CONFIG_REMAPPR_NODE_BUS)
-	remappr_engine_set_mouse_cb(&engine, engine_mouse_action, NULL);
-#endif
-#if defined(CONFIG_REMAPPR_BLE)
-	remappr_engine_set_output_cb(&engine, node_output_action, NULL);
-#endif
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	remappr_engine_set_lighting_cb(&engine, node_lighting_action, NULL);
-#endif
-}
 #endif /* !CONFIG_REMAPPR_PERSONALITY_ADAPTER */
 
 /* REMAPPR_BH_SYS_CTRL: route the GD System Control usage (0 on release) out the
@@ -132,7 +131,7 @@ void engine_register_sinks(void)
  * cannot fire on a host the node is no longer typing to. A transport with no
  * system-control leg leaves the sink NULL and the key is a no-op there.
  *
- * Registered on BOTH sink paths (see kb_register_sysctrl_sink): the §F action
+ * Registered on BOTH sink paths (kb_engine_sinks): the §F action
  * model has no system-control action kind — the kinds are wire-frozen and
  * appending one is a spec change — so this stays a direct engine callback rather
  * than going through the personality adapter's resolver. */
@@ -152,17 +151,28 @@ static void engine_sysctrl_action(void *user, uint16_t usage)
 #endif
 }
 
-void kb_register_sysctrl_sink(void)
+/* Over the sinks every node shares (engine/node_engine.c sinks_register): what a
+ * keyboard also merges with its followers or forwards upstream. The base layer's
+ * is no output, so it goes in with the adapter too. */
+void kb_engine_sinks(struct remappr_engine *e)
 {
-	remappr_engine_set_sysctrl_cb(&engine, engine_sysctrl_action, NULL);
-}
-
-/* Registered on BOTH sink paths, like the system-control sink: the personality
- * adapter has no peripheral action kind, so on an adapter build the behavior
- * would have no sink at all. */
-void kb_register_peripheral_sink(void)
-{
-	remappr_engine_set_peripheral_cb(&engine, node_peripheral_action, NULL);
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+	/* §F opt-in: routes the system, mouse, output, lighting and consumer sinks
+	 * through the action resolver and its capability gate, in place of the
+	 * shared ones, so exactly one path emits. */
+	remappr_personality_adapter_init(e, kb_adapter_personality, &kb_action_caps,
+					 adapter_route, NULL);
+#else
+	remappr_engine_set_unicode_cb(e, engine_unicode_action, NULL);
+	remappr_engine_set_autocorrect_cb(e, engine_autocorrect_action, NULL);
+	remappr_engine_set_consumer_cb(e, engine_consumer_action, NULL);
+#if defined(CONFIG_REMAPPR_HID_MOUSE) || defined(CONFIG_REMAPPR_NODE_BUS)
+	remappr_engine_set_mouse_cb(e, engine_mouse_action, NULL);
+#endif
+#endif
+	remappr_engine_set_sysctrl_cb(e, engine_sysctrl_action, NULL);
+	/* Registered before the saved layer is restored (engine_setup()). */
+	remappr_engine_set_base_persist_cb(e, kb_base_layer_persist, NULL);
 }
 
 /*
@@ -392,7 +402,7 @@ void kb_report_redrive(void)
 	/* The engine never re-sends a state it already handed over, so re-drive
 	 * its current one (engine_report merges live follower keys on a
 	 * coordinator) rather than a copy that may have gone stale since. */
-	engine_report(NULL, &engine.sent);
+	engine_report(NULL, &node_engine_get()->sent);
 }
 
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)

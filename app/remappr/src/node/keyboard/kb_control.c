@@ -19,6 +19,7 @@
 #include <zephyr/logging/log.h>
 
 #include "kb_internal.h"
+#include "engine/node_engine.h"
 #include "node_input.h"
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR) && \
@@ -74,31 +75,6 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 #include <remappr/diagnostics_svc.h> /* GET_DIAGNOSTICS source (§20) */
 #endif
-
-/* Runtime layer ops (§28, M12.4): the app switches the base layer and reads the
- * live layer state straight off the one engine instance. Runs on the main loop
- * thread (where dispatch happens), so the engine's single-thread contract holds. */
-static int control_layer_set_base(void *user, uint8_t layer)
-{
-	struct remappr_engine *e = user;
-
-	return remappr_engine_set_base_layer(e, layer) ? 0 : -1;
-}
-
-static void control_layer_get_state(void *user, uint8_t *base, uint8_t *active,
-				    uint8_t *count)
-{
-	struct remappr_engine *e = user;
-
-	*base = remappr_engine_base_layer(e);
-	*active = remappr_engine_active_layer(e);
-	*count = remappr_engine_num_layers(e);
-}
-
-static const struct remappr_control_layer_ops control_layer_ops = {
-	.set_base = control_layer_set_base,
-	.get_state = control_layer_get_state,
-};
 
 /* Unicode input-method ops (§5.2-E). The engine types &unicode codepoints as a
  * per-OS keystroke sequence; which one is a property of the host the node is
@@ -184,37 +160,13 @@ static void control_keymap_bounds(void *user, uint8_t *max_layers,
 	*num_positions = (uint16_t)KB_NUM_POSITIONS;
 }
 
-/* GET_BEHAVIORS: the behaviors built in, and what the running keymap uses. */
-static int control_behaviors(void *user, uint8_t start, uint8_t *buf, size_t cap)
-{
-	struct remappr_behavior_usage u;
-
-	ARG_UNUSED(user);
-	remappr_behavior_usage_scan(engine.km, &u);
-	return remappr_behavior_list(&u, start, buf, cap);
-}
-
-/* GET_TABLE_LIMITS: the pools the config decoder fills, so a limit is what a
- * push is refused at. GET_OP_SUPPORT: the peripheral kinds VALIDATE accepts. */
-static int control_table_limits(void *user, uint16_t start, uint8_t *buf, size_t cap)
-{
-	ARG_UNUSED(user);
-	return remappr_table_limits_page(&cfg_pools, start, buf, cap);
-}
-
-static int control_op_support(void *user, uint16_t start, uint8_t *buf, size_t cap)
-{
-	ARG_UNUSED(user);
-	return remappr_op_support_page(NODE_PERIPHERAL_KINDS, start, buf, cap);
-}
-
 static const struct remappr_control_keymap_ops control_keymap_ops = {
 	.count = control_keymap_count,
 	.get = control_keymap_get,
 	.bounds = control_keymap_bounds,
-	.behaviors = control_behaviors,
-	.table_limits = control_table_limits,
-	.op_support = control_op_support,
+	.behaviors = node_engine_behaviors,
+	.table_limits = node_engine_table_limits,
+	.op_support = node_engine_op_support,
 };
 
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
@@ -271,12 +223,10 @@ static int kb_diag_fill(void *user, struct remappr_diagnostics *out)
 	};
 
 	/* Per-pool headroom, for the config the engine is actually running: after a
-	 * COMMIT-decode fallback the engine is on the built-in keymap and cfg_pools
+	 * COMMIT-decode fallback the engine is on the built-in keymap and the pools
 	 * hold a half-decoded blob, so report nothing rather than that. */
-	if (engine.km == &cfg_keymap) {
-		src.keymap = &cfg_keymap;
-		src.pools = &cfg_pools;
-	}
+	src.keymap = node_engine_config_keymap();
+	src.pools = (src.keymap != NULL) ? node_engine_pools() : NULL;
 #if defined(CONFIG_REMAPPR_BATTERY)
 	struct remappr_battery_reading br;
 
@@ -436,13 +386,13 @@ static void kb_cluster_events_emit(void)
  * all read the one engine, on the dispatch thread. */
 static void kb_control_wire(struct remappr_control *c)
 {
-	remappr_control_set_layer_ops(c, &control_layer_ops, &engine);
+	node_engine_control_wire(c); /* the layers; its own keymap verbs replace the rest */
 	remappr_control_set_keymap_ops(c, &control_keymap_ops, NULL);
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
 	(void)remappr_input_layout_dt(&kb_inputs); /* extra inputs, if declared */
 	remappr_control_set_input_ops(c, &remappr_input_table_ops, &kb_inputs);
 #endif
-	remappr_control_set_unicode_ops(c, &control_unicode_ops, &engine);
+	remappr_control_set_unicode_ops(c, &control_unicode_ops, node_engine_get());
 #if !defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	remappr_control_set_err_counters_source(c, kb_err_counters_fill, NULL);
 #endif

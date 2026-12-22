@@ -1,7 +1,7 @@
 /*
- * The shared input runtime of a mouse or joystick node (behavior-editing plan
- * §1): one behavior engine over the node's button positions, its keymap from
- * the active config, and the output routes it drives.
+ * The input runtime of every node function (behavior-editing plan §1): the one
+ * behavior engine over the node's positions, its keymap from the active config,
+ * and the output routes it drives.
  *
  * Button contract. A direct action (TBL_ACTION_BINDING) wins and never enters
  * the engine. Otherwise, while the config carries a keymap, a button edge goes
@@ -9,7 +9,9 @@
  * the base runs the button's native control (the node's native callback), a
  * &block cell consumes it. The engine keeps each press's owner, so a release
  * goes where its press went across layer and config changes. A config with no
- * keymap leaves the engine idle and every button native, as 0.1.0 did.
+ * keymap leaves the engine idle and every button native, as 0.1.0 did. A
+ * keyboard has no native controls: it gives a fallback keymap, which runs
+ * whenever the config's does not.
  *
  * The store gate checks limits and references without writing the live map.
  * Apply releases held outputs before reusing the decode pools.
@@ -37,14 +39,25 @@ struct remappr_control;
 struct node_engine_desc {
 	/** Button positions the node has (keymap positions 0..positions-1). */
 	uint16_t positions;
-	/** Run position @p pos's native control (required). */
+	/** Run position @p pos's native control (required with
+	 *  CONFIG_REMAPPR_BEHAVIOR_NATIVE_FALLBACK). */
 	void (*native)(uint16_t pos, bool pressed);
 	/** &mouse sink (pointer ops); NULL = this node has no pointer route. */
 	remappr_mouse_cb mouse;
+	/** The keymap to run without a config's; NULL = the engine idles. */
+	const struct remappr_keymap *fallback;
+	/** Where keyboard reports go; NULL = the host link. */
+	remappr_report_cb report;
+	/** Register the function's own sinks, over the shared ones; may be NULL. */
+	void (*sinks)(struct remappr_engine *e);
 };
 
 /** Bring the runtime up on the node's positions (boot, before the config). */
 void node_engine_init(const struct node_engine_desc *desc);
+
+/** The one engine, for what a function does with it beyond this interface. Loop
+ *  thread only. */
+struct remappr_engine *node_engine_get(void);
 
 /** The store gate: the keymap tables of @p blob, if any, decode against this
  *  node's pools and positions, and no combo names a position that @p direct
@@ -60,10 +73,13 @@ int node_engine_check(const uint8_t *blob, size_t len,
  *  or slider binding without the keymap it runs through. */
 int node_engine_check_push(const uint8_t *blob, size_t len);
 
-/** Activate @p blob's keymap (NULL or no keymap: the engine goes idle). Held
- *  outputs are released first. @return REMAPPR_CONFIG_OK or the decode error,
- *  in which case the engine is idle (every button native). */
+/** Activate @p blob's keymap (NULL or no keymap: the fallback, else the engine
+ *  goes idle). Held outputs are released first. @return REMAPPR_CONFIG_OK or the
+ *  decode error, in which case the fallback runs. */
 int node_engine_apply(const uint8_t *blob, size_t len);
+
+/** The config's keymap while it runs, else NULL. */
+const struct remappr_keymap *node_engine_config_keymap(void);
 
 /** Does a keymap own button @p pos (not native-only)? */
 bool node_engine_owns(uint16_t pos);
@@ -73,6 +89,14 @@ bool node_engine_owns(uint16_t pos);
  *  release that waited in the queue keep their distance; node_engine_poll()
  *  then fires what fell due since. */
 void node_engine_edge(uint16_t pos, bool pressed, uint32_t time_us);
+
+/** The edge alone, for a function that posts a whole burst and then calls
+ *  node_engine_run(): the engine replays it in the order of the times.
+ *  @return the edge's time. */
+uint32_t node_engine_post(uint16_t pos, bool pressed, uint32_t time_us);
+
+/** Run the engine up to now. */
+void node_engine_run(void);
 
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
 /** Encoder @p index turned one detent (@p dir: enum remappr_encoder_dir): its
@@ -110,6 +134,12 @@ uint32_t node_engine_wait_us(uint32_t wait_us);
 /** The pointer moved: &autolayer pushes its layer and pops it after
  *  @p idle_ms without motion (0 = the build default). */
 void node_engine_pointer_active(uint16_t idle_ms);
+
+/** GET_BEHAVIORS, GET_TABLE_LIMITS and GET_OP_SUPPORT pages (struct
+ *  remappr_control_keymap_ops), for a function with keymap verbs of its own. */
+int node_engine_behaviors(void *user, uint8_t start, uint8_t *buf, size_t cap);
+int node_engine_table_limits(void *user, uint16_t start, uint8_t *buf, size_t cap);
+int node_engine_op_support(void *user, uint16_t start, uint8_t *buf, size_t cap);
 
 /** The active layer (0 with no keymap). */
 uint8_t node_engine_layer(void);

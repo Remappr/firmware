@@ -64,6 +64,7 @@ CONFIG_REMAPPR_PROFILE_SLOTS       ^remappr_profile_(init|next|active)$
 
 # Functions and input
 CONFIG_REMAPPR_BEHAVIOR            ^eng_apply_behavior$
+CONFIG_REMAPPR_NODE_ENGINE         ^node_engine_
 CONFIG_REMAPPR_AUTOCORRECT         ^remappr_autocorrect_               # source
 CONFIG_REMAPPR_HID_MOUSE           ^remappr_hid_mouse_
 CONFIG_REMAPPR_HID_GAMEPAD         ^remappr_hid_gamepad_

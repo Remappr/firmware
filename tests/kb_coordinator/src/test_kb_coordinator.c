@@ -76,6 +76,13 @@ static bool host_key_down(uint8_t usage)
 	return (host_kbd.bitmap[usage / 8U] & BIT(usage % 8U)) != 0U;
 }
 
+struct remappr_engine *node_engine_get(void)
+{
+	static struct remappr_engine engine;
+
+	return &engine;
+}
+
 /* ---- Scenarios ---- */
 static void reset_state(void *fixture)
 {

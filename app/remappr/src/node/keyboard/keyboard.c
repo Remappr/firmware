@@ -66,6 +66,9 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #endif
 #include "node_safe_mode.h"
 #include "kb_internal.h"                  /* keymap[], DT geometry macros */
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+#include "engine/node_engine.h"
+#endif
 
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 
@@ -101,7 +104,6 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 /* Built-in fallback keymap: position -> plain KEY behavior. Used when no valid
  * stored config is present — the keyboard always types (§24). */
 struct remappr_behavior eng_cells[KB_MAX_LAYERS * KB_NUM_POSITIONS]; /* shared: control_keymap_get reads layer-0 labels */
-struct remappr_engine engine; /* shared: kb_sinks register/report, control, run loop */
 
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC) && defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
 #include <remappr/boot.h>
@@ -144,15 +146,18 @@ uint32_t kb_caps_bits(void)
 	return REMAPPR_CAP_BUTTONS | REMAPPR_CAP_MATRIX | remappr_caps_runtime();
 }
 
-/* The slider service's binding hook (slider part design §4b): a slider move
- * resolved by the config's TBL_SLIDER for the layer active NOW, so the engine
- * first settles every key queued ahead of it (as for an encoder detent). A
- * follower's slider moves come through here too (remappr_slider_remote). */
+/* A slider move, own or a follower's (remappr_slider_remote), through the
+ * config's TBL_SLIDER. */
 static enum remappr_slider_result kb_slider_bind_engine(const struct remappr_slider_move *mv,
 							struct remappr_slider_level *level)
 {
-	remappr_engine_pump(&engine, now_us());
-	return remappr_engine_slider(&engine, mv, level);
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
+	return node_engine_slider(mv, level);
+#else
+	ARG_UNUSED(mv);
+	ARG_UNUSED(level);
+	return REMAPPR_SLIDER_UNBOUND;
+#endif
 }
 
 /* One of THIS node's sliders moved: applied here, and on a mode-A link ALSO
@@ -188,16 +193,12 @@ static void kb_engine_position(uint16_t pos, bool pressed, uint32_t time_us);
 
 NODE_INPUT_DEFINE(KB_NUM_POSITIONS, CONFIG_REMAPPR_KB_EVENT_QUEUE_DEPTH);
 
-/* §4a: one detent of cluster encoder @p at fires the keymap's encoder binding.
- * The binding is chosen by the active layer NOW, so the engine first settles
- * every key queued ahead of this detent (a held layer key earlier in the same
- * burst must already be in effect). An image that decodes no encoder bindings
- * has none to fire. */
+/* §4a: one detent of cluster encoder @p at fires the keymap's encoder binding. An
+ * image that decodes no encoder bindings has none to fire. */
 static void kb_encoder(uint8_t at, int32_t dir)
 {
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
-	remappr_engine_pump(&engine, now_us());
-	remappr_engine_encoder(&engine, at, (enum remappr_encoder_dir)dir);
+	(void)node_engine_encoder(at, dir);
 #else
 	ARG_UNUSED(at);
 	ARG_UNUSED(dir);
@@ -286,26 +287,14 @@ void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
 #endif
 }
 
-/* One key position edge into the engine and its additive sinks, at its
- * engine (cluster keymap) position. @p time_us is the capture time, 0 when
- * the edge carries none. */
+/* One key position edge at its engine (cluster keymap) position. Its direct action
+ * (§F TBL_ACTION_BINDING), if any, runs on top of the keymap's. @p time_us is the
+ * capture time, 0 when the edge carries none. */
 static void kb_engine_position(uint16_t pos, bool pressed, uint32_t time_us)
 {
-	struct remappr_key_event ev = {
-		.position = pos,
-		.pressed = pressed,
-		/* Local and forwarded mode-A events carry their capture time (see
-		 * struct node_input_event); only an unstamped one uses the arrival time. */
-		.time_us = time_us != 0U ? time_us : now_us(),
-	};
-	(void)remappr_engine_post(&engine, &ev);
+	(void)node_engine_post(pos, pressed, time_us);
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
-	/* §F additive overlay: also feed the raw edge to the semantic action
-	 * bindings. Fires ALONGSIDE the engine (spec row 17 "ln additive path") — a
-	 * position with a §F binding emits its pointer/consumer/system action on
-	 * top of any keymap behavior; unbound positions no-op. */
-	bool bound = remappr_personality_adapter_key(pos, pressed);
-	(void)bound;
+	(void)remappr_personality_adapter_key(pos, pressed);
 #endif
 #if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
 	/* Mirror the physical press to the app's live view. */
@@ -342,13 +331,8 @@ static bool kb_loop_awake(void)
  * (control request, slider move, role change). Asleep it does not wake at all. */
 static uint32_t kb_loop_wait_us(void)
 {
-	const uint32_t now = now_us();
-	uint32_t wait = node_mark_good_wait_us();
-	uint32_t dl;
+	uint32_t wait = node_engine_wait_us(node_mark_good_wait_us());
 
-	if (remappr_engine_next_deadline(&engine, now, &dl)) {
-		wait = MIN(wait, remappr_app_loop_until(now, dl));
-	}
 	if (kb_loop_stepping()) {
 		wait = MIN(wait, KB_TICK_MS * 1000U);
 	}
@@ -373,13 +357,13 @@ static void kb_step(void)
 #if defined(CONFIG_REMAPPR_CLUSTER)
 	/* §5.10: hold combo / tap-hold decisions for a member's late edge, only
 	 * while this coordinator has a member (an engine reload clears it). */
-	remappr_engine_set_late_us(&engine, (remappr_node_bus_is_main() &&
-					     remappr_cluster_member_count() != 0U)
-						    ? CONFIG_REMAPPR_CLUSTER_LATE_US
-						    : 0U);
+	remappr_engine_set_late_us(node_engine_get(), (remappr_node_bus_is_main() &&
+						       remappr_cluster_member_count() != 0U)
+							      ? CONFIG_REMAPPR_CLUSTER_LATE_US
+							      : 0U);
 #endif
 	/* Drain the engine queue and fire any due deadlines. */
-	remappr_engine_pump(&engine, now_us());
+	node_engine_run();
 
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	/* §5.4: advance the uplink hysteresis; a change switches the link now. */
@@ -415,7 +399,7 @@ static void kb_step(void)
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	/* Per-key colors track layer changes (momentary holds, app
 	 * SET_BASE_LAYER, etc.). */
-	node_lighting_follow(remappr_engine_active_layer(&engine));
+	node_lighting_follow(node_engine_layer());
 #endif
 
 #if defined(CONFIG_REMAPPR_HID_STATE)
@@ -428,7 +412,7 @@ static void kb_step(void)
 #endif
 	{
 		static uint8_t hs_last_layer = 0xFF;
-		uint8_t al = remappr_engine_active_layer(&engine);
+		uint8_t al = node_engine_layer();
 
 		if (al != hs_last_layer) {
 			hs_last_layer = al;
@@ -464,7 +448,7 @@ static void kb_step(void)
 
 		if ((int32_t)(ms - prof_next_ms) >= 0) {
 			struct remappr_engine_profile p =
-				remappr_engine_get_profile(&engine);
+				remappr_engine_get_profile(node_engine_get());
 
 			uint32_t hz = remappr_engine_profile_hz();
 
@@ -555,7 +539,7 @@ static void kb_start_transports(void)
  * engine is up (it reads the active layer). */
 static void kb_rgb_boot(void)
 {
-	node_lighting_follow(remappr_engine_active_layer(&engine));
+	node_lighting_follow(node_engine_layer());
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 	static struct remappr_rgb colors[KB_CFG_CELLS_CAP];
 
