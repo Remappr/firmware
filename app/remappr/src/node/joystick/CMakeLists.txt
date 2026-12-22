@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
 target_sources(app PRIVATE joystick.c)
+# node_counts.h, for the engine.
+target_include_directories(app PRIVATE .)
 
 if(NOT CONFIG_REMAPPR_HID_GAMEPAD AND NOT CONFIG_REMAPPR_BOOT_LOG_STUB)
 	message(FATAL_ERROR "Joystick image has no gamepad HID interface "

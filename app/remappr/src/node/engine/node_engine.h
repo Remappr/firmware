@@ -48,14 +48,16 @@ void node_engine_init(const struct node_engine_desc *desc);
 
 /** The store gate: the keymap tables of @p blob, if any, decode against this
  *  node's pools and positions, and no combo names a position that @p direct
- *  (@p direct_count decoded TBL_ACTION_BINDING records) binds directly.
+ *  (@p direct_count decoded TBL_ACTION_BINDING records) binds directly. Encoder
+ *  and slider bindings name only what the node has (node_counts.h).
  *  @return REMAPPR_CONFIG_OK or a negative remappr_config_result. */
 int node_engine_check(const uint8_t *blob, size_t len,
 		      const struct remappr_action_binding *direct, uint16_t direct_count);
 
 /** A host's new config: only behaviors, families and outputs this build has
  *  (remappr_config_check_families), only system verbs and output actions the
- *  node does (node_sinks.h) and only macro calls the player makes. */
+ *  node does (node_sinks.h), only macro calls the player makes, and no encoder
+ *  or slider binding without the keymap it runs through. */
 int node_engine_check_push(const uint8_t *blob, size_t len);
 
 /** Activate @p blob's keymap (NULL or no keymap: the engine goes idle). Held
@@ -66,8 +68,24 @@ int node_engine_apply(const uint8_t *blob, size_t len);
 /** Does a keymap own button @p pos (not native-only)? */
 bool node_engine_owns(uint16_t pos);
 
-/** One physical edge of button @p pos (call only when node_engine_owns()). */
-void node_engine_edge(uint16_t pos, bool pressed);
+/** One physical edge of button @p pos at @p time_us (0 = now; call only when
+ *  node_engine_owns()). The engine runs up to that time, so a press and a
+ *  release that waited in the queue keep their distance; node_engine_poll()
+ *  then fires what fell due since. */
+void node_engine_edge(uint16_t pos, bool pressed, uint32_t time_us);
+
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
+/** Encoder @p index turned one detent (@p dir: enum remappr_encoder_dir): its
+ *  TBL_ENCODER binding on the active layer runs as one tap. */
+void node_engine_encoder(uint8_t index, int32_t dir);
+#endif
+
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
+/** A slider moved: its TBL_SLIDER binding on the active layer. The hook for
+ *  remappr_slider_poll(). */
+enum remappr_slider_result node_engine_slider(const struct remappr_slider_move *mv,
+					      struct remappr_slider_level *level);
+#endif
 
 /** The node has a route for a direct Consumer action (node_engine_consumer). */
 #if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_HOST_LINK) &&                    \

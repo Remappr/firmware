@@ -19,16 +19,19 @@ target_sources(app PRIVATE src/node_run.c
 	${DEVRT_DIR}/device_runtime_system.c)
 target_sources_ifdef(CONFIG_REMAPPR_RGB_LED app PRIVATE ${NODE_DIR}/node_lighting.c)
 target_sources_ifdef(CONFIG_REMAPPR_NODE_ENGINE app PRIVATE ${NODE_DIR}/engine/node_engine.c)
-target_include_directories(app PRIVATE ${NODE_DIR} ${NODE_DIR}/mouse ${NODE_DIR}/joystick
+target_include_directories(app PRIVATE ${NODE_DIR}
 	${CMAKE_CURRENT_SOURCE_DIR}/../config_blob/src)
 target_compile_definitions(app PRIVATE CONFIG_REMAPPR_CONTROL_USB=1
 	CONFIG_REMAPPR_DEVICE_RUNTIME=1 CONFIG_REMAPPR_DEVICE_RUNTIME_LOG_LEVEL=2)
+# Only the function's own directory: each has a node_counts.h.
 if(CONFIG_REMAPPR_NODE_JOYSTICK)
+	target_include_directories(app PRIVATE ${NODE_DIR}/joystick)
 	target_sources(app PRIVATE ${NODE_DIR}/joystick/joystick.c
 		${NODE_DIR}/joystick/joystick_config.c ${NODE_DIR}/joystick/joystick_cal.c
 		${NODE_DIR}/joystick/joystick_inputs.c)
 	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_HID_GAMEPAD=1)
 else()
+	target_include_directories(app PRIVATE ${NODE_DIR}/mouse)
 	target_sources(app PRIVATE ${NODE_DIR}/mouse/mouse.c ${NODE_DIR}/mouse/mouse_config.c
 		${NODE_DIR}/mouse/mouse_rate.c ${NODE_DIR}/mouse/mouse_sensor.c)
 	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_HID_MOUSE=1)

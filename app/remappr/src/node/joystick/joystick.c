@@ -206,7 +206,7 @@ static void native_edge(uint16_t pos, bool pressed)
  * the button, else its native control. */
 void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
 {
-	ARG_UNUSED(time_us);
+	ARG_UNUSED(time_us); /* no engine: only the edge counts */
 
 	const struct remappr_action *bound = joystick_binding(pos);
 
@@ -216,7 +216,7 @@ void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
 	}
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	if (node_engine_owns(pos)) {
-		node_engine_edge(pos, pressed);
+		node_engine_edge(pos, pressed, time_us);
 		dirty = true;
 		return;
 	}

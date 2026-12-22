@@ -33,6 +33,23 @@ The node keeps its hardware dispatch (motion, axes, reports) and calls
 
 A config without a keymap leaves every button native, as 0.1.0 did.
 
+## Positions, encoders and sliders
+
+Each function has a `node_counts.h` with what its node has, from the devicetree
+or its own constants: `NODE_POSITIONS`, `NODE_ENCODERS` and `NODE_SLIDERS`. They
+size the keymap, the engine state and the binding pools (one entry per encoder
+or slider and layer, plus an any-layer one), so they are also the limits a config
+is checked against.
+
+- A node that routes encoders sets `CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS` and calls
+  `node_engine_encoder()` per detent. One that reads sliders sets
+  `CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS` and calls
+  `remappr_slider_poll(node_engine_slider)` each loop pass. Without the option the
+  code is not built and a config that binds one is refused.
+- No mouse or joystick does either yet: an encoder on a mouse is its wheel.
+- A push that binds an encoder or slider but has no keymap is refused, since the
+  engine is idle without one.
+
 ## Presets
 
 `REMAPPR_NODE_ENGINE_PRESET`:
