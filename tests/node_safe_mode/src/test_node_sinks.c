@@ -144,16 +144,22 @@ static bool native6(void)
 /* The first config, in flash before the first boot (node_store()). */
 static void *store_lights(void)
 {
+	const struct cell key = {REMAPPR_BH_SYSTEM, REMAPPR_SYS_CLEAR_STORAGE};
+
 	blob_begin();
+	/* A keymap: the store gate needs the engine before the first boot opens it.
+	 * Later boots here keep the engine's static state, so only this one shows it. */
+	put_keymap(&key, 1);
 	if (IS_ENABLED(CONFIG_REMAPPR_RGB_LED)) {
 		put_lighting(HUE_CONFIG);
 	}
 	node_blob_end(&b, ++version);
 	node_store(&b, PERSONALITY);
+	node_boot_for(GOOD_MS);
+	zassert_true(remappr_device_config_active(NULL), "the first boot keeps the config");
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	struct remappr_rgb_sync s;
 
-	node_boot_for(GOOD_MS);
 	zassert_true(remappr_rgb_led_current(&s) && s.hue == HUE_CONFIG, "the first boot");
 #endif
 	return NULL;

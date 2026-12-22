@@ -395,6 +395,14 @@ static void wait_events(void)
 
 static int boot_hal(void)
 {
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	/* Before config_load: the store gate checks a stored keymap against the
+	 * engine's positions and pools, and drops a config it cannot place. */
+	node_engine_init(&(const struct node_engine_desc){
+		.positions = (uint16_t)JOYSTICK_KEY_COUNT,
+		.native = native_edge,
+	});
+#endif
 	int err = node_usb_start();
 
 	if (err) {
@@ -415,13 +423,6 @@ static int boot_pipelines(const struct remappr_role_output *role)
 {
 	ARG_UNUSED(role);
 
-#if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	/* Before the config: applying it loads the keymap. */
-	node_engine_init(&(const struct node_engine_desc){
-		.positions = (uint16_t)JOYSTICK_KEY_COUNT,
-		.native = native_edge,
-	});
-#endif
 	int err = joystick_config_init();
 
 	if (err) {
