@@ -39,7 +39,7 @@ __maybe_unused static void pw_heartbeat(uint16_t src, uint8_t power);
 
 /* ---- captured input sink ------------------------------------------------- */
 
-static struct remappr_input_event sink_evs[16];
+static struct remappr_input_event sink_evs[48];
 static volatile uint8_t sink_count;
 
 static void on_input(const struct remappr_input_event *ev, void *user)
@@ -1127,6 +1127,45 @@ ZTEST(node_bus_main, test_usage_release_frees_its_slot)
 	zassert_equal(sink_evs[1].kind, REMAPPR_INPUT_KEY, "key release");
 	zassert_equal(sink_evs[1].input_id, 0x0005, "released wrong key");
 	zassert_false(sink_evs[1].pressed, "synthesized event must be a release");
+
+	remappr_node_bus_set_detect(0, false);
+	k_sleep(K_MSEC(60));
+	remappr_node_bus_set_detect(0, true);
+}
+
+/* A member that leaves holding more keys than the tracker has slots
+ * (NB_PRESSED_MAX, subsys-private) must not leave one stuck: every press that
+ * was delivered gets its release. */
+ZTEST(node_bus_main, test_departure_releases_more_keys_than_tracked)
+{
+	const uint16_t child = 7;
+	const uint16_t first = 0x0010;
+	int down[20] = {0};
+	int pressed = 0;
+
+	drive_main_to_ready(child);
+	sink_count = 0;
+	for (uint16_t i = 0; i < ARRAY_SIZE(down); i++) {
+		inject_input(child, first + i, true);
+		if ((i & 3U) == 3U) {
+			k_sleep(K_MSEC(20)); /* drain a batch before the RX FIFO fills */
+		}
+	}
+	k_sleep(K_MSEC(400));
+	zassert_false(remappr_node_bus_port_ready(0), "port should have departed");
+
+	for (uint8_t i = 0; i < sink_count; i++) {
+		const uint16_t key = sink_evs[i].input_id - first;
+
+		zassert_true(key < ARRAY_SIZE(down), "unexpected key 0x%04x",
+			     sink_evs[i].input_id);
+		down[key] += sink_evs[i].pressed ? 1 : -1;
+		pressed += sink_evs[i].pressed ? 1 : 0;
+	}
+	zassert_true(pressed >= 16, "only %d presses delivered", pressed);
+	for (size_t i = 0; i < ARRAY_SIZE(down); i++) {
+		zassert_equal(down[i], 0, "key %u left stuck", (unsigned int)i);
+	}
 
 	remappr_node_bus_set_detect(0, false);
 	k_sleep(K_MSEC(60));

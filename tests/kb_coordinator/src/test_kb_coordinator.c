@@ -1,7 +1,8 @@
 /*
  * Coordinator merge of full-state usages: a follower's Consumer or System
  * Control record carries the one usage it holds (0 on release). The last press
- * owns the channel, and only its owner's release clears the host.
+ * owns the channel, and only its owner's release clears the host. Keys are kept
+ * per source, so one member's release never clears another's.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
@@ -18,6 +19,9 @@
 
 #define NODE_A 2U
 #define NODE_B 3U
+
+#define KEY_A     0x04U
+#define KEY_LCTRL 0xE0U
 
 /* ---- Stubs for what kb_sinks.c reaches outside this test ---- */
 static uint16_t host_consumer;
@@ -52,6 +56,24 @@ void remappr_cluster_fwd_track_consumer(uint16_t usage)
 void remappr_cluster_fwd_track_sysctrl(uint16_t usage)
 {
 	tracked_sysctrl = usage;
+}
+
+static struct remappr_kbd_state host_kbd;
+
+int remappr_host_link_submit(const struct remappr_kbd_state *state)
+{
+	host_kbd = *state;
+	return 0;
+}
+
+void remappr_cluster_fwd_kbd(const struct remappr_kbd_state *state)
+{
+	ARG_UNUSED(state);
+}
+
+static bool host_key_down(uint8_t usage)
+{
+	return (host_kbd.bitmap[usage / 8U] & BIT(usage % 8U)) != 0U;
 }
 
 /* ---- Scenarios ---- */
@@ -215,6 +237,40 @@ ZTEST(kb_coordinator, test_reset_on_demotion_releases_local)
 	kb_coordinator_apply_remote_consumer(NODE_A, VOL_UP);
 	kb_coordinator_apply_remote_consumer(NODE_A, 0U);
 	zassert_equal(host_consumer, 0U, "a stale local usage came back");
+}
+
+/* A re-plugged member comes back under a new short-id. Its old slot must be free
+ * by then, or the table fills and two members end up sharing one. */
+ZTEST(kb_coordinator, test_replug_frees_the_key_slot)
+{
+	uint8_t id = NODE_A;
+
+	for (int i = 0; i < 20; i++, id++) {
+		kb_coordinator_apply_remote(id, KEY_A, true);
+		kb_coordinator_apply_remote(id, KEY_LCTRL, true);
+		/* Unplugged: node_bus releases what it held. */
+		kb_coordinator_apply_remote(id, KEY_A, false);
+		zassert_equal(host_kbd.modifiers, BIT(0), "a held modifier lost its slot");
+		kb_coordinator_apply_remote(id, KEY_LCTRL, false);
+		zassert_equal(host_kbd.modifiers, 0U);
+	}
+
+	const uint8_t one = id;
+	const uint8_t two = id + 1U;
+
+	kb_coordinator_apply_remote(one, KEY_A, true);
+	kb_coordinator_apply_remote(two, KEY_A, true);
+	kb_coordinator_apply_remote(one, KEY_A, false);
+	zassert_true(host_key_down(KEY_A), "one member's release cleared another's key");
+	kb_coordinator_apply_remote(two, KEY_A, false);
+	zassert_false(host_key_down(KEY_A), "the last release must clear the key");
+
+	kb_coordinator_apply_remote(one, KEY_LCTRL, true);
+	kb_coordinator_apply_remote(two, KEY_LCTRL, true);
+	kb_coordinator_apply_remote(two, KEY_LCTRL, false);
+	zassert_equal(host_kbd.modifiers, BIT(0), "one member cleared another's modifier");
+	kb_coordinator_apply_remote(one, KEY_LCTRL, false);
+	zassert_equal(host_kbd.modifiers, 0U);
 }
 
 ZTEST_SUITE(kb_coordinator, NULL, NULL, reset_state, NULL, NULL);

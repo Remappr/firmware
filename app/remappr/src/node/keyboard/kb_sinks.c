@@ -559,9 +559,11 @@ uint32_t kb_peripheral_kinds(void)
  * kb_coordinator_apply_remote (node_bus RX thread). */
 /* Each follower's forwarded keys, kept apart and OR-merged into the report: with
  * one shared state, two followers holding the same usage lost it when either
- * released. A source past the table shares the last slot (the old behavior).
- * shortcut: the roster allows 16 nodes, so sources 9+ can still clear each other's
- * keys, raise this if a cluster ever has more than 8 followers. */
+ * released. A slot is free while it holds nothing, so a member that left (node_bus
+ * released its keys) gives its slot back. A source past the table shares the last
+ * slot (the old behavior).
+ * shortcut: the roster allows 16 nodes, so with 9+ holding keys at once two can still
+ * clear each other's, raise this if a cluster ever has more than 8 followers. */
 #define KB_REMOTE_SOURCES 8U
 
 /* Consumer and System Control reports carry one usage, and each source sends the
@@ -582,19 +584,22 @@ static struct {
 } kb_held[KB_HELD_KINDS];
 
 static struct {
-	uint8_t src;  /* short-ID; meaningful while used */
-	bool used;
+	uint8_t src;  /* short-ID; meaningful while st holds something */
 	struct remappr_kbd_state st;
 } kb_remote[KB_REMOTE_SOURCES];
 static struct remappr_kbd_state kb_local_state;
 K_MUTEX_DEFINE(kb_report_lock);
 
+static bool kb_remote_holds(size_t s)
+{
+	static const struct remappr_kbd_state none;
+
+	return memcmp(&kb_remote[s].st, &none, sizeof(none)) != 0;
+}
+
 static void kb_sinks_remote_merge(struct remappr_kbd_state *dst)
 {
 	for (size_t s = 0; s < KB_REMOTE_SOURCES; s++) {
-		if (!kb_remote[s].used) {
-			continue;
-		}
 		dst->modifiers |= kb_remote[s].st.modifiers;
 		for (size_t i = 0; i < sizeof(dst->bitmap); i++) {
 			dst->bitmap[i] |= kb_remote[s].st.bitmap[i];
@@ -607,17 +612,17 @@ static struct remappr_kbd_state *kb_remote_slot(uint8_t src)
 	size_t free_slot = KB_REMOTE_SOURCES;
 
 	for (size_t s = 0; s < KB_REMOTE_SOURCES; s++) {
-		if (kb_remote[s].used && kb_remote[s].src == src) {
+		if (!kb_remote_holds(s)) {
+			if (free_slot == KB_REMOTE_SOURCES) {
+				free_slot = s;
+			}
+		} else if (kb_remote[s].src == src) {
 			return &kb_remote[s].st;
-		}
-		if (!kb_remote[s].used && free_slot == KB_REMOTE_SOURCES) {
-			free_slot = s;
 		}
 	}
 	if (free_slot == KB_REMOTE_SOURCES) {
 		free_slot = KB_REMOTE_SOURCES - 1U; /* full: share the last slot */
 	}
-	kb_remote[free_slot].used = true;
 	kb_remote[free_slot].src = src;
 	return &kb_remote[free_slot].st;
 }

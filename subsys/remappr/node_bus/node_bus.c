@@ -726,7 +726,7 @@ static inline bool nb_kind_is_full_state(uint8_t kind)
 	return kind == REMAPPR_INPUT_CONSUMER || kind == REMAPPR_INPUT_SYSCTRL;
 }
 
-void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev)
+bool nb_track_press(struct nb_port *p, const struct remappr_input_event *ev)
 {
 	/* A detent's `pressed` is its direction, a slider move or an axis value
 	 * is absolute and motion or scroll is relative: none of them holds
@@ -736,7 +736,7 @@ void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev)
 				BIT(REMAPPR_INPUT_AXIS);
 
 	if ((unheld & BIT(ev->kind)) != 0U) {
-		return;
+		return true;
 	}
 
 	const bool full_state = nb_kind_is_full_state(ev->kind);
@@ -754,15 +754,22 @@ void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev)
 		} else {
 			*e = p->pressed[--p->pressed_count];
 		}
-		return;
+		return true;
 	}
-	if (held && p->pressed_count < NB_PRESSED_MAX) {
-		p->pressed[p->pressed_count++] = (struct nb_pressed){
-			.kind = ev->kind,
-			.src = ev->src,
-			.input_id = ev->input_id,
-		};
+	if (!held) {
+		return true;
 	}
+	if (p->pressed_count >= NB_PRESSED_MAX) {
+		LOG_WRN("%s: %u keys held, press from src %u dropped", p->name,
+			p->pressed_count, ev->src);
+		return false;
+	}
+	p->pressed[p->pressed_count++] = (struct nb_pressed){
+		.kind = ev->kind,
+		.src = ev->src,
+		.input_id = ev->input_id,
+	};
+	return true;
 }
 
 /* The release of a tracked entry; a full-state kind releases by sending 0. */
@@ -885,8 +892,9 @@ void nb_reconcile_snapshot(struct nb_port *p, const uint8_t *payload, uint16_t l
 		if (!held) {
 			LOG_DBG("%s: snapshot repairs lost press src %u id 0x%04x",
 				p->name, ev.src, ev.input_id);
-			nb_track_press(p, &ev);
-			nb_deliver(&ev);
+			if (nb_track_press(p, &ev)) {
+				nb_deliver(&ev);
+			}
 		}
 	}
 
