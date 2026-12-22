@@ -611,6 +611,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				return;
 			}
 			p->peer_caps = remote.caps; /* §N4b-2: gate the HB tail */
+			p->peer_positions = (uint16_t)(remote.rows * remote.cols);
 			nb_cluster_on_hello(&remote);
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 			/* §5.9 same-major rule. shortcut: the parent's major stands for

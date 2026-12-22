@@ -41,6 +41,48 @@ int remappr_config_check_keyboard(const uint8_t *buf, size_t len)
 	return REMAPPR_CONFIG_OK;
 }
 
+/* The most sides a side map may hold (CONFIG_REMAPPR_KB_CLUSTER_SIDES' range). */
+#define CLUSTER_SIDES_MAX 16U
+
+int remappr_config_check_geometry(const uint8_t *buf, size_t len, uint16_t positions,
+				  uint16_t parent_positions)
+{
+	struct remappr_cluster_side sides[CLUSTER_SIDES_MAX];
+	struct remappr_cluster_side_range end;
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+	uint8_t count;
+
+	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_LAYER, &ver, &data, &dlen)) {
+		return REMAPPR_CONFIG_ERR_MISSING;
+	}
+	if (dlen < 4U) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+
+	const uint16_t keymap = rd_u16(&data[2]);
+
+	if (keymap == positions) {
+		return REMAPPR_CONFIG_OK;
+	}
+	if (remappr_config_decode_cluster_sides(buf, len, sides, ARRAY_SIZE(sides), &count) !=
+	    REMAPPR_CONFIG_OK) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+	if (count == 0U) {
+		return (parent_positions == positions) ? REMAPPR_CONFIG_OK
+						       : REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+	(void)remappr_cluster_side_range(sides, count, 0xFFU, &end); /* no such side: the end */
+	for (uint8_t i = 0; i < count && end.position_base <= keymap; i++) {
+		if ((uint32_t)sides[i].rows * sides[i].cols == positions) {
+			return REMAPPR_CONFIG_OK;
+		}
+	}
+	return REMAPPR_CONFIG_ERR_BOUNDS;
+}
+
 /* TBL_BEHAVIOR / TBL_SUBS records: u16 count, then 16-byte records with the
  * type at byte 0 and `tap` at bytes 4..5 (keymap_decode.c). */
 #define BEHAVIOR_REC_LEN 16U

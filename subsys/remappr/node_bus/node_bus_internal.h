@@ -175,6 +175,7 @@ struct nb_port {
 
 	/* --- §N4b-2: peer status observed over the bus --- */
 	uint32_t peer_caps;         /* remote HELLO.caps (REMAPPR_NODE_CAP_*) */
+	uint16_t peer_positions;    /* a parent's HELLO rows x cols (0 = not declared) */
 	uint8_t  peer_role;         /* 1 = coordinator, 0 = follower (see below) */
 	uint16_t peer_term;         /* peer election term (0 without election) */
 	uint8_t  peer_flags;        /* REMAPPR_NODE_HB_FLAG_* from the last HEARTBEAT */

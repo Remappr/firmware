@@ -569,6 +569,11 @@ void remappr_node_bus_set_config_src(const struct remappr_node_bus_config_src *s
  *  of the source, pushed or pulled. Any thread. */
 void remappr_node_bus_config_changed(uint32_t version, uint32_t crc);
 
+/** Keys (rows x cols) the parent that served the blob being adopted declared in
+ *  its HELLO, 0 when it declared none. Valid from adopt() to
+ *  remappr_node_bus_config_adopted(). CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC only. */
+uint16_t remappr_node_bus_config_src_positions(void);
+
 /** An -EINPROGRESS adoption finished: 0, or -REMAPPR_CLUSTER_REFUSE_*. Any thread. */
 void remappr_node_bus_config_adopted(int rc);
 

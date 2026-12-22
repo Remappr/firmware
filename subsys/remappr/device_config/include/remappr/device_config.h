@@ -144,8 +144,9 @@ struct remappr_control *remappr_device_config_control(void);
  * Adopt a config that did not come through the control verbs (a cluster
  * member's CONFIG_SYNC pull, §5.5): the same gate as COMMIT, then stored,
  * persisted and applied. Owner thread only. @return 0, -EFBIG (larger than the
- * store), -ENODEV (another personality), -EBADMSG (a table this image refuses),
- * or -EIO (not stored: an older version, or flash).
+ * store), -ENODEV (another personality), -EBADMSG (a table this image refuses,
+ * or cannot apply), or -EIO (not stored: an older version, or flash). On an error
+ * the previous config stays, or is put back and applied again.
  */
 int remappr_device_config_adopt(const uint8_t *blob, size_t len);
 
