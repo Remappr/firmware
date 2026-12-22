@@ -42,12 +42,16 @@
 #endif
 
 #include "node_bringup.h"
+#include "node_sinks.h"
 
 LOG_MODULE_REGISTER(remappr_node_bringup, LOG_LEVEL_INF);
 
 int node_usb_start(void)
 {
 	int err;
+
+	/* The switched peripheral rail, before anything that may sit behind it. */
+	node_ext_power_init();
 
 	/* Every interface the devicetree declares registers before the shared USB
 	 * device starts: one left out fails the whole device's init. */

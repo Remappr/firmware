@@ -7,34 +7,21 @@
  * settled keyboard state fans out to every compiled transport (USB HID / BLE
  * HOGP / 2.4 GHz radio) in engine_report(). engine_register_sinks() wires them to
  * the engine; under CONFIG_REMAPPR_PERSONALITY_ADAPTER the resolver routes the
- * same handlers through adapter_route() instead. The switched ext-power rail and
- * the runtime debug-log toggle (both driven by the §5.2-I system verbs) live here
- * too. The per-key RGB *map* path is kb_rgb.c; this owns the effect sink.
+ * same handlers through adapter_route() instead. What every node does the same
+ * way (system, output, lighting, peripheral) is ../node_sinks.c and
+ * ../node_lighting.c.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/drivers/gpio.h>
 
 #include "kb_internal.h"
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
 
-#include <remappr/battery_svc.h>
-#include <remappr/device_runtime.h>
 #include <remappr/behavior.h>
-#include <remappr/hid.h>
-#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
-#include <remappr/haptic_svc.h> /* &haptic -> the haptic service (§5.2-J) */
-#endif
-#if defined(CONFIG_REMAPPR_BLE)
-#include <remappr/ble.h>
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-#include <remappr/radio.h>
-#endif
 #include <remappr/host_link.h>
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 /* remappr_node_bus_is_main — the runtime role, read by every sink that has to
@@ -46,10 +33,8 @@
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 #include <remappr/personality_adapter.h>
 #endif
-#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
-#include <remappr/config_store.h>
-#include <remappr/device_config.h>
-#endif
+
+#include "node_sinks.h" /* system, output, lighting, peripheral */
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
@@ -63,327 +48,6 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
  * submits through the host-link arbiter (every board now carries the composite
  * mouse interface, CONFIG_REMAPPR_HID_MOUSE).
  */
-
-#include <zephyr/sys/reboot.h>
-#include <zephyr/logging/log_ctrl.h> /* runtime log level for the &debug verb */
-#if defined(CONFIG_POWEROFF)
-#include <zephyr/sys/poweroff.h>
-#endif
-#if defined(CONFIG_REMAPPR_POWER)
-#include <remappr/power_svc.h>
-#endif
-#if defined(CONFIG_REMAPPR_BOOTLOADER)
-#include <remappr/bootloader.h>
-#endif
-#if defined(CONFIG_RETENTION_BOOT_MODE)
-#include <zephyr/retention/bootmode.h>
-#endif
-
-/* §5.2-I &extpower: toggle a board-declared peripheral-power rail. The GPIO is
- * config-driven — a devicetree node labelled `ext_power` with a `gpios` phandle,
- * per the universal-config mandate (no hardcoded pins). Boards with no switched
- * rail omit the node and the verb is a logged no-op. */
-#if DT_NODE_EXISTS(DT_NODELABEL(ext_power)) &&                                  \
-	DT_NODE_HAS_PROP(DT_NODELABEL(ext_power), gpios)
-#define KB_HAVE_EXT_POWER 1
-static const struct gpio_dt_spec kb_ext_power =
-	GPIO_DT_SPEC_GET(DT_NODELABEL(ext_power), gpios);
-static bool kb_ext_power_on;
-#endif
-
-/* Configure the peripheral-power rail as an output driven ON, so peripherals
- * power up at boot. No-op where the board declares no rail. */
-void extpower_init(void)
-{
-#if defined(KB_HAVE_EXT_POWER)
-	if (!gpio_is_ready_dt(&kb_ext_power)) {
-		LOG_WRN("ext-power GPIO not ready");
-		return;
-	}
-	if (gpio_pin_configure_dt(&kb_ext_power, GPIO_OUTPUT_ACTIVE) == 0) {
-		kb_ext_power_on = true;
-	}
-#endif
-}
-
-/* §5.2-I &debug: flip verbose logging at runtime. The level change needs
- * CONFIG_LOG_RUNTIME_FILTERING (off by default to save RAM); the flag is tracked
- * regardless so a build that opts in — or future tooling — can read it. */
-static atomic_t kb_debug_on;
-
-static void engine_debug_toggle(void)
-{
-	bool on = atomic_get(&kb_debug_on) == 0;
-
-	atomic_set(&kb_debug_on, on ? 1 : 0);
-#if defined(CONFIG_LOG_RUNTIME_FILTERING)
-	uint32_t n = log_src_cnt_get(Z_LOG_LOCAL_DOMAIN_ID);
-
-	for (uint32_t i = 0; i < n; i++) {
-		(void)log_filter_set(NULL, Z_LOG_LOCAL_DOMAIN_ID, (int16_t)i,
-				     on ? LOG_LEVEL_DBG : LOG_LEVEL_INF);
-	}
-#endif
-	LOG_INF("Debug logging %s", on ? "on" : "off");
-}
-
-/* REMAPPR_BH_SYSTEM: reset / bootloader / soft-off. */
-static void engine_system_action(void *user, enum remappr_system_action action)
-{
-	ARG_UNUSED(user);
-
-	switch (action) {
-	case REMAPPR_SYS_RESET:
-		LOG_INF("System behavior: reset");
-		sys_reboot(SYS_REBOOT_COLD);
-		break;
-	case REMAPPR_SYS_BOOTLOADER:
-		LOG_INF("System behavior: bootloader");
-#if defined(CONFIG_REMAPPR_BOOTLOADER)
-		/* The board's first update route that software can enter (firmware
-		 * update plan, phase 1a); TBL_UPDATE picks another in phase 2. */
-		if (remappr_bootloader_enter(0U) == 0) {
-			break;
-		}
-#endif
-#if defined(CONFIG_RETENTION_BOOT_MODE)
-		(void)bootmode_set(BOOT_MODE_TYPE_BOOTLOADER);
-#endif
-		sys_reboot(SYS_REBOOT_COLD);
-		break;
-	case REMAPPR_SYS_SOFT_OFF:
-		LOG_INF("System behavior: soft-off");
-#if defined(CONFIG_REMAPPR_POWER)
-		/* With its wake inputs armed, where the device can wake from off. */
-		if (remappr_power_svc_off_now() == 0) {
-			break;
-		}
-#endif
-#if defined(CONFIG_POWEROFF)
-		sys_poweroff(); /* does not return */
-#else
-		LOG_WRN("soft-off: CONFIG_POWEROFF disabled — ignoring");
-#endif
-		break;
-	/* §5.2-I device verbs — dispatched here; the platform op is board-specific
-	 * and wired incrementally (the behavior + callback path is complete). */
-	case REMAPPR_SYS_EXT_POWER_TOGGLE:
-#if defined(KB_HAVE_EXT_POWER)
-		kb_ext_power_on = !kb_ext_power_on;
-		(void)gpio_pin_set_dt(&kb_ext_power, kb_ext_power_on ? 1 : 0);
-		LOG_INF("System behavior: ext-power -> %s",
-			kb_ext_power_on ? "on" : "off");
-#else
-		LOG_INF("System behavior: ext-power toggle — no ext_power rail "
-			"in devicetree; no-op");
-#endif
-		break;
-	case REMAPPR_SYS_EXT_POWER_ON:
-	case REMAPPR_SYS_EXT_POWER_OFF:
-		/* Absolute on/off — like the toggle above but the target state is
-		 * fixed by the action, not the previous rail state. */
-#if defined(KB_HAVE_EXT_POWER)
-		kb_ext_power_on = (action == REMAPPR_SYS_EXT_POWER_ON);
-		(void)gpio_pin_set_dt(&kb_ext_power, kb_ext_power_on ? 1 : 0);
-		LOG_INF("System behavior: ext-power -> %s (absolute)",
-			kb_ext_power_on ? "on" : "off");
-#else
-		LOG_INF("System behavior: ext-power on/off — no ext_power rail "
-			"in devicetree; no-op");
-#endif
-		break;
-	case REMAPPR_SYS_CLEAR_STORAGE: {
-#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
-		int rc = remappr_config_store_wipe(remappr_device_config_store());
-
-		LOG_INF("System behavior: clear storage (%s; built-in defaults "
-			"apply on next boot)",
-			rc == REMAPPR_STORE_OK ? "ok" : "io-error");
-#else
-		LOG_INF("System behavior: clear storage — no persistent store; "
-			"no-op");
-#endif
-		break;
-	}
-	case REMAPPR_SYS_DEBUG_TOGGLE:
-		engine_debug_toggle();
-		break;
-	case REMAPPR_SYS_BATTERY_SHOW:
-	case REMAPPR_SYS_UNPAIR:
-	case REMAPPR_SYS_PEER_PAIR:
-	case REMAPPR_SYS_FACTORY_RESET:
-		/* Shared with every node image (device runtime). &unpair (P1)
-		 * forgets the bonded dongle and re-arms for a fresh pair, so the
-		 * node can move to a replacement dongle with no debugger; a
-		 * wired-only node has no radio link. */
-		(void)remappr_device_runtime_system_action((uint8_t)action);
-		break;
-	case REMAPPR_SYS_NKRO_TOGGLE:
-		remappr_hid_set_nkro(!remappr_hid_nkro_enabled());
-		break;
-	case REMAPPR_SYS_SWAP_KEYS:
-		/* Runtime key-position swaps need an app-provided swap table in
-		 * the config blob (not yet emitted by the compiler); surfaced,
-		 * not silently dropped. */
-		LOG_INF("System behavior: swap keys — no swap table in config; "
-			"no-op");
-		break;
-	default:
-		break;
-	}
-}
-
-#if defined(CONFIG_REMAPPR_BLE)
-/* REMAPPR_BH_OUTPUT: host/transport select. The keyboard report fans to every
- * compiled transport in engine_report(), so USB/BLE muxing is mostly a host-
- * pick on the BLE side; the BT_* verbs drive the profile-slot manager. */
-static void engine_output_action(void *user, enum remappr_output_action action,
-				 uint8_t profile)
-{
-	ARG_UNUSED(user);
-
-	switch (action) {
-	case REMAPPR_OUT_BLE:
-		if (profile != REMAPPR_OUTPUT_NO_PROFILE) {
-			(void)remappr_ble_select_profile(profile);
-		}
-		break;
-	case REMAPPR_OUT_BT_NEXT:
-		(void)remappr_ble_next_profile();
-		break;
-	case REMAPPR_OUT_BT_PREV:
-		(void)remappr_ble_prev_profile();
-		break;
-	case REMAPPR_OUT_BT_CLEAR:
-		(void)remappr_ble_clear_profile(
-			profile == REMAPPR_OUTPUT_NO_PROFILE ? 0U : profile);
-		break;
-	case REMAPPR_OUT_USB:
-	case REMAPPR_OUT_TOGGLE:
-	case REMAPPR_OUT_NONE:
-	case REMAPPR_OUT_BT_DISCONNECT:
-	default:
-		/* No explicit USB/BLE output mux yet (both fan in engine_report);
-		 * no host-disconnect API exposed. Surfaced, not silently dropped. */
-		LOG_INF("Output behavior %d (profile %u): unhandled — no-op",
-			(int)action, profile);
-		break;
-	}
-}
-#endif /* CONFIG_REMAPPR_BLE */
-
-#if defined(CONFIG_REMAPPR_RGB_LED)
-#include <remappr/rgb_led.h>
-
-/* Step size for the relative lighting verbs (hue/sat/val/speed nudges). */
-#define RGB_STEP 16U
-
-static uint8_t rgb_add_sat(uint8_t v, uint8_t step)
-{
-	return (v > (uint8_t)(255U - step)) ? 255U : (uint8_t)(v + step);
-}
-
-static uint8_t rgb_sub_sat(uint8_t v, uint8_t step)
-{
-	return (v < step) ? 0U : (uint8_t)(v - step);
-}
-
-/* REMAPPR_BH_LIGHTING: drive the §7 RGB effect state. A per-key static map (when
- * present) takes render priority over effects, so effect verbs may not be
- * visible on a per-key-mapped node — the verb still latches. `target` selects
- * the board's LED zone for that lighting role (see remappr,led-zone); a board
- * declaring no zones drives its whole strip from every target. */
-static void engine_lighting_action(void *user,
-				   const struct remappr_lighting_event *ev)
-{
-	struct remappr_rgb_sync s;
-
-	ARG_UNUSED(user);
-
-	if (!remappr_rgb_led_current_target(ev->target, &s)) {
-		s = (struct remappr_rgb_sync){ .effect = REMAPPR_RGB_SOLID,
-					       .hue = 0U, .sat = 255U,
-					       .val = 128U, .speed = 2U };
-	}
-
-	switch (ev->action) {
-	case REMAPPR_LIGHT_OFF:
-		s.effect = REMAPPR_RGB_OFF;
-		break;
-	case REMAPPR_LIGHT_ON:
-		if (s.effect == REMAPPR_RGB_OFF) {
-			s.effect = REMAPPR_RGB_SOLID;
-		}
-		break;
-	case REMAPPR_LIGHT_TOGGLE:
-		s.effect = (s.effect == REMAPPR_RGB_OFF) ? REMAPPR_RGB_SOLID
-							 : REMAPPR_RGB_OFF;
-		break;
-	case REMAPPR_LIGHT_BRI_UP:
-		s.val = rgb_add_sat(s.val, RGB_STEP);
-		break;
-	case REMAPPR_LIGHT_BRI_DOWN:
-		s.val = rgb_sub_sat(s.val, RGB_STEP);
-		break;
-	case REMAPPR_LIGHT_HUE_UP:
-		s.hue = (uint8_t)(s.hue + RGB_STEP); /* hue wraps the circle */
-		break;
-	case REMAPPR_LIGHT_HUE_DOWN:
-		s.hue = (uint8_t)(s.hue - RGB_STEP);
-		break;
-	case REMAPPR_LIGHT_SAT_UP:
-		s.sat = rgb_add_sat(s.sat, RGB_STEP);
-		break;
-	case REMAPPR_LIGHT_SAT_DOWN:
-		s.sat = rgb_sub_sat(s.sat, RGB_STEP);
-		break;
-	case REMAPPR_LIGHT_SPEED_UP:
-		s.speed = rgb_add_sat(s.speed, RGB_STEP);
-		break;
-	case REMAPPR_LIGHT_SPEED_DOWN:
-		s.speed = rgb_sub_sat(s.speed, RGB_STEP);
-		break;
-	case REMAPPR_LIGHT_EFFECT_NEXT:
-		s.effect = (uint8_t)((s.effect + 1U) % REMAPPR_RGB_EFFECT_COUNT);
-		break;
-	case REMAPPR_LIGHT_EFFECT_PREV:
-		s.effect = (s.effect == 0U)
-				   ? (uint8_t)(REMAPPR_RGB_EFFECT_COUNT - 1U)
-				   : (uint8_t)(s.effect - 1U);
-		break;
-	case REMAPPR_LIGHT_CYCLE:
-		s.effect = REMAPPR_RGB_CYCLE;
-		break;
-	case REMAPPR_LIGHT_COLOR:
-		/* canonical hue 0..360, sat/val 0..100 -> 0..255 */
-		s.effect = REMAPPR_RGB_SOLID;
-		s.hue = (uint8_t)(((uint32_t)ev->hue * 255U) / 360U);
-		s.sat = (uint8_t)(((uint32_t)ev->sat * 255U) / 100U);
-		s.val = (uint8_t)(((uint32_t)ev->val * 255U) / 100U);
-		break;
-	case REMAPPR_LIGHT_SET:
-		s.val = (uint8_t)(((uint32_t)ev->val * 255U) / 100U);
-		break;
-	default:
-		break;
-	}
-
-	LOG_INF("Lighting sink: target=%u action=%u -> effect=%u hue=%u sat=%u val=%u",
-		ev->target, ev->action, s.effect, s.hue, s.sat, s.val);
-
-	/* Routed per target: on a board that declares `remappr,led-zone` nodes the
-	 * action lands on that role's slice of the strip; on a board that declares
-	 * none, every target is the whole strip (the pre-zone behavior). A target
-	 * with no zone on THIS board reports -ENODEV and is dropped rather than
-	 * lighting another role's LEDs. */
-	int rc = remappr_rgb_led_set_target(ev->target, &s);
-
-	if (rc == -ENODEV) {
-		LOG_DBG("No LED zone for lighting target %u on this board",
-			ev->target);
-	}
-}
-#endif /* CONFIG_REMAPPR_RGB_LED */
 
 #if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 /* Register the §44.3 action sinks against the engine. Call after engine init.
@@ -446,7 +110,7 @@ static void engine_mouse_action(void *user, enum remappr_mouse_op op, uint8_t co
 
 void engine_register_sinks(void)
 {
-	remappr_engine_set_system_cb(&engine, engine_system_action, NULL);
+	remappr_engine_set_system_cb(&engine, node_system_action, NULL);
 	remappr_engine_set_unicode_cb(&engine, engine_unicode_action, NULL);
 	remappr_engine_set_autocorrect_cb(&engine, engine_autocorrect_action, NULL);
 	remappr_engine_set_consumer_cb(&engine, engine_consumer_action, NULL);
@@ -454,10 +118,10 @@ void engine_register_sinks(void)
 	remappr_engine_set_mouse_cb(&engine, engine_mouse_action, NULL);
 #endif
 #if defined(CONFIG_REMAPPR_BLE)
-	remappr_engine_set_output_cb(&engine, engine_output_action, NULL);
+	remappr_engine_set_output_cb(&engine, node_output_action, NULL);
 #endif
 #if defined(CONFIG_REMAPPR_RGB_LED)
-	remappr_engine_set_lighting_cb(&engine, engine_lighting_action, NULL);
+	remappr_engine_set_lighting_cb(&engine, node_lighting_action, NULL);
 #endif
 }
 #endif /* !CONFIG_REMAPPR_PERSONALITY_ADAPTER */
@@ -493,44 +157,12 @@ void kb_register_sysctrl_sink(void)
 	remappr_engine_set_sysctrl_cb(&engine, engine_sysctrl_action, NULL);
 }
 
-/* REMAPPR_BH_PERIPHERAL (§5.2-J; audit 2026-11 E #34): HAPTIC fires the haptic
- * service, the verb's code is the effect (enum remappr_haptic_effect) at full
- * intensity and the effect's own length, cluster-wide like HAPTIC_PULSE. Every
- * other kind has no driver, and the store gate refuses a config that binds one
- * (remappr_config_check_peripherals), so none reaches here from a stored config.
- *
- * Registered on BOTH sink paths, like the system-control sink: the personality
+/* Registered on BOTH sink paths, like the system-control sink: the personality
  * adapter has no peripheral action kind, so on an adapter build the behavior
- * had no sink at all. */
-static void engine_peripheral_action(void *user, enum remappr_peripheral_kind kind,
-				     uint16_t code)
-{
-	ARG_UNUSED(user);
-#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
-	if (kind == REMAPPR_PERIPH_HAPTIC) {
-		struct remappr_haptic_trigger t;
-		int err = remappr_haptic_from_key(code, &t);
-
-		err = (err != 0) ? err : remappr_haptic_fire(&t);
-
-		if (err != 0) {
-			LOG_WRN("Haptic effect %u not fired (%d)", (unsigned int)code, err);
-		}
-		return;
-	}
-#endif
-	LOG_WRN("Peripheral kind %u has no driver on this build; ignored",
-		(unsigned int)kind);
-}
-
+ * would have no sink at all. */
 void kb_register_peripheral_sink(void)
 {
-	remappr_engine_set_peripheral_cb(&engine, engine_peripheral_action, NULL);
-}
-
-uint32_t kb_peripheral_kinds(void)
-{
-	return IS_ENABLED(CONFIG_REMAPPR_HAPTIC_SVC) ? BIT(REMAPPR_PERIPH_HAPTIC) : 0U;
+	remappr_engine_set_peripheral_cb(&engine, node_peripheral_action, NULL);
 }
 
 /*
@@ -814,32 +446,8 @@ void adapter_route(void *user,
 		kb_pointer_action(desc->u.pointer.op, desc->u.pointer.code,
 				  desc->pressed, desc->u.pointer.magnitude);
 		break;
-	case REMAPPR_ACT_SYSTEM:
-		if (desc->pressed) {
-			engine_system_action(
-				NULL,
-				(enum remappr_system_action)desc->u.system.action);
-		}
-		break;
-#if defined(CONFIG_REMAPPR_BLE)
-	case REMAPPR_ACT_OUTPUT:
-		if (desc->pressed) {
-			engine_output_action(
-				NULL,
-				(enum remappr_output_action)desc->u.output.action,
-				desc->u.output.profile);
-		}
-		break;
-#endif
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	case REMAPPR_ACT_LIGHTING:
-		if (desc->pressed) {
-			engine_lighting_action(NULL, &desc->u.lighting);
-		}
-		break;
-#endif
-	default:
-		LOG_DBG("adapter: unrouted descriptor kind %u", desc->kind);
+	default: /* system, output, lighting: on press */
+		(void)node_local_route(0U, desc);
 		break;
 	}
 }

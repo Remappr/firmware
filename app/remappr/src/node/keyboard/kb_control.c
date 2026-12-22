@@ -33,6 +33,7 @@
 #include <remappr/table_limits.h>
 #include <remappr/device_config.h> /* the control core and the store */
 #include "node_safe_mode.h" /* §19 rebind presence */
+#include "node_sinks.h" /* NODE_PERIPHERAL_KINDS */
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h> /* relay-only control: poll + reply over the 2.4 GHz link (§6) */
 #endif
@@ -203,7 +204,7 @@ static int control_table_limits(void *user, uint16_t start, uint8_t *buf, size_t
 static int control_op_support(void *user, uint16_t start, uint8_t *buf, size_t cap)
 {
 	ARG_UNUSED(user);
-	return remappr_op_support_page(kb_peripheral_kinds(), start, buf, cap);
+	return remappr_op_support_page(NODE_PERIPHERAL_KINDS, start, buf, cap);
 }
 
 static const struct remappr_control_keymap_ops control_keymap_ops = {

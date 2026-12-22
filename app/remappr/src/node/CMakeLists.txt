@@ -4,7 +4,10 @@
 target_sources(app PRIVATE main.c)
 target_include_directories(app PRIVATE .)
 # Only with a HID path (the native_sim boot-log build has nothing to bring up).
-target_sources_ifdef(CONFIG_REMAPPR_BOOT_SEQUENCE app PRIVATE node_bringup.c)
+if(CONFIG_REMAPPR_BOOT_SEQUENCE)
+	target_sources(app PRIVATE node_bringup.c node_sinks.c)
+	target_sources_ifdef(CONFIG_REMAPPR_RGB_LED app PRIVATE node_lighting.c)
+endif()
 target_sources_ifdef(CONFIG_REMAPPR_SAFE_MODE_SVC app PRIVATE node_safe_mode.c)
 
 add_subdirectory_ifdef(CONFIG_REMAPPR_NODE_KEYBOARD keyboard)

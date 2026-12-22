@@ -74,7 +74,7 @@ CONFIG_REMAPPR_REPORT_RATE         ^remappr_report_rate_
 CONFIG_REMAPPR_UI_INPUT_SVC        ^remappr_ui_input_svc_              # source
 
 # UI and power
-CONFIG_REMAPPR_RGB_LED             ^remappr_rgb_
+CONFIG_REMAPPR_RGB_LED             ^(remappr_rgb|node_lighting)_
 CONFIG_REMAPPR_HAPTIC_SVC          ^remappr_haptic_
 CONFIG_REMAPPR_OLED                ^remappr_oled_
 CONFIG_REMAPPR_SCREEN              ^remappr_screen_

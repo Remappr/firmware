@@ -18,6 +18,7 @@
 #include <zephyr/logging/log.h>
 
 #include "kb_internal.h"
+#include "node_sinks.h" /* what the actions can do */
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
 
@@ -221,9 +222,8 @@ enum remappr_personality kb_adapter_personality =
 static const struct remappr_action_caps kb_action_caps = {
 	.functions = (REMAPPR_FUNCTION_BITS & ~REMAPPR_FN_KBD) |
 		     (IS_ENABLED(CONFIG_REMAPPR_NODE_BUS) ? REMAPPR_FN_POINTER : 0U),
-	.services = (IS_ENABLED(CONFIG_REMAPPR_BLE) ? BIT(REMAPPR_ACT_OUTPUT) : 0U) |
-		    (IS_ENABLED(CONFIG_REMAPPR_RGB_LED) ? BIT(REMAPPR_ACT_LIGHTING) : 0U),
-	.verbs = BIT_MASK(REMAPPR_SYS_ACTION_LAST + 1), /* engine_system_action(): all */
+	.services = NODE_ACTION_SERVICES,
+	.verbs = BIT_MASK(REMAPPR_SYS_ACTION_LAST + 1), /* a key is never native: all */
 };
 #endif
 

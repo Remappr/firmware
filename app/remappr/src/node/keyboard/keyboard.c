@@ -49,13 +49,6 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #include <remappr/personality_adapter.h>
 #endif
 
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-/* Recovery verdict, set by the boot path's pipelines phase (§G): read by
- * load_stored_config() to load the compiled-in safe blob instead of the suspect
- * stored config. */
-bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + kb_rgb */
-#endif
-
 #include <zephyr/input/input.h>
 #include <zephyr/input/input_hid.h>
 #include <zephyr/usb/class/hid.h>
@@ -67,6 +60,9 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + kb_rgb 
 #include <remappr/keymap_parse.h>         /* pure parser: layout/actions/composites */
 
 #include "node_bringup.h"
+#if defined(CONFIG_REMAPPR_RGB_LED)
+#include "node_lighting.h"
+#endif
 #include "node_safe_mode.h"
 #include "kb_internal.h"                  /* keymap[], code_to_position, DT geometry macros */
 
@@ -74,9 +70,6 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + kb_rgb 
 
 #include <remappr/behavior.h>
 #include <remappr/board_caps.h> /* kb_caps_bits(): boot caps + control map */
-#if defined(CONFIG_REMAPPR_RGB_LED)
-#include <remappr/rgb_led.h> /* run-loop active-layer follow + kb_rgb_boot_seed effect */
-#endif
 #if defined(CONFIG_REMAPPR_HID_STATE)
 #include <remappr/hid_state.h> /* §5.4 downstream host-state: boot-init + layer source */
 #if defined(CONFIG_REMAPPR_NODE_BUS)
@@ -466,20 +459,10 @@ static void kb_step(void)
 	kb_screen_follow(); /* a page may show the active layer */
 #endif
 
-#if defined(CONFIG_REMAPPR_BEHAVIOR) && defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH) && \
-defined(CONFIG_REMAPPR_RGB_LED)
-	/* Follow the engine's active layer so per-key colors track layer
-	 * changes (momentary holds, app SET_BASE_LAYER, etc.). The per-key
-	 * map lives in the stored config, so only with the flash store
-	 * (kb_rgb.c, kb_internal.h). */
-	{
-		uint8_t al = remappr_engine_active_layer(&engine);
-
-		if (al != rgb_last_layer) {
-			rgb_last_layer = al;
-			remappr_rgb_led_set_layer(al);
-		}
-	}
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	/* Per-key colors track layer changes (momentary holds, app
+	 * SET_BASE_LAYER, etc.). */
+	node_lighting_follow(remappr_engine_active_layer(&engine));
 #endif
 
 #if defined(CONFIG_REMAPPR_HID_STATE)
@@ -577,10 +560,6 @@ static void kb_start_transports(void)
 	control_setup();
 #endif
 
-	/* Bring the board's switched peripheral rail up before anything that may
-	 * sit behind it (no-op where the board declares no ext_power node). */
-	extpower_init();
-
 	int err = node_usb_start();
 
 	if (err) {
@@ -618,37 +597,19 @@ static void kb_start_transports(void)
 }
 
 #if defined(CONFIG_REMAPPR_RGB_LED)
-/* Apply the per-key map from the stored config and seed a visible boot effect.
- * The module manager started the LED service (the render loop); without it
- * (a personality that does not ask for RGB) this only latches state. Must run
- * after the engine is up (reads the active layer) and after the config store is
- * open (read by rgb_apply_from_store). Shared by both entry points. */
-static void kb_rgb_boot_seed(void)
+/* The module manager started the LED service (the render loop); without it
+ * (a personality that does not ask for RGB) this only latches state. After the
+ * engine is up (it reads the active layer). */
+static void kb_rgb_boot(void)
 {
-#if defined(CONFIG_REMAPPR_BEHAVIOR) && defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
-	/* The per-key map comes from the stored config; without the flash store
-	 * there is none and the strip runs effects only. */
-	rgb_apply_from_store();
-	rgb_last_layer = remappr_engine_active_layer(&engine);
-	remappr_rgb_led_set_layer(rgb_last_layer);
+	node_lighting_follow(remappr_engine_active_layer(&engine));
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+	static struct remappr_rgb colors[KB_CFG_CELLS_CAP];
+
+	node_lighting_boot(colors, ARRAY_SIZE(colors));
+#else
+	node_lighting_boot(NULL, 0U); /* no config, no per-key colors */
 #endif
-
-	/* Seed a default effect so the strip is visibly alive on boot even with
-	 * no pushed config. A per-key map (when present) takes render priority,
-	 * so this only shows on a fresh / config-less node. Skipped when a state is
-	 * already latched (a cluster RGB_SYNC that arrived once the node bus came
-	 * up), which must not be overridden and re-flooded by this default. */
-	if (!remappr_rgb_led_current(NULL)) {
-		const struct remappr_rgb_sync boot_fx = {
-			.effect = REMAPPR_RGB_RAINBOW,
-			.hue = 0U,
-			.sat = 255U,
-			.val = 24U, /* dim default — 14 WS2812 at full are bright/draw a lot */
-			.speed = 2U, /* ~5 s per full hue cycle (phase = dt*(speed+1)>>6) */
-		};
-
-		(void)remappr_rgb_led_set(&boot_fx);
-	}
 }
 #endif
 
@@ -688,12 +649,6 @@ static const struct remappr_capabilities *kb_boot_caps(void)
 
 static int kb_boot_pipelines(const struct remappr_role_output *role)
 {
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	/* The boot path resolved RECOVERY iff the safe-mode counter tripped (or a
-	 * forced request latched); record it before engine_setup() so the engine
-	 * loads the safe blob. */
-	kb_safe_mode = node_recovery();
-#endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	/* Label the output adapter with the personality the boot path resolved
 	 * (RECOVERY in a recovery boot), so its action gate matches the keymap. */
@@ -713,8 +668,8 @@ static int kb_boot_transports(const struct remappr_role_output *role)
 	kb_start_transports();
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	/* The boot path already started the modules (rgb_led's core among them);
-	 * this adds the app-specific per-key map + boot effect. */
-	kb_rgb_boot_seed();
+	 * this adds the config's lights, else the boot effect. */
+	kb_rgb_boot();
 #endif
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
 	kb_input_start();
