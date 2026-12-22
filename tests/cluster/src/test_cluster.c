@@ -457,5 +457,10 @@ ZTEST(cluster, test_side_parts_once_per_boot)
 	zassert_equal(remappr_part_at(1)->dev, on);
 	zassert_is_null(remappr_part_at(2));
 	zassert_equal(remappr_part_index_of(off), -ENOENT);
+	/* An encoder's index is this rank: below the count of the parts there are,
+	 * which a node's devicetree count (node_counts.h) bounds. */
+	zassert_equal(remappr_part_class_rank(off, REMAPPR_SENSOR_CLASS_ANALOG), -ENOENT);
+	zassert_equal(remappr_part_class_rank(on, REMAPPR_SENSOR_CLASS_ANALOG), 1);
+	zassert_equal(remappr_part_class_count(REMAPPR_SENSOR_CLASS_ANALOG), 2);
 }
 #endif

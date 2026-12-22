@@ -58,10 +58,12 @@ choice INPUT_MODE
 endchoice
 
 # Where an input event may go on this node (node_input.h). A node builds only the
-# routes that something on it takes.
+# routes that something on it takes. Without an engine to bind them, a mouse's
+# encoders are wheels on the pointer route and a joystick's do nothing.
 config REMAPPR_NODE_INPUT_ENCODER
 	bool
 	default y if REMAPPR_NODE_KEYBOARD && REMAPPR_QDEC_ADAPTER
+	default y if REMAPPR_NODE_ENGINE && REMAPPR_CONFIG_BLOB_ENCODERS && REMAPPR_QDEC_ADAPTER
 
 config REMAPPR_NODE_INPUT_SLIDER
 	bool

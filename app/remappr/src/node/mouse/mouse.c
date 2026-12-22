@@ -42,6 +42,9 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include <remappr/hid_mouse.h>
 #include <remappr/mouse.h>
 #include <remappr/report_rate.h>
+#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
+#include <remappr/slider.h>
+#endif
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/host_link.h> /* single-active-transport arbiter (N7) */
 #include <remappr/node_election.h> /* REMAPPR_XPORT_BLE, the BLE sink's priority */
@@ -93,6 +96,15 @@ static uint8_t seen_map[REMAPPR_MOUSE_BUTTONS];
 /* Owners holding each reported button: a native press, a direct action, the
  * engine (behavior-editing plan §1 button contract 4). */
 static uint8_t held[REMAPPR_MOUSE_BUTTONS];
+
+/* An encoder or slider step is a whole tap at once, so a &mouse button it presses
+ * is up again before the loop would report it down. */
+#if defined(CONFIG_REMAPPR_NODE_ENGINE) &&                                                         \
+	(defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS) ||                                           \
+	 defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS))
+#define TAPS 1
+static uint8_t sent_buttons; /* as the last report had them */
+#endif
 
 /* One owner's edge on reported button @p idx; the report follows the count. */
 static void hold_button(uint8_t idx, bool pressed)
@@ -174,20 +186,29 @@ static uint32_t pace_wait_us(uint32_t now)
 #endif
 }
 
-static void flush(void)
+static void send(uint32_t now)
 {
 	struct remappr_radio_mouse report;
+
+	held_back = false;
+	if (remappr_mouse_snapshot(&acc, &report)) {
+		last_sent_us = now;
+#if defined(TAPS)
+		sent_buttons = report.buttons;
+#endif
+		submit_report(&report);
+	}
+}
+
+static void flush(void)
+{
 	uint32_t now = now_us();
 
 	if (pace_wait_us(now) != 0U) {
 		held_back = true;
 		return;
 	}
-	held_back = false;
-	if (remappr_mouse_snapshot(&acc, &report)) {
-		last_sent_us = now;
-		submit_report(&report);
-	}
+	send(now);
 }
 
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
@@ -304,6 +325,17 @@ static void engine_mouse(void *user, enum remappr_mouse_op op, uint8_t code, boo
 {
 	ARG_UNUSED(user);
 	if (op == REMAPPR_MOUSE_KEY) {
+#if defined(TAPS)
+		/* The button's last edge is still unreported: it goes first, at any
+		 * report rate.
+		 * shortcut: more clicks in one pass than the USB queue holds
+		 * (REMAPPR_HID_REPORT_QUEUE_DEPTH) lose some, and the host-link pays an
+		 * owed release with the next report; pace them if a bench shows it. */
+		if (code < REMAPPR_MOUSE_BUTTONS &&
+		    (held[code] != 0U) != ((sent_buttons & BIT(code)) != 0U)) {
+			send(now_us());
+		}
+#endif
 		hold_button(code, pressed);
 	} else if (pressed) {
 		LOG_WRN("Pointer op %d on a mouse button: not supported here", (int)op);
@@ -327,6 +359,30 @@ void node_input_key(uint16_t physical, bool pressed, uint32_t time_us)
 #endif
 	native_edge(physical, pressed);
 }
+
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+/* What no binding takes scrolls (node_input_motion()). The end of the encoder's
+ * input report sends what either did. */
+bool node_input_encoder(uint8_t index, int32_t dir)
+{
+	return node_engine_encoder(index, dir);
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
+#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
+static enum remappr_slider_result slider_bind(const struct remappr_slider_move *mv,
+					      struct remappr_slider_level *level)
+{
+	const enum remappr_slider_result r = node_engine_slider(mv, level);
+
+	flush(); /* a step may have clicked */
+	return r;
+}
+#else
+#define slider_bind NULL /* its devicetree function only */
+#endif
+#endif
 
 /* End of an input report: transform its deltas, accumulate, send. */
 void node_input_sync(void)
@@ -494,6 +550,9 @@ static void step(void)
 	if (node_input_run(loop_wait_us(), CONFIG_REMAPPR_MOUSE_EVENT_QUEUE_DEPTH)) {
 		flush(); /* a release the full queue could not take */
 	}
+#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
+	remappr_slider_poll(slider_bind);
+#endif
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	if (node_engine_poll()) {
 		flush(); /* a decision or macro step that fell due */

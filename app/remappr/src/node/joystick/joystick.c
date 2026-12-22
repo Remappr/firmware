@@ -42,6 +42,9 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #include <remappr/function.h>
 #include <remappr/hid_gamepad.h>
 #include <remappr/joystick.h>
+#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
+#include <remappr/slider.h>
+#endif
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/host_link.h> /* single-active-transport arbiter */
 #endif
@@ -224,6 +227,29 @@ void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
 	native_edge(pos, pressed);
 }
 
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+/* An encoder does what the config binds, else nothing. */
+bool node_input_encoder(uint8_t index, int32_t dir)
+{
+	(void)node_engine_encoder(index, dir);
+	dirty = true;
+	return true;
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
+#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
+static enum remappr_slider_result slider_bind(const struct remappr_slider_move *mv,
+					      struct remappr_slider_level *level)
+{
+	dirty = true;
+	return node_engine_slider(mv, level);
+}
+#else
+#define slider_bind NULL /* its devicetree function only */
+#endif
+#endif
+
 /* ---- the report ------------------------------------------------------------- */
 
 /* With the arbiter, the report rides the one active link (USB, else the
@@ -387,6 +413,9 @@ static const struct remappr_boot_ops boot_ops = {
 static void step(void)
 {
 	wait_events();
+#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
+	remappr_slider_poll(slider_bind);
+#endif
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	if (node_engine_poll()) {
 		dirty = true; /* a decision or macro step that fell due */

@@ -1174,16 +1174,16 @@ static void eng_encoder_fire(struct remappr_engine *e,
 	eng_one_shot_release(e, pos);
 }
 
-void remappr_engine_encoder(struct remappr_engine *e, uint8_t encoder_index,
+bool remappr_engine_encoder(struct remappr_engine *e, uint8_t encoder_index,
 			    enum remappr_encoder_dir dir)
 {
 	if (e == NULL || e->km == NULL || e->km->encoders == NULL) {
-		return;
+		return false;
 	}
 	/* Borrow slot pos_cap-1 as the encoder-tap position; unavailable only
 	 * if the matrix already claims every tracked slot. */
 	if (e->km->num_positions >= e->pos_cap) {
-		return;
+		return false;
 	}
 
 	uint8_t active = active_layer_now(e);
@@ -1206,7 +1206,7 @@ void remappr_engine_encoder(struct remappr_engine *e, uint8_t encoder_index,
 		}
 	}
 	if (match == NULL) {
-		return;
+		return false;
 	}
 
 	const struct remappr_behavior *out;
@@ -1222,13 +1222,14 @@ void remappr_engine_encoder(struct remappr_engine *e, uint8_t encoder_index,
 		out = &match->press;
 		break;
 	default:
-		return;
+		return false;
 	}
 	if (out->type == REMAPPR_BH_NONE) {
-		return; /* that direction / press is unbound */
+		return true; /* that direction / press is unbound */
 	}
 
 	eng_encoder_fire(e, out);
+	return true;
 }
 
 /* The binding for @p slider on layer @p active: the exact layer wins, else

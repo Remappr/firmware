@@ -204,8 +204,8 @@ static void kb_encoder(uint8_t at, int32_t dir)
 #endif
 }
 
-/* One of THIS node's encoders. */
-void node_input_encoder(uint8_t index, int32_t dir)
+/* One of THIS node's encoders. A keyboard has no wheel to fall back to. */
+bool node_input_encoder(uint8_t index, int32_t dir)
 {
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	struct remappr_cluster_side_range own;
@@ -231,6 +231,7 @@ void node_input_encoder(uint8_t index, int32_t dir)
 #else
 	kb_encoder(index, dir);
 #endif
+	return true;
 }
 
 #if defined(CONFIG_REMAPPR_NODE_BUS)

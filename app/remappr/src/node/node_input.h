@@ -5,7 +5,8 @@
  * An event is routed by the device it came from:
  *
  *   key matrix, direct button, encoder push   a position
- *   encoder turn (gpio-qdec)                  that encoder's binding
+ *   encoder turn (gpio-qdec)                  that encoder's binding, else the
+ *                                             pointer stream: it is a wheel
  *   slider (remappr,slider)                   the slider service
  *   motion sensor, wheel                      the pointer stream
  *   analog axis (analog-axis)                 the axis stream
@@ -13,7 +14,9 @@
  * Only encoders, sliders and analog axes need to be told apart by device; the
  * devicetree lists them. A key is a position on any device. A relative event
  * of any other device is pointer motion, so a new sensor driver needs no entry.
- * On a node without encoder bindings an encoder is a wheel.
+ * An encoder's steps are offered to the function one by one. With a pointer
+ * stream the event stays whole in the queue, as any wheel's, and the steps the
+ * function leaves are motion on the axis the encoder reports.
  *
  * Fallback: an event with no device (the input shell, a test) or from a device
  * the table does not name goes by its type: a key to its position, relative
@@ -40,7 +43,7 @@
 
 enum node_input_route {
 	NODE_INPUT_POSITION, /* code: the position */
-	NODE_INPUT_ENCODER,  /* code: the encoder; value: enum remappr_encoder_dir */
+	NODE_INPUT_ENCODER,  /* code: the INPUT_REL_* it reports; value: its steps */
 	NODE_INPUT_SLIDER,   /* never queued: its service keeps the newest position */
 	NODE_INPUT_POINTER,  /* code: INPUT_REL_* */
 	NODE_INPUT_AXIS,     /* code: INPUT_ABS_* */
@@ -52,7 +55,7 @@ struct node_input_event {
 	uint16_t code;
 	uint8_t route : 7; /* enum node_input_route */
 	uint8_t sync : 1;  /* ends an input report */
-	uint8_t source;    /* NODE_INPUT_AXIS: its row in the source table */
+	uint8_t source;    /* NODE_INPUT_ENCODER, _AXIS: its row in the source table */
 #if defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 	/* When the key moved (µs, now_us() domain), so the engine times it by that
 	 * and not by when the loop got to it. 0 = unstamped: the arrival time. */
@@ -90,8 +93,9 @@ int node_input_position(uint16_t code);
 /** Position @p pos went down or up at @p time_us (0 = now). */
 void node_input_key(uint16_t pos, bool pressed, uint32_t time_us);
 
-/** Encoder @p index turned one detent (@p dir: enum remappr_encoder_dir). */
-void node_input_encoder(uint8_t index, int32_t dir);
+/** Encoder @p index turned one detent (@p dir: enum remappr_encoder_dir).
+ *  @return false to leave it to the pointer stream, on a node that has one. */
+bool node_input_encoder(uint8_t index, int32_t dir);
 
 /** Relative motion, and the end of an input report. */
 void node_input_motion(uint16_t code, int32_t value);

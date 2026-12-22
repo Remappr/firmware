@@ -31,3 +31,14 @@ tests:
     extra_dtc_overlay_files: [app.overlay, joystick.overlay]
     extra_configs:
       - CONFIG_REMAPPR_NODE_JOYSTICK=y
+  # Encoders and a slider: left alone, bound, or bound on one layer.
+  remappr.node_safe_mode.inputs.mouse:
+    extra_conf_files: [inputs.conf]
+    extra_dtc_overlay_files: [app.overlay, strip.overlay, inputs.overlay]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_MOUSE=y
+  remappr.node_safe_mode.inputs.joystick:
+    extra_conf_files: [inputs.conf]
+    extra_dtc_overlay_files: [app.overlay, strip.overlay, joystick.overlay, inputs.overlay]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_JOYSTICK=y

@@ -8,11 +8,16 @@
 #ifndef REMAPPR_NODE_COUNTS_H_
 #define REMAPPR_NODE_COUNTS_H_
 
+#include <zephyr/devicetree.h>
+
 #include <remappr/mouse.h>
 
 #define NODE_POSITIONS REMAPPR_MOUSE_BUTTONS
-/* An encoder on a mouse is its wheel, and no mouse reads a slider. */
-#define NODE_ENCODERS 0
-#define NODE_SLIDERS  0
+/* Every encoder and slider of the devicetree. Where a same-image split has some on
+ * one side only (remappr,side-parts), a side may run fewer: an input's index is its
+ * rank among the parts there are, so it never passes these, and a config fits
+ * either side. */
+#define NODE_ENCODERS DT_NUM_INST_STATUS_OKAY(gpio_qdec)
+#define NODE_SLIDERS  DT_NUM_INST_STATUS_OKAY(remappr_slider)
 
 #endif /* REMAPPR_NODE_COUNTS_H_ */

@@ -76,8 +76,11 @@ void node_engine_edge(uint16_t pos, bool pressed, uint32_t time_us);
 
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
 /** Encoder @p index turned one detent (@p dir: enum remappr_encoder_dir): its
- *  TBL_ENCODER binding on the active layer runs as one tap. */
-void node_engine_encoder(uint8_t index, int32_t dir);
+ *  TBL_ENCODER binding on the active layer runs as one tap. An entry owns its
+ *  encoder on its layer, so a direction it leaves empty does nothing.
+ *  @return false when the encoder's native control is to run (a mouse's wheel):
+ *  no keymap, no entry for this layer, or &pass in this direction. */
+bool node_engine_encoder(uint8_t index, int32_t dir);
 #endif
 
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)

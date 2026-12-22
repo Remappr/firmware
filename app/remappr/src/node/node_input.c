@@ -75,32 +75,11 @@ static void put_key(const struct input_event *evt)
 	(void)remappr_device_runtime_input_put(&node_input, &ev, pos, evt->value != 0);
 }
 
-#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
-/* One event per detent. The encoder is its rank among the ENCODER parts, not
- * its place in the table: a part of the other side has none. */
-static void put_encoder(const struct input_event *evt)
-{
-	const int index = remappr_part_class_rank(evt->dev, REMAPPR_SENSOR_CLASS_ENCODER);
-	const struct node_input_event ev = {
-		.route = NODE_INPUT_ENCODER,
-		.code = (uint16_t)index,
-		.value = (evt->value >= 0) ? REMAPPR_ENCODER_DIR_CW : REMAPPR_ENCODER_DIR_CCW,
-	};
-
-	if (index < 0) {
-		return;
-	}
-	for (int32_t left = (evt->value >= 0) ? evt->value : -evt->value; left > 0; left--) {
-		if (!remappr_device_runtime_input_put(&node_input, &ev, -1, false)) {
-			return; /* a detent carries no held state: dropped */
-		}
-	}
-}
-#endif
-
-#if defined(CONFIG_REMAPPR_NODE_INPUT_POINTER) || defined(CONFIG_REMAPPR_NODE_INPUT_AXIS)
-/* A dropped sample is merely lost, or replaced by the next one. */
-static void put_sample(const struct input_event *evt, enum node_input_route route, uint8_t source)
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER) || defined(CONFIG_REMAPPR_NODE_INPUT_POINTER) ||    \
+	defined(CONFIG_REMAPPR_NODE_INPUT_AXIS)
+/* A dropped sample is merely lost, or replaced by the next one. A detent
+ * carries no held state either. */
+static bool put_sample(const struct input_event *evt, enum node_input_route route, uint8_t source)
 {
 	const struct node_input_event ev = {
 		.route = route,
@@ -110,7 +89,27 @@ static void put_sample(const struct input_event *evt, enum node_input_route rout
 		.sync = evt->sync,
 	};
 
-	(void)remappr_device_runtime_input_put(&node_input, &ev, -1, false);
+	return remappr_device_runtime_input_put(&node_input, &ev, -1, false);
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+/* Where it may scroll, whole, as any wheel's event: its steps make one report.
+ * Elsewhere one event per detent, so that a pass of the loop sees each. */
+static void put_encoder(const struct input_event *evt, uint8_t source)
+{
+#if defined(CONFIG_REMAPPR_NODE_INPUT_POINTER)
+	(void)put_sample(evt, NODE_INPUT_ENCODER, source);
+#else
+	struct input_event detent = *evt;
+
+	detent.value = (evt->value >= 0) ? 1 : -1;
+	for (int32_t left = evt->value; left != 0; left -= detent.value) {
+		if (!put_sample(&detent, NODE_INPUT_ENCODER, source)) {
+			return;
+		}
+	}
+#endif
 }
 #endif
 
@@ -131,7 +130,7 @@ static void input_cb(struct input_event *evt, void *user_data)
 		switch (sources[i].route) {
 #if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
 		case NODE_INPUT_ENCODER:
-			put_encoder(evt);
+			put_encoder(evt, (uint8_t)i);
 			break;
 #endif
 #if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
@@ -141,7 +140,7 @@ static void input_cb(struct input_event *evt, void *user_data)
 #endif
 #if defined(CONFIG_REMAPPR_NODE_INPUT_AXIS)
 		case NODE_INPUT_AXIS:
-			put_sample(evt, NODE_INPUT_AXIS, (uint8_t)i);
+			(void)put_sample(evt, NODE_INPUT_AXIS, (uint8_t)i);
 			break;
 #endif
 		default:
@@ -152,12 +151,36 @@ static void input_cb(struct input_event *evt, void *user_data)
 #endif
 #if defined(CONFIG_REMAPPR_NODE_INPUT_POINTER)
 	if (evt->type == INPUT_EV_REL) {
-		put_sample(evt, NODE_INPUT_POINTER, 0U);
+		(void)put_sample(evt, NODE_INPUT_POINTER, 0U);
 	}
 #endif
 }
 
 INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
+
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+/* The encoder is its rank among the ENCODER parts, not its place in the table:
+ * a part of the other side has none. */
+static void deliver_encoder(const struct node_input_event *ev)
+{
+	const int index =
+		remappr_part_class_rank(sources[ev->source].dev, REMAPPR_SENSOR_CLASS_ENCODER);
+	const int32_t step = (ev->value >= 0) ? 1 : -1;
+	const int32_t dir = (step > 0) ? REMAPPR_ENCODER_DIR_CW : REMAPPR_ENCODER_DIR_CCW;
+
+	for (int32_t left = ev->value; left != 0; left -= step) {
+		const bool taken = index >= 0 && node_input_encoder((uint8_t)index, dir);
+
+#if defined(CONFIG_REMAPPR_NODE_INPUT_POINTER)
+		if (!taken) {
+			node_input_motion(ev->code, step);
+		}
+#else
+		ARG_UNUSED(taken);
+#endif
+	}
+}
+#endif
 
 static void deliver(const struct node_input_event *ev)
 {
@@ -171,7 +194,7 @@ static void deliver(const struct node_input_event *ev)
 		break;
 #if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
 	case NODE_INPUT_ENCODER:
-		node_input_encoder((uint8_t)ev->code, ev->value);
+		deliver_encoder(ev);
 		break;
 #endif
 #if defined(CONFIG_REMAPPR_NODE_INPUT_POINTER)

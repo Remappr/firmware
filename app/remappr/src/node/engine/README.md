@@ -41,12 +41,17 @@ size the keymap, the engine state and the binding pools (one entry per encoder
 or slider and layer, plus an any-layer one), so they are also the limits a config
 is checked against.
 
-- A node that routes encoders sets `CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS` and calls
-  `node_engine_encoder()` per detent. One that reads sliders sets
-  `CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS` and calls
-  `remappr_slider_poll(node_engine_slider)` each loop pass. Without the option the
-  code is not built and a config that binds one is refused.
-- No mouse or joystick does either yet: an encoder on a mouse is its wheel.
+- A mouse or joystick with a `gpio-qdec` in its devicetree has
+  `CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS` and calls `node_engine_encoder()` per
+  detent. One with a `remappr,slider` has `CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS` and
+  hands `node_engine_slider()` to `remappr_slider_poll()` each loop pass. Without
+  the hardware the code is not built and a config that binds one is refused.
+- Every encoder can be bound, a mouse's wheels too. An entry (`TBL_ENCODER`) owns
+  its encoder on its layer: a direction it leaves empty does nothing, and `&pass`
+  in a direction runs the native control. Where no entry applies (no keymap, none
+  for the active layer, recovery) the native control runs: a mouse scrolls on the
+  encoder's axis, a joystick does nothing.
+- A slider no entry names keeps its devicetree `function`, with no keymap too.
 - A push that binds an encoder or slider but has no keymap is refused, since the
   engine is idle without one.
 
