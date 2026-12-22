@@ -28,7 +28,24 @@ LOG_MODULE_REGISTER(remappr_node_engine, LOG_LEVEL_INF);
 #define NE_LAYERS CONFIG_REMAPPR_NODE_ENGINE_LAYERS
 #define NE_CELLS  (NE_LAYERS * NODE_POSITIONS)
 
-BUILD_ASSERT(NODE_POSITIONS <= REMAPPR_BEHAVIOR_POSITIONS_MAX,
+/* One binding per encoder or slider and layer, plus an any-layer one. */
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
+#define NE_ENCODER_BINDINGS (NODE_ENCODERS * (NE_LAYERS + 1))
+#else
+#define NE_ENCODER_BINDINGS 0
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
+#define NE_SLIDER_BINDINGS (NODE_SLIDERS * (NE_LAYERS + 1))
+#else
+#define NE_SLIDER_BINDINGS 0
+#endif
+BUILD_ASSERT(NE_ENCODER_BINDINGS <= UINT8_MAX && NE_SLIDER_BINDINGS <= UINT8_MAX,
+	     "encoder/slider binding pools are counted in a u8");
+
+/* A detent or slider step taps the slot past the keymap. */
+#define NE_ENGINE_POSITIONS                                                                        \
+	(NODE_POSITIONS + ((NE_ENCODER_BINDINGS + NE_SLIDER_BINDINGS) > 0 ? 1 : 0))
+BUILD_ASSERT(NE_ENGINE_POSITIONS <= REMAPPR_BEHAVIOR_POSITIONS_MAX,
 	     "the node has more buttons than CONFIG_REMAPPR_BEHAVIOR_POSITIONS_MAX");
 
 /* Validation uses only capacities. Apply owns the one set of backing arrays. */
@@ -58,6 +75,12 @@ struct ne_set {
 	struct remappr_leader_seq leaders[CONFIG_REMAPPR_NODE_ENGINE_CFG_LEADERS];
 	uint8_t leader_usages[CONFIG_REMAPPR_NODE_ENGINE_CFG_LEADER_USAGES];
 #endif
+#if NE_ENCODER_BINDINGS > 0
+	struct remappr_encoder encoders[NE_ENCODER_BINDINGS];
+#endif
+#if NE_SLIDER_BINDINGS > 0
+	struct remappr_slider_binding sliders[NE_SLIDER_BINDINGS];
+#endif
 };
 
 static struct ne_set storage;
@@ -69,7 +92,7 @@ static bool active;   /* a config keymap is loaded */
 static const struct remappr_keymap idle_km = {.num_layers = 1, .default_tapping_term_ms = 200};
 
 static struct remappr_engine eng;
-static struct remappr_pos_state eng_pos[NODE_POSITIONS];
+static struct remappr_pos_state eng_pos[NE_ENGINE_POSITIONS];
 static struct node_engine_desc node;
 
 static uint32_t now_us(void)
@@ -111,6 +134,12 @@ static void pools_bind(void)
 		.leaders = s->leaders, .leaders_cap = ARRAY_SIZE(s->leaders),
 		.leader_usages = s->leader_usages,
 		.leader_usages_cap = ARRAY_SIZE(s->leader_usages),
+#endif
+#if NE_ENCODER_BINDINGS > 0
+		.encoders = s->encoders, .encoders_cap = ARRAY_SIZE(s->encoders),
+#endif
+#if NE_SLIDER_BINDINGS > 0
+		.sliders = s->sliders, .sliders_cap = ARRAY_SIZE(s->sliders),
 #endif
 	};
 }
@@ -228,6 +257,14 @@ int node_engine_check(const uint8_t *blob, size_t len,
 	}
 	int rc = remappr_config_check_input_keymap(blob, len, &pools, &bounds);
 
+	/* Without the decoder, the keymap check refused any binding. */
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
+	rc = (rc != REMAPPR_CONFIG_OK) ? rc
+				       : remappr_config_encoders_check(blob, len, NODE_ENCODERS);
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
+	rc = (rc != REMAPPR_CONFIG_OK) ? rc : remappr_config_sliders_check(blob, len, NODE_SLIDERS);
+#endif
 	return (rc != REMAPPR_CONFIG_OK)
 		       ? rc
 		       : remappr_config_check_peripherals(blob, len, NODE_PERIPHERAL_KINDS);
@@ -237,6 +274,11 @@ int node_engine_check_push(const uint8_t *blob, size_t len)
 {
 	int rc = remappr_config_check_families(blob, len);
 
+	/* With no keymap the engine is idle: such a binding would do nothing. */
+	if (rc == REMAPPR_CONFIG_OK && !has_keymap(blob, len)) {
+		rc = remappr_config_encoders_check(blob, len, 0U);
+		rc = (rc != REMAPPR_CONFIG_OK) ? rc : remappr_config_sliders_check(blob, len, 0U);
+	}
 	/* A verb this node does not do is refused, not a dead button. */
 	if (rc == REMAPPR_CONFIG_OK && REMAPPR_BH_BUILT_SYSTEM) {
 		rc = remappr_config_check_verbs(blob, len, REMAPPR_BH_SYSTEM, NODE_SYSTEM_VERBS);
@@ -294,6 +336,25 @@ void node_engine_edge(uint16_t pos, bool pressed, uint32_t time_us)
 	(void)remappr_engine_post(&eng, &ev);
 	remappr_engine_pump(&eng, ev.time_us);
 }
+
+/* The binding is the active layer's, so a hold that fell due before the turn
+ * or the move counts first. */
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
+void node_engine_encoder(uint8_t index, int32_t dir)
+{
+	remappr_engine_pump(&eng, now_us());
+	remappr_engine_encoder(&eng, index, (enum remappr_encoder_dir)dir);
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
+enum remappr_slider_result node_engine_slider(const struct remappr_slider_move *mv,
+					      struct remappr_slider_level *level)
+{
+	remappr_engine_pump(&eng, now_us());
+	return remappr_engine_slider(&eng, mv, level);
+}
+#endif
 
 #if defined(NODE_ENGINE_HAS_CONSUMER)
 void node_engine_consumer(uint16_t pos, uint16_t usage)

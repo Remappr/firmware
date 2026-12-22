@@ -128,6 +128,15 @@ config REMAPPR_NODE_ENGINE_CFG_LEADER_USAGES
 	default 16
 	range 1 1024
 
+# Encoder and slider bindings only on a node that feeds them to the engine
+# (NODE_ENCODERS and NODE_SLIDERS, node_counts.h). No mouse or joystick does yet:
+# the decoders are not linked and a config that binds one is refused.
+config REMAPPR_CONFIG_BLOB_ENCODERS
+	default n
+
+config REMAPPR_CONFIG_BLOB_SLIDERS
+	default n
+
 # Keyboard keys, media keys and system control reach a host only through a
 # route this image builds: the USB keyboard interface (a hid_kbd node), BLE, the
 # 2.4 GHz dongle link, or the cluster coordinator. Never from the Kconfig
