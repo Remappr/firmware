@@ -1,0 +1,75 @@
+      0  leds 800000 800000 800000 800000
+      0  # tap
+      0  > key 6 down
+     50  > key 6 up
+     55  keys mods 00 : g
+     55  keys mods 00
+    400  # hold alone
+    400  > key 6 down
+    600  keys mods 02
+    650  > key 6 up
+    655  keys mods 00
+    950  # hold, then a key
+    950  > key 6 down
+   1150  keys mods 02
+   1200  > key 15 down
+   1200  keys mods 02 : p
+   1220  > key 15 up
+   1225  keys mods 02
+   1240  > key 6 up
+   1245  keys mods 00
+   1540  # a key inside, before the term
+   1540  > key 6 down
+   1580  > key 15 down
+   1600  > key 15 up
+   1605  keys mods 02
+   1605  keys mods 02 : p
+   1605  keys mods 02
+   1620  > key 6 up
+   1625  keys mods 00
+   1920  # a roll, before the term
+   1920  > key 6 down
+   1960  > key 15 down
+   1980  > key 6 up
+   1985  keys mods 00 : g
+   1985  keys mods 00
+   1985  keys mods 00 : p
+   2000  > key 15 up
+   2005  keys mods 00
+   2300  # a key inside, held past the term
+   2300  > key 6 down
+   2340  > key 15 down
+   2500  keys mods 02
+   2500  keys mods 02 : p
+   2540  > key 15 up
+   2545  keys mods 02
+   2560  > key 6 up
+   2565  keys mods 00
+   2860  # a key that was down before
+   2860  > key 15 down
+   2860  keys mods 00 : p
+   2890  > key 6 down
+   2930  > key 15 up
+   2950  > key 6 up
+   2955  keys mods 00 : g p
+   2955  keys mods 00 : p
+   2955  keys mods 00
+   3250  # tap, then hold at once
+   3250  > key 6 down
+   3290  > key 6 up
+   3295  keys mods 00 : g
+   3295  keys mods 00
+   3330  > key 6 down
+   3330  keys mods 00 : g
+   3630  > key 6 up
+   3635  keys mods 00
+   3930  # the same past the quick-tap time
+   3930  > key 6 down
+   3970  > key 6 up
+   3975  keys mods 00 : g
+   3975  keys mods 00
+   4160  > key 6 down
+   4360  keys mods 02
+   4460  > key 6 up
+   4465  keys mods 00
+   5460  end

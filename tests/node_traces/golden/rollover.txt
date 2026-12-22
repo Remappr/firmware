@@ -1,0 +1,99 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 0 down
+      0  keys mods 00 : a
+      3  > key 1 down
+      3  keys mods 00 : a b
+      6  > key 2 down
+      6  keys mods 00 : a b c
+      9  > key 3 down
+      9  keys mods 00 : a b c d
+     12  > key 4 down
+     12  keys mods 00 : a b c d e
+     15  > key 5 down
+     15  keys mods 00 : a b c d e f
+     18  > key 6 down
+     18  keys mods 00 : a b c d e f g
+     21  > key 7 down
+     21  keys mods 00 : a b c d e f g h
+     24  > key 8 down
+     24  keys mods 00 : a b c d e f g h i
+     27  > key 9 down
+     27  keys mods 00 : a b c d e f g h i j
+     30  > key 10 down
+     30  keys mods 00 : a b c d e f g h i j k
+     33  > key 11 down
+     33  keys mods 00 : a b c d e f g h i j k l
+    136  > key 0 up
+    139  > key 2 up
+    141  keys mods 00 : b c d e f g h i j k l
+    142  > key 4 up
+    144  keys mods 00 : b d e f g h i j k l
+    145  > key 6 up
+    147  keys mods 00 : b d f g h i j k l
+    148  > key 8 up
+    150  keys mods 00 : b d f h i j k l
+    151  > key 10 up
+    153  keys mods 00 : b d f h j k l
+    154  > key 1 up
+    154  > key 3 up
+    154  > key 5 up
+    154  > key 7 up
+    154  > key 9 up
+    154  > key 11 up
+    156  keys mods 00 : b d f h j l
+    159  keys mods 00 : d f h j l
+    159  keys mods 00 : f h j l
+    159  keys mods 00 : h j l
+    159  keys mods 00 : j l
+    159  keys mods 00 : l
+    159  keys mods 00
+    204  # twelve keys in one instant
+    204  > key 0 down
+    204  > key 1 down
+    204  > key 2 down
+    204  > key 3 down
+    204  > key 4 down
+    204  > key 5 down
+    204  > key 6 down
+    204  > key 7 down
+    204  > key 8 down
+    204  > key 9 down
+    204  > key 10 down
+    204  > key 11 down
+    204  keys mods 00 : a
+    204  keys mods 00 : a b
+    204  keys mods 00 : a b c
+    204  keys mods 00 : a b c d
+    204  keys mods 00 : a b c d e
+    204  keys mods 00 : a b c d e f
+    204  keys mods 00 : a b c d e f g
+    204  keys mods 00 : a b c d e f g h
+    204  keys mods 00 : a b c d e f g h i
+    204  keys mods 00 : a b c d e f g h i j
+    204  keys mods 00 : a b c d e f g h i j k
+    204  keys mods 00 : a b c d e f g h i j k l
+    254  > key 0 up
+    254  > key 1 up
+    254  > key 2 up
+    254  > key 3 up
+    254  > key 4 up
+    254  > key 5 up
+    254  > key 6 up
+    254  > key 7 up
+    254  > key 8 up
+    254  > key 9 up
+    254  > key 10 up
+    254  > key 11 up
+    259  keys mods 00 : b c d e f g h i j k l
+    259  keys mods 00 : c d e f g h i j k l
+    259  keys mods 00 : d e f g h i j k l
+    259  keys mods 00 : e f g h i j k l
+    259  keys mods 00 : f g h i j k l
+    259  keys mods 00 : g h i j k l
+    259  keys mods 00 : h i j k l
+    259  keys mods 00 : i j k l
+    259  keys mods 00 : j k l
+    259  keys mods 00 : k l
+    259  keys mods 00 : l
+    259  keys mods 00
+   1254  end

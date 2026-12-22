@@ -1,0 +1,103 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 0 down
+      0  keys mods 00 : x
+     10  keys mods 00
+     20  keys mods 00 : y
+     20  > key 0 up
+     30  keys mods 00
+     40  keys mods 00 : z
+     50  keys mods 00
+    340  # the key held on past the end
+    340  > key 0 down
+    340  keys mods 00 : x
+    350  keys mods 00
+    360  keys mods 00 : y
+    370  keys mods 00
+    380  keys mods 00 : z
+    390  keys mods 00
+    640  > key 0 up
+    740  > key 1 down
+    740  keys mods 01
+    750  keys mods 01 : x
+    760  keys mods 01
+    760  > key 1 up
+    770  keys mods 00
+    880  keys mods 00 : y
+    890  keys mods 00
+    900  keys mods 00 : y
+    910  keys mods 00
+   1180  # a hold inside, released early and late
+   1180  > key 2 down
+   1180  keys mods 00 : w
+   1190  keys mods 00 : w x
+   1190  > key 2 up
+   1200  keys mods 00 : w
+   1210  keys mods 00 : w y
+   1220  keys mods 00 : w
+   1230  keys mods 00 : w z
+   1240  keys mods 00 : w
+   1250  keys mods 00
+   1260  keys mods 00 : x28
+   1270  keys mods 00
+   1500  > key 2 down
+   1500  keys mods 00 : w
+   1510  keys mods 00 : w x
+   1520  keys mods 00 : w
+   1530  keys mods 00 : w y
+   1540  keys mods 00 : w
+   1550  keys mods 00 : w z
+   1560  keys mods 00 : w
+   1900  > key 2 up
+   1905  keys mods 00
+   1915  keys mods 00 : x28
+   1925  keys mods 00
+   2200  # nested
+   2200  > key 3 down
+   2200  keys mods 01
+   2210  keys mods 01 : x
+   2220  keys mods 01
+   2220  > key 3 up
+   2230  keys mods 00
+   2340  keys mods 00 : y
+   2350  keys mods 00
+   2360  keys mods 00 : y
+   2370  keys mods 00
+   2380  keys mods 00 : x
+   2390  keys mods 00
+   2400  keys mods 00 : y
+   2410  keys mods 00
+   2420  keys mods 00 : z
+   2430  keys mods 00
+   2440  keys mods 00 : x2c
+   2450  keys mods 00
+   2840  # typing and a second macro while one plays
+   2840  > key 1 down
+   2840  keys mods 01
+   2850  keys mods 01 : x
+   2860  keys mods 01
+   2870  keys mods 00
+   2870  > key 8 down
+   2870  keys mods 00 : i
+   2890  > key 8 up
+   2895  keys mods 00
+   2910  > key 0 down
+   2930  > key 0 up
+   2950  > key 1 up
+   2980  keys mods 00 : y
+   2990  keys mods 00
+   3000  keys mods 00 : y
+   3010  keys mods 00
+   3450  # with Shift held
+   3450  > key 7 down
+   3450  keys mods 02
+   3470  > key 0 down
+   3470  keys mods 02 : x
+   3480  keys mods 02
+   3490  keys mods 02 : y
+   3490  > key 0 up
+   3500  keys mods 02
+   3510  keys mods 02 : z
+   3520  keys mods 02
+   3710  > key 7 up
+   3715  keys mods 00
+   4710  end

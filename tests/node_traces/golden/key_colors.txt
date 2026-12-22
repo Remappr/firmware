@@ -1,0 +1,27 @@
+      0  leds 280000 320000 3c0000 460000
+      0  > key 0 down
+      0  leds 002800 003200 003c00 004600
+    100  > key 0 up
+    105  leds 280000 320000 3c0000 460000
+    200  > key 1 down
+    200  leds 002800 003200 003c00 004600
+    250  > key 1 up
+    300  > key 8 down
+    300  keys mods 00 : i
+    350  > key 8 up
+    355  keys mods 00
+    400  > key 1 down
+    400  leds 280000 320000 3c0000 460000
+    450  > key 1 up
+    500  # a layer that comes and goes in one instant
+    500  > key 0 down
+    500  > key 0 up
+    500  leds 002800 003200 003c00 004600
+    505  leds 280000 320000 3c0000 460000
+    600  # the app's base layer
+    600  # times from here round up to 100 ms: the LEDs follow it at the loop's next pass, up to 50 ms later
+    600  > set base layer 1
+    700  leds 002800 003200 003c00 004600
+    800  > set base layer 0
+    900  leds 280000 320000 3c0000 460000
+   1900  end

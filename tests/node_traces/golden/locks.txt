@@ -1,0 +1,70 @@
+      0  leds 800000 800000 800000 800000
+      0  # a key and a modifier locked down, then up
+      0  > key 0 down
+      0  keys mods 00 : w
+     20  > key 0 up
+     40  > key 8 down
+     40  keys mods 00 : i w
+     60  > key 8 up
+     65  keys mods 00 : w
+     80  > key 1 down
+     80  keys mods 02 : w
+    100  > key 1 up
+    120  > key 8 down
+    120  keys mods 02 : i w
+    140  > key 8 up
+    145  keys mods 02 : w
+    160  > key 0 down
+    160  keys mods 02
+    180  > key 0 up
+    200  > key 1 down
+    200  keys mods 00
+    220  > key 1 up
+    240  > key 8 down
+    240  keys mods 00 : i
+    260  > key 8 up
+    265  keys mods 00
+    280  # GUI blocked, then not
+    280  > key 3 down
+    280  keys mods 08
+    300  > key 3 up
+    305  keys mods 00
+    320  > key 2 down
+    340  > key 2 up
+    360  > key 3 down
+    380  > key 3 up
+    400  > key 2 down
+    420  > key 2 up
+    440  > key 3 down
+    440  keys mods 08
+    460  > key 3 up
+    465  keys mods 00
+    480  # a chord on one key, and a roll out of it
+    480  > key 6 down
+    480  keys mods 03 : c
+    500  > key 6 up
+    505  keys mods 00
+    520  > key 6 down
+    520  keys mods 03 : c
+    540  > key 8 down
+    540  keys mods 03 : c i
+    560  > key 6 up
+    565  keys mods 00 : i
+    580  > key 8 up
+    585  keys mods 00
+    600  # all input locked, and unlocked, with a key held
+    600  > key 8 down
+    600  keys mods 00 : i
+    620  > key 4 down
+    640  > key 4 up
+    660  > key 9 down
+    680  > key 9 up
+    700  > key 8 up
+    705  keys mods 00
+    720  > key 5 down
+    740  > key 5 up
+    760  > key 9 down
+    760  keys mods 00 : j
+    780  > key 9 up
+    785  keys mods 00
+   1800  end

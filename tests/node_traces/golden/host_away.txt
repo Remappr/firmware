@@ -1,0 +1,21 @@
+      0  leds 800000 800000 800000 800000
+      0  # times from here round up to 100 ms: the retry is found by the loop's 50 ms poll
+      0  > key 0 down
+      0  keys mods 00 : a
+    200  > host gone
+    200  > key 0 up
+    500  > host back
+    600  keys mods 00
+   2000  # a whole tap is lost, not sent late
+   2000  > host gone
+   2000  > key 1 down
+   2000  > key 1 up
+   2400  > host back
+   3900  # a key still held shows up when it is back
+   3900  > host gone
+   3900  > key 2 down
+   4200  > host back
+   4500  keys mods 00 : c
+   5700  > key 2 up
+   5700  keys mods 00
+   6700  end

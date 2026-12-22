@@ -1,0 +1,63 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 0 down
+     30  > key 0 up
+    150  keys mods 00 : 1
+    150  keys mods 00
+    360  > key 0 down
+    390  > key 0 up
+    420  > key 0 down
+    450  > key 0 up
+    570  keys mods 00 : 2
+    570  keys mods 00
+    780  > key 0 down
+    810  > key 0 up
+    840  > key 0 down
+    870  > key 0 up
+    900  > key 0 down
+    930  > key 0 up
+   1050  keys mods 00 : 3
+   1050  keys mods 00
+   1260  > key 0 down
+   1290  > key 0 up
+   1320  > key 0 down
+   1350  > key 0 up
+   1380  > key 0 down
+   1410  > key 0 up
+   1440  > key 0 down
+   1470  > key 0 up
+   1590  keys mods 00 : 3
+   1590  keys mods 00
+   1800  # the last tap held
+   1800  > key 0 down
+   1830  > key 0 up
+   1860  > key 0 down
+   2010  keys mods 00 : 2
+   2010  keys mods 00
+   2260  > key 0 up
+   2560  # another key ends it at once
+   2560  > key 0 down
+   2590  > key 0 up
+   2620  > key 8 down
+   2620  keys mods 00 : 1
+   2620  keys mods 00
+   2620  keys mods 00 : i
+   2650  > key 8 up
+   2655  keys mods 00
+   2980  # a modifier, then a layer
+   2980  > key 1 down
+   3180  keys mods 02
+   3180  keys mods 00
+   3280  > key 8 down
+   3280  keys mods 00 : i
+   3300  > key 8 up
+   3305  keys mods 00
+   3320  > key 1 up
+   3620  > key 1 down
+   3650  > key 1 up
+   3680  > key 1 down
+   3710  > key 1 up
+   4040  > key 8 down
+   4040  keys mods 00 : 1
+   4060  > key 8 up
+   4065  keys mods 00
+   5080  end

@@ -1,0 +1,51 @@
+      0  > push a config
+   1450  keys mods 00
+   1450  keys mods 00
+   2000  > config answered 0
+   2000  # a tap-hold key held as a modifier
+   2000  > key 0 down
+   2200  keys mods 02
+   2250  > push a config
+   3700  keys mods 00
+   3700  keys mods 00
+   3700  keys mods 00
+   5000  > config answered 0
+   5000  > key 0 up
+   5050  > push a config
+   6600  keys mods 00
+   6600  keys mods 00
+   8000  > config answered 0
+   8000  # a macro that waits for its key
+   8000  > key 2 down
+   8000  keys mods 00 : w
+   8010  keys mods 00 : w x
+   8020  keys mods 00 : w
+   8030  keys mods 00 : w y
+   8040  keys mods 00 : w
+   8050  keys mods 00 : w z
+   8060  keys mods 00 : w
+   8300  > push a config
+   9750  keys mods 00
+   9750  keys mods 00
+   9750  keys mods 00
+  11000  > config answered 0
+  11000  > key 2 up
+  11050  > key 2 down
+  11050  keys mods 00 : 3
+  11070  > key 2 up
+  11075  keys mods 00
+  11090  # an app base layer does not outlive a push
+  11090  > set base layer 1
+  11141  > key 0 down
+  11141  keys mods 00 : 6
+  11161  > key 0 up
+  11166  keys mods 00
+  11181  > push a config
+  12631  keys mods 00
+  12631  keys mods 00
+  14000  > config answered 0
+  14000  > key 0 down
+  14000  keys mods 00 : 1
+  14020  > key 0 up
+  14025  keys mods 00
+  15040  end

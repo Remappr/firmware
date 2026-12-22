@@ -1,0 +1,106 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 0 down
+      0  view kind 0 input 0 down
+      0  keys mods 00 : a
+     30  > key 0 up
+     30  view kind 0 input 0 up
+     35  keys mods 00
+     60  > key 16 down
+     60  view kind 0 input 16 down
+     60  keys mods 00 : q
+     90  > key 16 up
+     90  view kind 0 input 16 up
+     95  keys mods 00
+    120  # a roll
+    120  > key 1 down
+    120  view kind 0 input 1 down
+    120  keys mods 00 : b
+    140  > key 2 down
+    140  view kind 0 input 2 down
+    140  keys mods 00 : b c
+    160  > key 1 up
+    160  view kind 0 input 1 up
+    165  keys mods 00 : c
+    180  > key 2 up
+    180  view kind 0 input 2 up
+    185  keys mods 00
+    230  # modifiers, alone and with keys
+    230  > key 12 down
+    230  view kind 0 input 12 down
+    230  keys mods 02
+    260  > key 12 up
+    260  view kind 0 input 12 up
+    265  keys mods 00
+    290  > key 12 down
+    290  view kind 0 input 12 down
+    290  keys mods 02
+    310  > key 13 down
+    310  view kind 0 input 13 down
+    310  keys mods 03
+    330  > key 0 down
+    330  view kind 0 input 0 down
+    330  keys mods 03 : a
+    350  > key 0 up
+    350  view kind 0 input 0 up
+    355  keys mods 03
+    370  > key 12 up
+    370  view kind 0 input 12 up
+    375  keys mods 01
+    390  > key 15 down
+    390  view kind 0 input 15 down
+    390  keys mods 01 : x2c
+    410  > key 15 up
+    410  view kind 0 input 15 up
+    415  keys mods 01
+    430  > key 13 up
+    430  view kind 0 input 13 up
+    435  keys mods 00
+    480  # a chord in one instant, down and up
+    480  > key 3 down
+    480  > key 4 down
+    480  > key 14 down
+    480  view kind 0 input 3 down
+    480  view kind 0 input 4 down
+    480  view kind 0 input 14 down
+    480  keys mods 00 : d
+    480  keys mods 00 : d e
+    480  keys mods 40 : d e
+    510  > key 4 up
+    510  > key 14 up
+    510  > key 3 up
+    510  view kind 0 input 4 up
+    510  view kind 0 input 14 up
+    510  view kind 0 input 3 up
+    515  keys mods 40 : e
+    515  keys mods 40
+    515  keys mods 00
+    560  # a bounce: up and down again within the release debounce
+    560  > key 5 down
+    560  view kind 0 input 5 down
+    560  keys mods 00 : f
+    580  > key 5 up
+    580  view kind 0 input 5 up
+    582  > key 5 down
+    582  view kind 0 input 5 down
+    602  > key 5 up
+    602  view kind 0 input 5 up
+    607  keys mods 00
+    652  # the shortest tap
+    652  > key 6 down
+    652  view kind 0 input 6 down
+    652  keys mods 00 : g
+    653  > key 6 up
+    653  view kind 0 input 6 up
+    658  keys mods 00
+    703  # down twice, up twice
+    703  > key 7 down
+    703  view kind 0 input 7 down
+    703  keys mods 00 : h
+    713  > key 7 down
+    713  view kind 0 input 7 down
+    723  > key 7 up
+    723  view kind 0 input 7 up
+    728  keys mods 00
+    743  > key 7 up
+    743  view kind 0 input 7 up
+   1743  end

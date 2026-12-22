@@ -1,0 +1,103 @@
+      0  leds 800000 800000 800000 800000
+      0  # two keys in time, in either order, and too late
+      0  > key 0 down
+     10  > key 1 down
+     10  keys mods 00 : 1
+     90  > key 0 up
+     95  keys mods 00
+    110  > key 1 up
+    210  > key 1 down
+    220  > key 0 down
+    220  keys mods 00 : 1
+    300  > key 1 up
+    305  keys mods 00
+    320  > key 0 up
+    420  > key 0 down
+    420  > key 1 down
+    420  keys mods 00 : 1
+    500  > key 0 up
+    505  keys mods 00
+    520  > key 1 up
+    620  > key 0 down
+    670  keys mods 00 : a
+    680  > key 1 down
+    730  keys mods 00 : a b
+    760  > key 0 up
+    765  keys mods 00 : b
+    780  > key 1 up
+    785  keys mods 00
+    880  # three keys
+    880  > key 0 down
+    890  > key 1 down
+    890  keys mods 00 : 1
+    900  > key 2 down
+    950  keys mods 00 : c 1
+    980  > key 2 up
+    980  > key 1 up
+    985  keys mods 00 : c
+    985  keys mods 00
+    990  > key 0 up
+   1090  # one key alone: tapped, held
+   1090  > key 0 down
+   1110  > key 0 up
+   1115  keys mods 00 : a
+   1115  keys mods 00
+   1230  > key 0 down
+   1280  keys mods 00 : a
+   1330  > key 0 up
+   1335  keys mods 00
+   1430  # another key breaks it
+   1430  > key 0 down
+   1440  > key 7 down
+   1440  keys mods 00 : a
+   1440  keys mods 00 : a h
+   1520  > key 0 up
+   1525  keys mods 00 : h
+   1540  > key 7 up
+   1545  keys mods 00
+   1640  # only on layer 1
+   1640  > key 3 down
+   1640  keys mods 00 : d
+   1650  > key 4 down
+   1680  keys mods 00 : d e
+   1730  > key 3 up
+   1735  keys mods 00 : e
+   1750  > key 4 up
+   1755  keys mods 00
+   1850  > key 8 down
+   1870  > key 3 down
+   1880  > key 4 down
+   1880  keys mods 00 : 3
+   1960  > key 3 up
+   1965  keys mods 00
+   1980  > key 4 up
+   2080  > key 8 up
+   2100  # a combo that is a layer
+   2100  > key 4 down
+   2110  > key 5 down
+   2130  > key 12 down
+   2130  keys mods 00 : 4
+   2150  > key 12 up
+   2155  keys mods 00
+   2170  > key 4 up
+   2190  > key 12 down
+   2190  keys mods 00 : m
+   2210  > key 12 up
+   2215  keys mods 00
+   2230  > key 5 up
+   2330  # a combo with a tap-hold key
+   2330  > key 9 down
+   2340  > key 10 down
+   2340  keys mods 01 : z
+   2420  > key 9 up
+   2425  keys mods 00
+   2440  > key 10 up
+   2540  > key 9 down
+   2550  > key 11 down
+   2630  > key 9 up
+   2635  keys mods 00 : j
+   2635  keys mods 00
+   2635  keys mods 00 : l
+   2650  > key 11 up
+   2655  keys mods 00
+   3750  end

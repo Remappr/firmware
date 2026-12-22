@@ -1,0 +1,45 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 0 down
+     20  > key 8 down
+     20  keys mods 00 : 1
+     30  > key 8 up
+     35  keys mods 00
+     40  > key 1 down
+     60  > key 8 down
+     60  keys mods 00 : 3
+     70  > key 8 up
+     75  keys mods 00
+     80  > key 8 down
+     80  keys mods 00 : 3
+    100  > key 0 up
+    120  > key 8 up
+    125  keys mods 00
+    140  > key 8 down
+    140  keys mods 00 : 2
+    150  > key 8 up
+    155  keys mods 00
+    160  > key 1 up
+    180  > key 8 down
+    180  keys mods 00 : i
+    190  > key 8 up
+    195  keys mods 00
+    200  # one of the two by a toggle
+    200  > key 2 down
+    220  > key 2 up
+    240  > key 1 down
+    260  > key 8 down
+    260  keys mods 00 : 3
+    270  > key 8 up
+    275  keys mods 00
+    280  > key 2 down
+    300  > key 2 up
+    320  > key 8 down
+    320  keys mods 00 : 2
+    330  > key 8 up
+    335  keys mods 00
+    340  > key 1 up
+    360  > key 8 down
+    360  keys mods 00 : i
+    370  > key 8 up
+    375  keys mods 00
+   1380  end
