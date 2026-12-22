@@ -95,7 +95,7 @@ bool remappr_peer_bond_is_member(void);
 
 /** What an esb-peer port's radio role is decided from. @c hub_first is set
  *  while this half pairs as the hub, or holds the hub side of the bond and has
- *  not linked since boot. */
+ *  not linked, or not held an election, since boot. */
 struct remappr_peer_esb_state {
 	bool coordinator; /* the port faces members (the node is the main) */
 	bool member;      /* the bond names this half as the member */

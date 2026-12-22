@@ -253,6 +253,54 @@ ZTEST(election, test_higher_epoch_beacon_demotes_main)
 	zassert_equal(remappr_election_epoch(&e), b.epoch, "adopt newer epoch");
 }
 
+/* Two halves that each elected themselves in the same epoch while apart (a radio
+ * peer link was down) must end with one main once they hear each other. */
+ZTEST(election, test_two_mains_in_one_epoch_settle)
+{
+	const uint8_t uid_a[] = {0x04};
+	const uint8_t uid_b[] = {0x05};
+	struct remappr_election_config cfg[2] = {
+		cfg_make(score(REMAPPR_XPORT_USB, 0, true, uid_a, 1), 5),
+		cfg_make(score(REMAPPR_XPORT_NONE, 0, true, uid_b, 1), 9),
+	};
+	struct remappr_election e[2];
+
+	for (int i = 0; i < 2; i++) {
+		cfg[i].demotion_delay_ms = 1000;
+		remappr_election_init(&e[i], &cfg[i]);
+		remappr_election_start(&e[i], 0);
+		zassert_true(remappr_election_tick(&e[i], 100) & REMAPPR_ELECT_ACT_BECOME_MAIN);
+	}
+	zassert_equal(remappr_election_epoch(&e[0]), remappr_election_epoch(&e[1]));
+
+	for (uint32_t t = 150; t <= 1300; t += 50) {
+		for (int i = 0; i < 2; i++) {
+			(void)remappr_election_tick(&e[i], t);
+			if (remappr_election_state_get(&e[i]) != REMAPPR_ELECT_MAIN) {
+				continue; /* only a main beacons */
+			}
+			const struct remappr_beacon b = {
+				.epoch = remappr_election_epoch(&e[i]),
+				.root = cfg[i].my_node_id,
+			};
+
+			if (remappr_election_rx_beacon(&e[1 - i], &b, t) &
+			    REMAPPR_ELECT_ACT_BROADCAST_OFFER) {
+				const struct remappr_election_offer o = {
+					.epoch = remappr_election_epoch(&e[1 - i]),
+					.score = cfg[1 - i].self,
+				};
+
+				(void)remappr_election_rx_offer(&e[i], &o, t);
+			}
+		}
+	}
+	zassert_equal(remappr_election_state_get(&e[0]), REMAPPR_ELECT_MAIN,
+		      "the half with the host link leads");
+	zassert_equal(remappr_election_state_get(&e[1]), REMAPPR_ELECT_FOLLOWER,
+		      "the other one follows");
+}
+
 ZTEST(election, test_heartbeat_loss_triggers_failover)
 {
 	const uint8_t uid[] = {0x07};
