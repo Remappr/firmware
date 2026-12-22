@@ -143,12 +143,6 @@ uint32_t kb_caps_bits(void)
 	return REMAPPR_CAP_BUTTONS | REMAPPR_CAP_MATRIX | remappr_caps_runtime();
 }
 
-#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-/* The input pump thread lives in kb_input.c; the boot-time service init below
- * (kb_input_start) calls the shared UI input service directly. */
-#include <remappr/ui_input_svc.h>
-#endif
-
 /* The slider service's binding hook (slider part design §4b): a slider move
  * resolved by the config's TBL_SLIDER for the layer active NOW, so the engine
  * first settles every key queued ahead of it (as for an encoder detent). A
@@ -613,15 +607,6 @@ static void kb_rgb_boot(void)
 }
 #endif
 
-#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-/* Phase E svc mode: purge the shared input ingress. The input pump thread is
- * already live (K_THREAD_DEFINE). Shared by both entry points; idempotent. */
-static void kb_input_start(void)
-{
-	(void)remappr_ui_input_svc_init();
-}
-#endif
-
 #if !defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
 #error "the keyboard boots through remappr_boot_run() (CONFIG_REMAPPR_BOOT_SEQUENCE)"
 #endif
@@ -670,9 +655,6 @@ static int kb_boot_transports(const struct remappr_role_output *role)
 	/* The boot path already started the modules (rgb_led's core among them);
 	 * this adds the config's lights, else the boot effect. */
 	kb_rgb_boot();
-#endif
-#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-	kb_input_start();
 #endif
 	return 0;
 }

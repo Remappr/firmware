@@ -370,57 +370,6 @@ static void follow_settings(void)
 	flush();
 }
 
-#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-
-/* ---- Phase E: shared UI input service (opt-in) --------------------------
- *
- * The shared subsys/remappr/ui/input ingress owns the INPUT_CALLBACK + queue;
- * this loop drains a neutral remappr_ui_raw and routes it through the pure
- * lib/ui/input pointer normalizer. Enabled with CONFIG_REMAPPR_UI_INPUT_SVC=y;
- * the legacy hand-rolled path below is the default. */
-
-#include <remappr/ui_input.h>
-#include <remappr/ui_input_svc.h>
-
-static void apply_event(const struct remappr_ui_raw *ev)
-{
-	if (ev->type == REMAPPR_UI_EV_REL) {
-		switch (remappr_ui_pointer_axis(ev->code)) {
-		case REMAPPR_UI_AXIS_DX:     raw.dx += ev->value; break;
-		case REMAPPR_UI_AXIS_DY:     raw.dy += ev->value; break;
-		case REMAPPR_UI_AXIS_WHEEL:  raw.wheel += ev->value; break;
-		case REMAPPR_UI_AXIS_HWHEEL: raw.hwheel += ev->value; break;
-		default: break;
-		}
-	} else if (ev->type == REMAPPR_UI_EV_KEY) {
-		button_edge(remappr_ui_pointer_button_index(ev->code),
-			    remappr_ui_value_pressed(ev->value));
-	}
-	if (ev->sync) {
-		sample_done();
-	}
-}
-
-/* Sleep until the shared ingress wakes the loop (it has no queue of ours to
- * wait on), then apply what it queued. */
-static void wait_events(uint32_t wait_us)
-{
-	struct remappr_ui_raw ev;
-
-	remappr_app_loop_wait(NULL, wait_us);
-	for (uint32_t i = 0; i < CONFIG_REMAPPR_UI_INPUT_SVC_QUEUE_DEPTH &&
-			     remappr_ui_input_get(&ev, K_NO_WAIT) == 0; i++) {
-		apply_event(&ev);
-	}
-}
-
-static void ingress_init(void)
-{
-	(void)remappr_ui_input_svc_init();
-}
-
-#else /* legacy hand-rolled ingress (default) */
-
 #include <zephyr/input/input.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 
@@ -538,12 +487,6 @@ static void wait_events(uint32_t wait_us)
 	release_lost();
 }
 
-static void ingress_init(void)
-{
-}
-
-#endif /* CONFIG_REMAPPR_UI_INPUT_SVC */
-
 #if !defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
 #error "the mouse boots through remappr_boot_run() (CONFIG_REMAPPR_BOOT_SEQUENCE)"
 #endif
@@ -591,7 +534,6 @@ static int boot_pipelines(const struct remappr_role_output *role)
 	seen_generation = mouse_config_generation();
 	seen_applied = mouse_config_applied();
 
-	ingress_init();
 	remappr_mouse_reset(&acc);
 	remappr_mouse_xform_reset(&xform);
 	return 0;

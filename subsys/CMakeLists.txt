@@ -38,7 +38,6 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_WIRELESS remappr/wireless)
 # symbols + <remappr/*.h> include names unchanged).
 add_subdirectory_ifdef(CONFIG_REMAPPR_RGB_LED remappr/ui/rgb_led)
 add_subdirectory_ifdef(CONFIG_REMAPPR_HAPTIC_SVC remappr/ui/haptic)
-add_subdirectory_ifdef(CONFIG_REMAPPR_UI_INPUT_SVC remappr/ui/input)
 add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_CONSUMERS remappr/config_consumer)
 add_subdirectory_ifdef(CONFIG_REMAPPR_DISPLAY_PART remappr/ui/display_part)
 add_subdirectory_ifdef(CONFIG_REMAPPR_SCREEN remappr/ui/screen)
