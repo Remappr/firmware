@@ -38,10 +38,6 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #include <remappr/status_led.h> /* LINK LED follows the radio link (devicetree-declared) */
 #include <remappr/slider.h> /* devicetree-declared analog sliders */
 
-#if defined(CONFIG_REMAPPR_BLE)
-#include <remappr/ble.h>
-#endif
-
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
 #endif
@@ -595,21 +591,6 @@ static void kb_start_transports(void)
 		 * cannot fit its USB descriptors came up with no transport at all
 		 * rather than losing only the wired one. */
 	}
-
-#if defined(CONFIG_REMAPPR_BLE)
-	err = remappr_ble_init();
-	if (err) {
-		LOG_ERR("BLE init failed (%d)", err);
-		/* Non-fatal: the wired (USB) path still types. */
-	}
-#if defined(REMAPPR_HAVE_CONTROL)
-	else {
-		/* Only now does the glue own a profile manager, so the §13 profile
-		 * verbs can be wired (control_setup() ran before BLE came up). */
-		control_wire_profiles();
-	}
-#endif
-#endif
 
 #if defined(CONFIG_REMAPPR_HID_STATE)
 	/* §5.4 downstream host-state plane: register the LED/LAYER sinks (idempotent)

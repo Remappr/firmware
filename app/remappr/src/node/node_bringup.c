@@ -8,8 +8,14 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#if defined(CONFIG_REMAPPR_BLE)
+#include <remappr/ble.h>
+#endif
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 #include <remappr/control_usb.h>
+#endif
+#if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
+#include <remappr/device_config.h> /* the control core */
 #endif
 #if defined(CONFIG_REMAPPR_HID)
 #include <remappr/hid.h>
@@ -72,6 +78,29 @@ int node_usb_start(void)
 	return err;
 }
 
+#if defined(CONFIG_REMAPPR_BLE) && defined(CONFIG_REMAPPR_DEVICE_CONFIG)
+static int profile_cmd(bool select, uint8_t idx)
+{
+	return select ? remappr_ble_select_profile(idx) : remappr_ble_clear_profile(idx);
+}
+
+/* The §13 profile verbs, once BLE is up: only then does it own a profile
+ * manager. A host switch over the control plane and one from a key drive the
+ * same action sink. The manager races the BT RX callbacks; the glue's own
+ * select/clear take its lock, so the control verbs go through them. */
+static void profiles_wire(void)
+{
+	struct remappr_control *c = remappr_device_config_control();
+
+	remappr_control_set_profiles(c, remappr_ble_profiles(), remappr_ble_apply_action, NULL);
+	remappr_control_set_profile_cmd(c, profile_cmd);
+}
+#else
+static inline void profiles_wire(void)
+{
+}
+#endif
+
 void node_links_start(int (*bus_start)(void))
 {
 	int err;
@@ -85,6 +114,16 @@ void node_links_start(int (*bus_start)(void))
 	if (bus_start != NULL) {
 		/* Above every local link while coordinated (§5.4). */
 		remappr_cluster_uplink_register();
+	}
+#endif
+#if defined(CONFIG_REMAPPR_BLE)
+	/* Its control service is static: requests need nothing more. */
+	err = remappr_ble_init();
+	if (err) {
+		LOG_ERR("BLE init failed (%d)", err);
+		/* Non-fatal: the wired (USB) path still reports. */
+	} else {
+		profiles_wire();
 	}
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)

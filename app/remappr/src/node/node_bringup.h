@@ -16,10 +16,10 @@
  *  device: whether that is fatal is the caller's to say. */
 int node_usb_start(void);
 
-/** Register the host-link sinks and start the links: the radio, the idle
- *  clock, the node bus. A link that fails is logged and the node runs on
- *  without it. @p bus_start starts the node bus the function's way; NULL when
- *  it is no cluster member. */
+/** Register the host-link sinks and start the links: BLE with its profile verbs,
+ *  the radio, the idle clock, the node bus. A link that fails is logged and the
+ *  node runs on without it. @p bus_start starts the node bus the function's way;
+ *  NULL when it is no cluster member. */
 void node_links_start(int (*bus_start)(void));
 
 #endif /* REMAPPR_APP_NODE_BRINGUP_H_ */

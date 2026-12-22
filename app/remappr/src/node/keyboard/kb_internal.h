@@ -581,15 +581,6 @@ extern struct remappr_boot_state kb_boot_state;
 #if defined(REMAPPR_HAVE_CONTROL)
 void control_setup(void);
 void control_poll(void);
-#if defined(CONFIG_REMAPPR_BLE)
-/* Wire the BLE glue's profile-slot manager (§13) into the control core, enabling
- * GET_PROFILE_STATUS / SELECT_PROFILE / CLEAR_PROFILE. Separate from
- * control_setup() because remappr_ble_profiles() is NULL until remappr_ble_init()
- * has run, and the control core must be up first (it registers the vendor-HID
- * control interface before the usbd device is enabled). Call after a successful
- * BLE init; a no-op if that init failed. */
-void control_wire_profiles(void);
-#endif
 #endif
 #if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
 void control_emit_input(uint16_t position, bool pressed);

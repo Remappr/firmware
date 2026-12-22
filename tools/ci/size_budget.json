@@ -147,6 +147,10 @@
   "used_ram": 39424,
   "used_rom": 179200
  },
+ "app.remappr.mouse.nrf52840dk.ble@nrf52840dk/nrf52840": {
+  "used_ram": 69376,
+  "used_rom": 319488
+ },
  "app.remappr.mouse.nrf52840dk.esb_peer@nrf52840dk/nrf52840": {
   "used_ram": 82944,
   "used_rom": 252928

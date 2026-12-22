@@ -159,6 +159,17 @@ tests:
       - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/mouse/nrf52840dk.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
+  # The mouse over BLE (HID-over-GATT + the control service), with safe mode on
+  # the DK's button 4.
+  app.remappr.mouse.nrf52840dk.ble:
+    build_only: true
+    extra_args:
+      - remappr_SNIPPET=remappr-ble
+      - FILE_SUFFIX=mouse
+      - REMAPPR_FLASHMAP=nrf52840dk
+      - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/mouse/nrf52840dk.overlay;../../tests/rigs/mouse/nrf52840dk_safe_boot.overlay"
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.mouse.nrf52840dk.release:
     build_only: true
     extra_args:

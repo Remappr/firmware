@@ -12,6 +12,11 @@ config REMAPPR_USBD_PID
 	default 0x0004
 endif
 
+# Over BLE it reports the keys and media keys its buttons are bound to. It has
+# no pointer, and no gamepad report there yet.
+config REMAPPR_BLE_MOUSE
+	default n
+
 # One active host link at a time: USB when it is configured, else the 2.4 GHz
 # dongle in a radio build (snippet remappr-radio-local), plan §7.
 config REMAPPR_HOST_LINK

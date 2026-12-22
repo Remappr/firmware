@@ -2,9 +2,11 @@
 # mouse
 
 A standalone mouse. Zephyr input events (relative motion, buttons, wheel) are
-coalesced by `lib/mouse` into one report per input sync and sent over USB, or
-over the 2.4 GHz dongle with a radio build. Like every image it routes through
-the host-link arbiter (USB first, then the dongle).
+coalesced by `lib/mouse` into one report per input sync and sent over USB, over
+the 2.4 GHz dongle with a radio build, or over BLE with the `remappr-ble`
+snippet. Like every image it routes through the host-link arbiter (USB first,
+then the dongle, then BLE). Over BLE it sends at most one report per connection
+interval (133 Hz) and adds up the motion in between.
 
 It is configured by a pushed config (a `remappr.device` document with
 `personality: "mouse"`, compiled to `TBL_PERSONALITY` + `TBL_MOUSE` +
@@ -34,6 +36,14 @@ devicetree (`hid_kbd`, `hid_consumer`, `hid_sysctrl`), the 2.4 GHz dongle or a
 cluster coordinator; without one GET_BEHAVIORS reports the output missing and
 a config that uses it is refused. `Minimal` builds the engine out (0.1.0
 behavior).
+
+## Safe mode
+
+On a board with a `safe-boot` button (devicetree alias) the mouse has
+[safe mode](../../../../../docs/standards/safe-mode-and-config-slots.md): after
+three boots in a row that did not last 8 s, or with the button held at power-on,
+it ignores its stored config, runs its built-in settings and waits for a new
+config over USB.
 
 ## Hardware
 

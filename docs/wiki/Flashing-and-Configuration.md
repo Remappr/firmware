@@ -147,8 +147,8 @@ config JSON ──(Remappr app: schema + compiler)──► RMBC blob ──(USB
   running. A blob that asks for hardware the device does not have is refused.
 - **Safe mode** protects against a config that crash-loops the device: after
   repeated failed boots, or when the safe-boot button is held at power-on, the
-  device starts a recovery keymap with only the USB control channel, so you can
-  always push a good config.
+  device starts a recovery keymap (a mouse or joystick: its built-in settings)
+  with the USB control channel, so you can always push a good config.
 
 A freshly flashed device with no stored config runs the default keymap from
 its shield.

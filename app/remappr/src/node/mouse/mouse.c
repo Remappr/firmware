@@ -42,6 +42,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include <remappr/report_rate.h>
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/host_link.h> /* single-active-transport arbiter (N7) */
+#include <remappr/node_election.h> /* REMAPPR_XPORT_BLE, the BLE sink's priority */
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
@@ -132,11 +133,34 @@ static uint32_t now_us(void)
 	return k_ticks_to_us_floor32(k_uptime_ticks());
 }
 
-/* µs until the next report may go at the set rate (0 = now). */
+#if defined(CONFIG_REMAPPR_REPORT_RATE)
+/* The rate reports go out at, Hz (0 = unpaced): the set one, and over BLE no
+ * more than one per connection interval. The stack holds only a few reports and
+ * then blocks this loop, so a faster sensor would overflow the event queue and
+ * lose motion that the accumulator adds up instead. */
+static uint16_t report_hz(void)
+{
+	const uint16_t hz = mouse_rate_hz();
+
+#if defined(CONFIG_REMAPPR_BLE) && defined(CONFIG_REMAPPR_HOST_LINK)
+	/* shortcut: the shortest interval the link asks for (1.25 ms units); read the
+	 * live one from ble.c if a host that insists on a longer one loses motion. */
+	const uint16_t ble_hz = 1000000U / (CONFIG_BT_PERIPHERAL_PREF_MIN_INT * 1250U);
+	const struct remappr_hid_sink *link = remappr_host_link_active();
+
+	if (link != NULL && link->priority == REMAPPR_XPORT_BLE && (hz == 0U || hz > ble_hz)) {
+		return ble_hz;
+	}
+#endif
+	return hz;
+}
+#endif
+
+/* µs until the next report may go (0 = now). */
 static uint32_t pace_wait_us(uint32_t now)
 {
 #if defined(CONFIG_REMAPPR_REPORT_RATE)
-	return remappr_report_rate_wait_us(now, last_sent_us, mouse_rate_hz());
+	return remappr_report_rate_wait_us(now, last_sent_us, report_hz());
 #else
 	ARG_UNUSED(now);
 	return 0U;

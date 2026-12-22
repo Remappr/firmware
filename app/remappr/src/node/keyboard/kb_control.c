@@ -39,9 +39,6 @@
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 #include <remappr/safe_mode.h> /* GET_DIAGNOSTICS: the boot counter */
 #endif
-#if defined(CONFIG_REMAPPR_BLE)
-#include <remappr/ble.h> /* §13 profile slots: the manager + its action sink */
-#endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC) && defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
 #include <remappr/boot.h>
 #endif
@@ -479,31 +476,6 @@ void control_setup(void)
 	 * disabled there (a factory-fresh device still TOFU-binds the first host). */
 	remappr_device_runtime_control_attach(c, node_presence());
 }
-
-#if defined(CONFIG_REMAPPR_BLE)
-static int kb_profile_cmd(bool select, uint8_t idx)
-{
-	return select ? remappr_ble_select_profile(idx) : remappr_ble_clear_profile(idx);
-}
-
-void control_wire_profiles(void)
-{
-	struct remappr_profile_mgr *mgr = remappr_ble_profiles();
-
-	if (mgr == NULL) {
-		return; /* BLE init failed: leave the profile verbs reporting ERR_CMD */
-	}
-
-	/* The manager is the glue's own (one slot per bt_id/bond); the action sink is
-	 * the same one the local profile-switch bindings already drive, so a host
-	 * switch over the control plane and one from a key take the identical path. */
-	remappr_control_set_profiles(remappr_device_config_control(), mgr,
-				     remappr_ble_apply_action, NULL);
-	/* The manager races the BT RX callbacks; the glue's own select/clear take
-	 * its lock, so the control verbs go through them. */
-	remappr_control_set_profile_cmd(remappr_device_config_control(), kb_profile_cmd);
-}
-#endif
 
 /* Service the pending control requests of every transport (non-blocking): the
  * role event this node owes its hosts first, then the runtime's dispatch. */

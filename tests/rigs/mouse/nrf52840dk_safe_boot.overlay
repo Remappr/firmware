@@ -1,0 +1,13 @@
+/*
+ * Safe mode on the mouse DK, on top of nrf52840dk.overlay: button 4 (the Back
+ * button) is also the safe-boot button. Held at power-on it starts recovery
+ * (§G); after that it is Back as always. The DK itself declares none.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */
+
+/ {
+	aliases {
+		safe-boot = &button3;
+	};
+};
