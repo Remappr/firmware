@@ -3,6 +3,10 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
+config TEST_NODE_POSITIONS
+	int "Positions the node has (src/node_counts.h)"
+	default 8
+
 config REMAPPR_NODE_MOUSE
 	def_bool y
 

@@ -18,8 +18,9 @@
 #include "blob_builder.h"
 #include "engine/node_engine.h"
 #include "node_action.h"
+#include "node_counts.h"
 
-#define POSITIONS REMAPPR_MOUSE_BUTTONS
+#define POSITIONS NODE_POSITIONS
 
 #define SKIP_WITHOUT_COMBOS()                                                  \
 	do {                                                                   \

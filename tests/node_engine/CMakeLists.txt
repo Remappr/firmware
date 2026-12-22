@@ -8,5 +8,5 @@ project(remappr_node_engine_test)
 set(NODE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../app/remappr/src/node)
 target_sources(app PRIVATE src/test_node_engine.c ${NODE_DIR}/engine/node_engine.c
 	${NODE_DIR}/node_sinks.c)
-target_include_directories(app PRIVATE ${NODE_DIR}
+target_include_directories(app PRIVATE ${NODE_DIR} src
 	${CMAKE_CURRENT_SOURCE_DIR}/../config_blob/src)

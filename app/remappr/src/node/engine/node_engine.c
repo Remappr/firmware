@@ -19,23 +19,16 @@
 #include <remappr/host_link.h>
 #endif
 
+#include "node_counts.h" /* the function's own: what this node has */
 #include "node_engine.h"
 #include "node_sinks.h"
-
-#if defined(CONFIG_REMAPPR_NODE_MOUSE)
-#include <remappr/mouse.h>
-#define NE_POSITIONS REMAPPR_MOUSE_BUTTONS
-#else
-#include "joystick/joystick_app.h"
-#define NE_POSITIONS JOYSTICK_POSITIONS_MAX
-#endif
 
 LOG_MODULE_REGISTER(remappr_node_engine, LOG_LEVEL_INF);
 
 #define NE_LAYERS CONFIG_REMAPPR_NODE_ENGINE_LAYERS
-#define NE_CELLS  (NE_LAYERS * NE_POSITIONS)
+#define NE_CELLS  (NE_LAYERS * NODE_POSITIONS)
 
-BUILD_ASSERT(NE_POSITIONS <= REMAPPR_BEHAVIOR_POSITIONS_MAX,
+BUILD_ASSERT(NODE_POSITIONS <= REMAPPR_BEHAVIOR_POSITIONS_MAX,
 	     "the node has more buttons than CONFIG_REMAPPR_BEHAVIOR_POSITIONS_MAX");
 
 /* Validation uses only capacities. Apply owns the one set of backing arrays. */
@@ -76,7 +69,7 @@ static bool active;   /* a config keymap is loaded */
 static const struct remappr_keymap idle_km = {.num_layers = 1, .default_tapping_term_ms = 200};
 
 static struct remappr_engine eng;
-static struct remappr_pos_state eng_pos[NE_POSITIONS];
+static struct remappr_pos_state eng_pos[NODE_POSITIONS];
 static struct node_engine_desc node;
 
 static uint32_t now_us(void)
@@ -189,9 +182,9 @@ static void sinks_register(void)
 void node_engine_init(const struct node_engine_desc *desc)
 {
 	node = *desc;
-	if (node.positions > NE_POSITIONS) {
-		LOG_ERR("%u buttons, room for %u", node.positions, NE_POSITIONS);
-		node.positions = NE_POSITIONS;
+	if (node.positions > NODE_POSITIONS) {
+		LOG_ERR("%u buttons, room for %u", node.positions, NODE_POSITIONS);
+		node.positions = NODE_POSITIONS;
 	}
 	pools_bind();
 	active = false;
@@ -221,7 +214,7 @@ int node_engine_check(const uint8_t *blob, size_t len,
 
 	/* A direct-action button cannot participate in a chord. Check that
 	 * while walking wire positions, before touching any live pool. */
-	bool excluded[NE_POSITIONS] = {false};
+	bool excluded[NODE_POSITIONS] = {false};
 	const struct remappr_input_bounds bounds = {
 		.max_positions = node.positions,
 		.max_layers = NE_LAYERS,

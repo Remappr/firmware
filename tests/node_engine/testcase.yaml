@@ -14,3 +14,12 @@ tests:
     tags: remappr behavior mouse joystick
     extra_configs:
       - CONFIG_REMAPPR_BEHAVIOR_COMBOS=n
+  # More positions than any mouse or joystick has.
+  remappr.node_engine.wide:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior mouse joystick
+    extra_configs:
+      - CONFIG_TEST_NODE_POSITIONS=20
