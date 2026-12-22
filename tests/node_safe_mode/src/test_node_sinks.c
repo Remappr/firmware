@@ -18,6 +18,7 @@
 #include <remappr/control.h>
 #include <remappr/device_config.h>
 #include <remappr/haptic.h>
+#include <remappr/link_profile.h>
 #include <remappr/safe_mode.h>
 #if defined(CONFIG_REMAPPR_HAPTIC_SVC)
 #include <remappr/haptic_svc.h>
@@ -345,6 +346,7 @@ ZTEST(node_sinks, test_haptic_binding)
 
 static int next_calls;
 static int selected = -1;
+static bool host_fast;
 
 int remappr_ble_init(void)
 {
@@ -385,6 +387,11 @@ int remappr_ble_clear_profile(uint8_t idx)
 	return 0;
 }
 
+void remappr_ble_set_host_fast(bool fast)
+{
+	host_fast = fast;
+}
+
 ZTEST(node_sinks, test_ble_host_bindings)
 {
 	next_calls = 0;
@@ -402,6 +409,28 @@ ZTEST(node_sinks, test_ble_host_bindings)
 							REMAPPR_OUTPUT_NO_PROFILE)),
 		      REMAPPR_CTRL_OK);
 	zassert_true(native6());
+}
+
+ZTEST(node_sinks, test_link_profile_sets_the_ble_host_mode)
+{
+	const struct remappr_link_profile_override fast = {
+		.knob = REMAPPR_LPK_BLE_HOST_MODE, .value = REMAPPR_BLE_HOST_MODE_FAST,
+	};
+
+	blob_begin();
+	bb_link_profile(&b, REMAPPR_LINK_PROFILE_BALANCED, &fast, 1);
+	node_blob_end(&b, ++version);
+	zassert_equal(node_push(&b), REMAPPR_CTRL_OK);
+	zassert_true(host_fast);
+
+	host_fast = false;
+	node_boot_for(GOOD_MS);
+	zassert_true(host_fast, "at boot");
+
+	blob_begin();
+	node_blob_end(&b, ++version);
+	zassert_equal(node_push(&b), REMAPPR_CTRL_OK);
+	zassert_false(host_fast, "battery without the table");
 }
 
 #else /* !CONFIG_REMAPPR_RGB_LED: none of the outputs */

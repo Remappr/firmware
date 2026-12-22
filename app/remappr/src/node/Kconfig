@@ -57,9 +57,10 @@ choice INPUT_MODE
 	default INPUT_MODE_SYNCHRONOUS if REMAPPR_USBD
 endchoice
 
-# The config's lights are a config consumer of every node (node_lighting.c).
+# The config's lights and its BLE host mode are config consumers of every node
+# (node_lighting.c, node_bringup.c).
 config REMAPPR_CONFIG_CONSUMERS
-	default y if REMAPPR_DEVICE_CONFIG && REMAPPR_RGB_LED
+	default y if REMAPPR_DEVICE_CONFIG && (REMAPPR_RGB_LED || REMAPPR_BLE)
 
 if REMAPPR_NODE_KEYBOARD
 rsource "keyboard/Kconfig"

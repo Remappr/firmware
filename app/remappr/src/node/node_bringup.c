@@ -16,6 +16,11 @@
 #endif
 #if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
 #include <remappr/device_config.h> /* the control core */
+#if defined(CONFIG_REMAPPR_BLE)
+#include <remappr/config_blob.h>
+#include <remappr/config_consumer.h>
+#include <remappr/link_profile.h>
+#endif
 #endif
 #if defined(CONFIG_REMAPPR_HID)
 #include <remappr/hid.h>
@@ -99,6 +104,23 @@ static void profiles_wire(void)
 	remappr_control_set_profiles(c, remappr_ble_profiles(), remappr_ble_apply_action, NULL);
 	remappr_control_set_profile_cmd(c, profile_cmd);
 }
+
+/* Link speed plan S6: the link profile's BLE host mode. Not tied to the gaming
+ * profile's wired-power rule. No config, no TBL_LINK_PROFILE or a rejected one =
+ * battery (the decoder resets to it). */
+static void ble_host_mode_apply(const uint8_t *buf, size_t len)
+{
+	struct remappr_link_profile p;
+	bool present;
+
+	remappr_link_profile_default(&p);
+	if (buf != NULL) {
+		(void)remappr_config_decode_link_profile(buf, len, &p, &present);
+	}
+	remappr_ble_set_host_fast(p.ble_host_mode == REMAPPR_BLE_HOST_MODE_FAST);
+}
+
+REMAPPR_CONFIG_CONSUMER_DEFINE(node_tbl_ble_mode, NULL, ble_host_mode_apply);
 #else
 static inline void profiles_wire(void)
 {
