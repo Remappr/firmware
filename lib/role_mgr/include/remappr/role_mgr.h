@@ -94,9 +94,10 @@ enum remappr_role remappr_role_for_personality(enum remappr_personality p);
 uint32_t remappr_role_to_node_role_mask(enum remappr_role role);
 
 /**
- * The default OPTIONAL-module request mask (capability-bit space) a personality
- * asks for when config does not override it (e.g. KEYBOARD_NODE → RGB | DISPLAY
- * | HAPTIC). Modules still only run if the board also provides their caps.
+ * The default OPTIONAL-module request mask (capability-bit space) when config
+ * does not override it: every optional module, whatever the personality (what
+ * the image built and the board has decides what runs). RECOVERY and an unknown
+ * personality ask for none.
  */
 uint32_t remappr_personality_default_modules(enum remappr_personality p);
 

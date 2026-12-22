@@ -264,6 +264,10 @@ ZTEST(device_runtime, test_system_actions)
 		      "no peer link in this build: peer pairing is not built");
 	zassert_false(remappr_device_runtime_system_action(REMAPPR_SYS_RESET),
 		      "reset is the image's");
+	zassert_equal(REMAPPR_DEVICE_RUNTIME_VERBS,
+		      BIT(REMAPPR_SYS_BATTERY_SHOW) | BIT(REMAPPR_SYS_UNPAIR) |
+			      BIT(REMAPPR_SYS_FACTORY_RESET),
+		      "the verb mask lists the same ones");
 	zassert_equal(remappr_device_runtime_unpair(), -ENOTSUP,
 		      "no radio link in this build: nothing to forget");
 }

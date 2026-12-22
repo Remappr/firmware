@@ -171,7 +171,7 @@ int remappr_haptic_init(void)
 }
 
 /* Started by the module manager when the build has the service (REMAPPR_CAP_HAPTIC)
- * and the personality asks for haptics; never by hand from an app. */
+ * on any personality but recovery; never by hand from an app. */
 REMAPPR_MODULE_DEFINE(haptic_module,
 		      .name = "haptic",
 		      .priority_class = REMAPPR_MODULE_P4,

@@ -142,6 +142,13 @@ int remappr_device_runtime_factory_wipe(void);
  */
 bool remappr_device_runtime_system_action(uint8_t action);
 
+/** The actions remappr_device_runtime_system_action() runs in this build, as a
+ *  1 << REMAPPR_SYS_* mask (struct remappr_action_caps verbs). */
+#define REMAPPR_DEVICE_RUNTIME_VERBS                                                               \
+	(BIT(REMAPPR_SYS_BATTERY_SHOW) | BIT(REMAPPR_SYS_UNPAIR) |                                 \
+	 BIT(REMAPPR_SYS_FACTORY_RESET) |                                                          \
+	 (IS_ENABLED(CONFIG_REMAPPR_CLUSTER_PEER) ? BIT(REMAPPR_SYS_PEER_PAIR) : 0U))
+
 /**
  * An image's input queue as its input callback sees it. The image defines the
  * message queue (its own event type and depth) and, for inputs that are held

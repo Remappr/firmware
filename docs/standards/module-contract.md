@@ -21,7 +21,7 @@ is for services the role/personality selects at runtime.
 struct remappr_module {
         const char *name;
         uint32_t    required_caps;  /* board must provide these (enum remappr_capability) */
-        uint32_t    request_bits;   /* personality must request these; 0 = always on */
+        uint32_t    request_bits;   /* off in recovery; 0 = always on */
         uint8_t     priority_class; /* reserved (P0..P6); scheduler deferred */
 
         int  (*init)(void);                                    /* acquire resources */

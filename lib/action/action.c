@@ -1,12 +1,13 @@
 /*
  * Remappr semantic action resolver (§F, Phase F) — pure C, no Zephyr, no
- * allocation, no time. Maps (personality, action) -> concrete output descriptor,
+ * allocation, no time. Maps (node capabilities, action) -> concrete output descriptor,
  * mapping onto the frozen output enums without collapsing them. See action.h.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
 #include <remappr/action.h>
+#include <remappr/function.h> /* REMAPPR_FN_* bits only */
 
 /* The action record body IS the TBL_ACTION_BINDING wire record (§F): pin its
  * size so the blob decoder (lib/config_blob/action_decode.c) and any producer
@@ -30,6 +31,7 @@ _Static_assert(REMAPPR_ACT_RESERVED_AUDIO_LAST == REMAPPR_ACT_KIND_MAX,
 _Static_assert(REMAPPR_SYS_ACTION_LAST >= REMAPPR_SYS_FACTORY_RESET &&
 		       REMAPPR_SYS_ACTION_LAST >= REMAPPR_SYS_UNPAIR,
 	       "system bound must admit every shipped system verb");
+_Static_assert(REMAPPR_SYS_ACTION_LAST < 32U, "remappr_action_caps.verbs is a u32 mask");
 _Static_assert(REMAPPR_LIGHT_TARGET_LAST >= REMAPPR_LIGHT_INDICATOR,
 	       "lighting target bound must admit &indicator");
 _Static_assert(REMAPPR_MOUSE_OP_LAST >= REMAPPR_MOUSE_DRAGSCROLL,
@@ -44,72 +46,64 @@ static bool kind_known(unsigned int kind)
 		kind <= REMAPPR_ACT_GAMEPAD_LAST_KNOWN);
 }
 
-static bool is_gamepad(enum remappr_action_kind kind)
+/* The host function that carries @p kind out, or 0 for one done on the device. */
+static uint32_t kind_function(enum remappr_action_kind kind)
 {
-	return kind >= REMAPPR_ACT_GAMEPAD_BUTTON &&
-	       kind <= REMAPPR_ACT_GAMEPAD_LAST_KNOWN;
+	switch (kind) {
+	case REMAPPR_ACT_KEYBOARD:
+		return REMAPPR_FN_KBD;
+	case REMAPPR_ACT_CONSUMER:
+		return REMAPPR_FN_CONSUMER;
+	case REMAPPR_ACT_POINTER:
+		return REMAPPR_FN_POINTER;
+	case REMAPPR_ACT_GAMEPAD_BUTTON:
+	case REMAPPR_ACT_GAMEPAD_HAT:
+	case REMAPPR_ACT_GAMEPAD_AXIS:
+		return REMAPPR_FN_GAMEPAD;
+	default:
+		return 0U;
+	}
+}
+
+/* Recovery (§G) is a minimal keyboard: it types a few keys and fires the
+ * bootloader/system verb of the safe blob, whatever else the image can do. */
+static bool recovery_kind(enum remappr_action_kind kind)
+{
+	return (unsigned int)kind <= REMAPPR_ACT_MAX_KNOWN && kind != REMAPPR_ACT_DEVICE;
 }
 
 bool remappr_personality_can_emit(enum remappr_personality pers,
+				  const struct remappr_action_caps *caps,
 				  enum remappr_action_kind kind)
 {
+	uint32_t fn;
+
 	/* The transparent no-op is always emittable (it emits nothing). */
 	if (kind == REMAPPR_ACT_NONE) {
 		return true;
 	}
-	/* Reserved / unknown kinds are never emittable. */
-	if (!kind_known((unsigned int)kind)) {
+	/* Reserved / unknown kinds are never emittable, nor is anything on an
+	 * unresolved personality. */
+	if (!kind_known((unsigned int)kind) || !remappr_personality_is_known(pers)) {
 		return false;
 	}
-
-	switch (pers) {
-	case REMAPPR_PERSONALITY_KEYBOARD_NODE:
-	case REMAPPR_PERSONALITY_RECOVERY:
-		/* Recovery (§G) is a minimal keyboard: it types a few keys and fires the
-		 * bootloader/system verb of the safe blob, so it shares the keyboard
-		 * emit surface. Mouse-keys are common on keyboards, so POINTER too. */
-		return kind == REMAPPR_ACT_KEYBOARD ||
-		       kind == REMAPPR_ACT_CONSUMER ||
-		       kind == REMAPPR_ACT_SYSTEM ||
-		       kind == REMAPPR_ACT_OUTPUT ||
-		       kind == REMAPPR_ACT_LIGHTING ||
-		       kind == REMAPPR_ACT_POINTER;
-	case REMAPPR_PERSONALITY_MOUSE_NODE:
-		/* DEVICE: the DPI stage and sniper buttons (input-layout plan §3).
-		 * SYSTEM: only the verbs can_system() admits. */
-		return kind == REMAPPR_ACT_POINTER ||
-		       kind == REMAPPR_ACT_OUTPUT ||
-		       kind == REMAPPR_ACT_DEVICE ||
-		       kind == REMAPPR_ACT_SYSTEM;
-	case REMAPPR_PERSONALITY_JOYSTICK_NODE:
-		/* The gamepad report (input-layout plan §4). */
-		return is_gamepad(kind) ||
-		       kind == REMAPPR_ACT_OUTPUT ||
-		       kind == REMAPPR_ACT_DEVICE ||
-		       kind == REMAPPR_ACT_SYSTEM;
-	default:
-		/* UNKNOWN / unsupported personality: only the no-op above. */
+	if (pers == REMAPPR_PERSONALITY_RECOVERY && !recovery_kind(kind)) {
 		return false;
 	}
+	if (kind == REMAPPR_ACT_SYSTEM) {
+		return caps->verbs != 0U; /* narrowed per verb by can_system() */
+	}
+	fn = kind_function(kind);
+	return (fn != 0U) ? (caps->functions & fn) != 0U
+			  : (caps->services & (1UL << (unsigned int)kind)) != 0U;
 }
 
 bool remappr_personality_can_system(enum remappr_personality pers,
+				    const struct remappr_action_caps *caps,
 				    uint16_t verb)
 {
-	switch (pers) {
-	case REMAPPR_PERSONALITY_KEYBOARD_NODE:
-	case REMAPPR_PERSONALITY_RECOVERY:
-		return verb <= REMAPPR_SYS_ACTION_LAST;
-	case REMAPPR_PERSONALITY_MOUSE_NODE:
-	case REMAPPR_PERSONALITY_JOYSTICK_NODE:
-		/* Show the charge, forget the bonded dongle to pair afresh (a node
-		 * whose dongle forgot it has no other way back by itself), and pair
-		 * with an ESB peer, and go back to the factory state. */
-		return verb == REMAPPR_SYS_BATTERY_SHOW || verb == REMAPPR_SYS_UNPAIR ||
-		       verb == REMAPPR_SYS_PEER_PAIR || verb == REMAPPR_SYS_FACTORY_RESET;
-	default:
-		return false;
-	}
+	return remappr_personality_is_known(pers) && verb <= REMAPPR_SYS_ACTION_LAST &&
+	       (caps->verbs & (1UL << verb)) != 0U;
 }
 
 uint8_t remappr_output_filter_targets(const struct remappr_output_descriptor *d,
@@ -252,6 +246,7 @@ static int resolve_gamepad(const struct remappr_action *act,
 }
 
 int remappr_action_resolve(enum remappr_personality pers,
+			   const struct remappr_action_caps *caps,
 			   const struct remappr_action *act, bool pressed,
 			   struct remappr_output_descriptor *out)
 {
@@ -269,9 +264,9 @@ int remappr_action_resolve(enum remappr_personality pers,
 	if ((unsigned int)act->kind > REMAPPR_ACT_KIND_MAX) {
 		return REMAPPR_ACTION_INVALID;
 	}
-	if (!remappr_personality_can_emit(pers,
+	if (!remappr_personality_can_emit(pers, caps,
 					  (enum remappr_action_kind)act->kind)) {
-		/* Covers both reserved/future kinds and personality mismatch. */
+		/* Covers both reserved/future kinds and what this node lacks. */
 		return REMAPPR_ACTION_UNSUPPORTED;
 	}
 
@@ -289,7 +284,7 @@ int remappr_action_resolve(enum remappr_personality pers,
 		if (act->code > REMAPPR_SYS_ACTION_LAST) {
 			return REMAPPR_ACTION_INVALID;
 		}
-		if (!remappr_personality_can_system(pers, act->code)) {
+		if (!remappr_personality_can_system(pers, caps, act->code)) {
 			return REMAPPR_ACTION_UNSUPPORTED;
 		}
 		out->u.system.action = (uint8_t)act->code;

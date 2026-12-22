@@ -96,17 +96,11 @@ static bool board_honors(enum remappr_personality p, uint32_t board)
 
 uint32_t remappr_personality_default_modules(enum remappr_personality p)
 {
-	switch (p) {
-	case REMAPPR_PERSONALITY_KEYBOARD_NODE:
-		return REMAPPR_CAP_RGB | REMAPPR_CAP_LEDS | REMAPPR_CAP_DISPLAY |
-		       REMAPPR_CAP_HAPTIC;
-	case REMAPPR_PERSONALITY_MOUSE_NODE:
-	case REMAPPR_PERSONALITY_JOYSTICK_NODE:
-		return REMAPPR_CAP_RGB | REMAPPR_CAP_LEDS;
-	case REMAPPR_PERSONALITY_RECOVERY: /* only always-on core modules (§G) */
-	default:
+	/* Recovery runs only the always-on core modules (§G). */
+	if (p == REMAPPR_PERSONALITY_RECOVERY || !remappr_personality_is_known(p)) {
 		return 0U;
 	}
+	return REMAPPR_CAP_RGB | REMAPPR_CAP_LEDS | REMAPPR_CAP_DISPLAY | REMAPPR_CAP_HAPTIC;
 }
 
 /* ---- resolution ---------------------------------------------------------- */

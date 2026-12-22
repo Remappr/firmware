@@ -31,8 +31,20 @@ REMAPPR_MODULE_DEFINE(t_rgb, .name = "t_rgb",
 		      .request_bits = REMAPPR_CAP_RGB,
 		      .init = rgb_init_fn, .start = rgb_start_fn, .stop = rgb_stop_fn);
 
+static int oled_init, oled_stop;
+
+static int oled_init_fn(void) { oled_init++; return 0; }
+static int oled_stop_fn(void) { oled_stop++; return 0; }
+
+/* A display service: once a keyboard-only default. */
+REMAPPR_MODULE_DEFINE(t_oled, .name = "t_oled",
+		      .required_caps = REMAPPR_CAP_DISPLAY,
+		      .request_bits = REMAPPR_CAP_DISPLAY,
+		      .init = oled_init_fn, .stop = oled_stop_fn);
+
 static void reset(void)
 {
+	oled_init = oled_stop = 0;
 	core_init = core_start = 0;
 	rgb_init = rgb_start = rgb_stop = 0;
 }
@@ -73,6 +85,25 @@ ZTEST(role_mgr_svc, test_keyboard_without_rgb_stops_rgb_module)
 	zassert_equal(core_init, 1);
 	zassert_equal(rgb_init, 0);   /* board lacks RGB → not started */
 	zassert_equal(rgb_stop, 1);   /* and stopped */
+}
+
+ZTEST(role_mgr_svc, test_mouse_with_a_display_starts_it)
+{
+	struct remappr_capabilities board = {.bits = REMAPPR_CAP_POINTER |
+						     REMAPPR_CAP_DISPLAY};
+	struct remappr_role_output out;
+
+	reset();
+	zassert_equal(remappr_role_mgr_apply(&board, REMAPPR_PERSONALITY_MOUSE_NODE, 0, &out), 0);
+	zassert_equal(oled_init, 1);
+	zassert_equal(oled_stop, 0);
+	zassert_equal(rgb_init, 0);
+
+	reset();
+	zassert_equal(remappr_role_mgr_apply(&board, REMAPPR_PERSONALITY_RECOVERY, 0, &out), 0);
+	zassert_equal(oled_init, 0, "recovery starts no optional module");
+	zassert_equal(oled_stop, 1);
+	zassert_equal(core_init, 1);
 }
 
 ZTEST(role_mgr_svc, test_unknown_personality_runs_only_always_on)

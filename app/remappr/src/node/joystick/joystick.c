@@ -41,6 +41,7 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #include <remappr/board_caps.h>
 #include <remappr/boot.h>
 #include <remappr/device_runtime.h>
+#include <remappr/function.h>
 #include <remappr/hid_gamepad.h>
 #if defined(CONFIG_REMAPPR_HID)
 #include <remappr/hid.h> /* keyboard interface beside the gamepad */
@@ -60,6 +61,7 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #endif
 
 #include "joystick_app.h"
+#include "node_action.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
@@ -153,59 +155,69 @@ static void abs_edge(const struct device *dev, uint16_t code, int32_t v)
 
 /* ---- buttons ---------------------------------------------------------------- */
 
-static void route_button(const struct remappr_output_descriptor *d)
+static bool route_button(uint16_t pos, const struct remappr_output_descriptor *d)
 {
+	ARG_UNUSED(pos);
 	remappr_joy_button(&st, d->u.gamepad.index, d->pressed);
+	return true;
 }
 
-static void route_hat(const struct remappr_output_descriptor *d)
+static bool route_hat(uint16_t pos, const struct remappr_output_descriptor *d)
 {
+	ARG_UNUSED(pos);
 	remappr_joy_hat_dir(&st, d->u.gamepad.index, d->pressed);
+	return true;
 }
 
-static void route_axis(const struct remappr_output_descriptor *d)
+static bool route_axis(uint16_t pos, const struct remappr_output_descriptor *d)
 {
+	ARG_UNUSED(pos);
 	remappr_joy_axis_hold(&st, d->u.gamepad.index, d->u.gamepad.value, d->pressed);
+	return true;
 }
 
-/* The system verbs a joystick does (remappr_personality_can_system), on press:
- * show the charge on its LEDs / display (no battery service = nothing shown),
- * and forget its dongle to pair afresh. */
-static void route_system(const struct remappr_output_descriptor *d)
+/* The system verbs a joystick does (action_caps), on press: show the charge on
+ * its LEDs / display (no battery service = nothing shown), and forget its
+ * dongle to pair afresh. */
+static bool route_system(uint16_t pos, const struct remappr_output_descriptor *d)
 {
+	ARG_UNUSED(pos);
 	if (d->pressed) {
 		(void)remappr_device_runtime_system_action((uint8_t)d->u.system.action);
 	}
+	return true;
 }
 
-typedef void (*route_fn)(const struct remappr_output_descriptor *d);
+#if defined(NODE_ENGINE_HAS_CONSUMER)
+static bool route_consumer(uint16_t pos, const struct remappr_output_descriptor *d)
+{
+	node_engine_consumer(pos, d->pressed ? d->u.consumer.usage : 0U);
+	return true;
+}
+#endif
 
-/* Where a resolved gamepad action goes. SYSTEM goes to route_system; NONE,
- * OUTPUT and DEVICE (nothing a joystick switches yet) go nowhere. */
-static const route_fn routes[] = {
-	[REMAPPR_ACT_GAMEPAD_BUTTON - REMAPPR_ACT_GAMEPAD_BUTTON] = route_button,
-	[REMAPPR_ACT_GAMEPAD_HAT - REMAPPR_ACT_GAMEPAD_BUTTON] = route_hat,
-	[REMAPPR_ACT_GAMEPAD_AXIS - REMAPPR_ACT_GAMEPAD_BUTTON] = route_axis,
+/* What this image can carry out. */
+static const struct remappr_action_caps action_caps = {
+	.functions = REMAPPR_FUNCTION_BITS,
+	.verbs = REMAPPR_DEVICE_RUNTIME_VERBS,
 };
 
-static bool emit(const struct remappr_action *a, bool pressed)
-{
-	struct remappr_output_descriptor d;
-	unsigned int slot;
+/* Where a resolved action goes, by kind. One left out has no route here yet
+ * and is refused (node_action.h). */
+static const node_route_fn routes[] = {
+#if defined(NODE_ENGINE_HAS_CONSUMER)
+	[REMAPPR_ACT_CONSUMER] = route_consumer,
+#endif
+	[REMAPPR_ACT_SYSTEM] = route_system,
+	[REMAPPR_ACT_GAMEPAD_BUTTON] = route_button,
+	[REMAPPR_ACT_GAMEPAD_HAT] = route_hat,
+	[REMAPPR_ACT_GAMEPAD_AXIS] = route_axis,
+};
 
-	if (remappr_action_resolve(REMAPPR_PERSONALITY_JOYSTICK_NODE, a, pressed,
-				   &d) != REMAPPR_ACTION_OK) {
-		return false;
-	}
-	if (d.kind == REMAPPR_ACT_SYSTEM) {
-		route_system(&d);
-		return true;
-	}
-	slot = (unsigned int)d.kind - REMAPPR_ACT_GAMEPAD_BUTTON;
-	if (slot < ARRAY_SIZE(routes)) {
-		routes[slot](&d);
-	}
-	return true;
+static bool emit(const struct remappr_action *a, uint16_t pos, bool pressed)
+{
+	return node_action_run(REMAPPR_PERSONALITY_JOYSTICK_NODE, &action_caps, routes,
+			       ARRAY_SIZE(routes), a, pos, pressed);
 }
 
 /* Button @p pos's native control: a d-pad direction moves the hat, any other
@@ -216,7 +228,7 @@ static void native_edge(uint16_t pos, bool pressed)
 	const struct remappr_action fallback =
 		remappr_joy_default_action(pos, joystick_dpad_dir(joystick_key_code(pos)));
 
-	(void)emit(&fallback, pressed);
+	(void)emit(&fallback, pos, pressed);
 	dirty = true;
 }
 
@@ -233,7 +245,7 @@ static void key_edge(uint16_t code, bool pressed)
 
 	const struct remappr_action *bound = joystick_binding((uint16_t)pos);
 
-	if (bound != NULL && emit(bound, pressed)) {
+	if (bound != NULL && emit(bound, (uint16_t)pos, pressed)) {
 		dirty = true;
 		return;
 	}

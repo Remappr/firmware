@@ -236,7 +236,7 @@ int remappr_oled_init(void)
 }
 
 /* Started by the module manager when the build has the service (REMAPPR_CAP_DISPLAY)
- * and the personality asks for a display; never by hand from an app. */
+ * on any personality but recovery; never by hand from an app. */
 REMAPPR_MODULE_DEFINE(oled_module,
 		      .name = "oled",
 		      .priority_class = REMAPPR_MODULE_P4,

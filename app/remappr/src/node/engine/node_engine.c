@@ -308,6 +308,13 @@ void node_engine_edge(uint16_t pos, bool pressed)
 	remappr_engine_pump(&eng, ev.time_us);
 }
 
+#if defined(NODE_ENGINE_HAS_CONSUMER)
+void node_engine_consumer(uint16_t pos, uint16_t usage)
+{
+	remappr_engine_binding_consumer(&eng, pos, usage);
+}
+#endif
+
 bool node_engine_poll(void)
 {
 	uint32_t now;

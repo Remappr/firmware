@@ -4,7 +4,8 @@
  * Decouples INPUT from OUTPUT. The behavior engine (lib/behavior) decides WHAT a
  * key/encoder/pointer event means as a semantic ACTION ("press keyboard A",
  * "volume up", "left mouse button", "reboot"); the personality's output adapter
- * then asks remappr_action_resolve() HOW to emit it on THIS device, getting back
+ * then asks remappr_action_resolve() HOW to emit it on THIS device (whose
+ * struct remappr_action_caps say what it can carry out), getting back
  * a concrete output descriptor it routes to the transports. The stable action
  * namespace sits between the engine and the HID/mouse/connectivity sinks.
  *
@@ -215,46 +216,60 @@ struct remappr_output_descriptor {
 	} u;
 };
 
+/**
+ * What this image can carry out, passed in by the app (lib/action reads no
+ * Kconfig). List only what the node has a route for: an action it cannot do
+ * resolves UNSUPPORTED, so the input keeps its native function.
+ */
+struct remappr_action_caps {
+	uint32_t functions; /* REMAPPR_FN_* (function.h): the HID kinds           */
+	uint32_t services;  /* 1 << kind for OUTPUT, LIGHTING and DEVICE          */
+	uint32_t verbs;     /* 1 << enum remappr_system_action the node handles   */
+};
+
 /** Resolver result codes (negative = nothing to emit; @p out still fully written). */
 enum remappr_action_result {
 	REMAPPR_ACTION_OK          = 0,  /* descriptor filled, route it           */
-	REMAPPR_ACTION_UNSUPPORTED = -1, /* this personality cannot emit this kind */
+	REMAPPR_ACTION_UNSUPPORTED = -1, /* this node cannot carry the action out */
 	REMAPPR_ACTION_INVALID     = -2, /* malformed action (kind/code out of range) */
 };
 
 /**
- * Resolve @p act for personality @p pers into @p out. @p out is ALWAYS fully
- * written, even on a negative return (it holds a zeroed REMAPPR_ACT_NONE
- * descriptor with @ref pressed carried through), so a minimal personality can
- * no-op instead of branching. The resolver only DESCRIBES the emission; the
+ * Resolve @p act for a node of personality @p pers that can do @p caps into
+ * @p out. @p out is ALWAYS fully written, even on a negative return (it holds a
+ * zeroed REMAPPR_ACT_NONE descriptor with @ref pressed carried through), so a
+ * minimal node can no-op instead of branching. The resolver only DESCRIBES the emission; the
  * adapter performs it (calls remappr_kbd_set_*, the mouse accumulator, etc.).
  *
  * @return REMAPPR_ACTION_OK, or a negative enum remappr_action_result.
  */
 int remappr_action_resolve(enum remappr_personality pers,
+			   const struct remappr_action_caps *caps,
 			   const struct remappr_action *act, bool pressed,
 			   struct remappr_output_descriptor *out);
 
 /**
- * Pure predicate: can @p pers emit action kind @p kind? Lets a caller reject up
+ * Pure predicate: can a node emit action kind @p kind? Lets a caller reject up
  * front, and is the single source of truth the resolver uses for its UNSUPPORTED
- * decision. KEYBOARD_NODE emits keyboard/consumer/system/output/lighting AND
- * pointer (mouse-keys are common on keyboards); MOUSE_NODE emits pointer, output,
- * device (DPI) and system; JOYSTICK_NODE emits the gamepad kinds, output, device
- * and system; UNKNOWN emits nothing but the transparent NONE. Reserved kinds are
- * never emittable. Which system verbs: remappr_personality_can_system().
+ * decision. @p caps decide, not the personality: a kind needs its function
+ * (KEYBOARD, CONSUMER, POINTER, GAMEPAD_*), its service (OUTPUT, LIGHTING,
+ * DEVICE) or any verb (SYSTEM). Two personalities still restrict: RECOVERY stays
+ * a minimal keyboard (no DEVICE or GAMEPAD_*), and UNKNOWN emits nothing but the
+ * transparent NONE. Reserved kinds are never emittable. Which system verbs:
+ * remappr_personality_can_system().
  */
 bool remappr_personality_can_emit(enum remappr_personality pers,
+				  const struct remappr_action_caps *caps,
 				  enum remappr_action_kind kind);
 
 /**
- * Pure predicate: can @p pers do system verb @p verb (enum
- * remappr_system_action)? A keyboard (and recovery) has the whole device
- * surface; a mouse or joystick node only shows its battery. The resolver
- * returns UNSUPPORTED for any other verb, so the button falls back to its
- * default instead of going dead.
+ * Pure predicate: does a node handle system verb @p verb (enum
+ * remappr_system_action)? Whatever @p caps list, on any known personality. The
+ * resolver returns UNSUPPORTED for any other verb, so the button falls back to
+ * its default instead of going dead.
  */
 bool remappr_personality_can_system(enum remappr_personality pers,
+				    const struct remappr_action_caps *caps,
 				    uint16_t verb);
 
 /**
