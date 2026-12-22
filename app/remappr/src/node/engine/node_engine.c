@@ -9,7 +9,6 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/sys/reboot.h>
 
 #include <remappr/behavior.h>
 #include <remappr/behavior_info.h>
@@ -19,11 +18,9 @@
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/host_link.h>
 #endif
-#if defined(CONFIG_REMAPPR_BOOTLOADER)
-#include <remappr/bootloader.h>
-#endif
 
 #include "node_engine.h"
+#include "node_sinks.h"
 
 #if defined(CONFIG_REMAPPR_NODE_MOUSE)
 #include <remappr/mouse.h>
@@ -156,28 +153,6 @@ static void sysctrl(void *user, uint16_t usage)
 }
 #endif
 
-#if REMAPPR_BH_BUILT_SYSTEM
-/* &system: reset and bootloader; the rest have no driver on this node. */
-static void system_action(void *user, enum remappr_system_action action)
-{
-	ARG_UNUSED(user);
-	switch (action) {
-	case REMAPPR_SYS_BOOTLOADER:
-#if defined(CONFIG_REMAPPR_BOOTLOADER)
-		(void)remappr_bootloader_enter(0U);
-#endif
-		sys_reboot(SYS_REBOOT_COLD);
-		break;
-	case REMAPPR_SYS_RESET:
-		sys_reboot(SYS_REBOOT_COLD);
-		break;
-	default:
-		LOG_INF("System action %d: no driver on this node", (int)action);
-		break;
-	}
-}
-#endif
-
 static void native(void *user, uint16_t pos, bool pressed)
 {
 	ARG_UNUSED(user);
@@ -198,7 +173,16 @@ static void sinks_register(void)
 	remappr_engine_set_sysctrl_cb(&eng, sysctrl, NULL);
 #endif
 #if REMAPPR_BH_BUILT_SYSTEM
-	remappr_engine_set_system_cb(&eng, system_action, NULL);
+	remappr_engine_set_system_cb(&eng, node_system_action, NULL);
+#endif
+#if REMAPPR_BH_BUILT_OUTPUT && defined(CONFIG_REMAPPR_BLE)
+	remappr_engine_set_output_cb(&eng, node_output_action, NULL);
+#endif
+#if REMAPPR_BH_BUILT_LIGHT && defined(CONFIG_REMAPPR_RGB_LED)
+	remappr_engine_set_lighting_cb(&eng, node_lighting_action, NULL);
+#endif
+#if REMAPPR_BH_BUILT_PERIPHERAL && defined(CONFIG_REMAPPR_HAPTIC_SVC)
+	remappr_engine_set_peripheral_cb(&eng, node_peripheral_action, NULL);
 #endif
 }
 
@@ -251,13 +235,22 @@ int node_engine_check(const uint8_t *blob, size_t len,
 	}
 	int rc = remappr_config_check_input_keymap(blob, len, &pools, &bounds);
 
-	/* No &peripheral kind has a driver on this node. */
-	return (rc != REMAPPR_CONFIG_OK) ? rc : remappr_config_check_peripherals(blob, len, 0U);
+	return (rc != REMAPPR_CONFIG_OK)
+		       ? rc
+		       : remappr_config_check_peripherals(blob, len, NODE_PERIPHERAL_KINDS);
 }
 
 int node_engine_check_push(const uint8_t *blob, size_t len)
 {
 	int rc = remappr_config_check_families(blob, len);
+
+	/* A verb this node does not do is refused, not a dead button. */
+	if (rc == REMAPPR_CONFIG_OK && REMAPPR_BH_BUILT_SYSTEM) {
+		rc = remappr_config_check_verbs(blob, len, REMAPPR_BH_SYSTEM, NODE_SYSTEM_VERBS);
+	}
+	if (rc == REMAPPR_CONFIG_OK && REMAPPR_BH_BUILT_OUTPUT) {
+		rc = remappr_config_check_verbs(blob, len, REMAPPR_BH_OUTPUT, NODE_OUTPUT_ACTIONS);
+	}
 #if defined(CONFIG_REMAPPR_BEHAVIOR_MACROS)
 	uint8_t nested[CONFIG_REMAPPR_NODE_ENGINE_CFG_MACROS];
 
@@ -356,6 +349,11 @@ void node_engine_pointer_active(uint16_t idle_ms)
 	}
 }
 
+uint8_t node_engine_layer(void)
+{
+	return remappr_engine_active_layer(&eng);
+}
+
 void node_engine_quiesce(void)
 {
 	remappr_engine_quiesce(&eng);
@@ -431,7 +429,7 @@ static int table_limits(void *user, uint16_t start, uint8_t *buf, size_t cap)
 static int op_support(void *user, uint16_t start, uint8_t *buf, size_t cap)
 {
 	ARG_UNUSED(user);
-	return remappr_op_support_page(0U, start, buf, cap);
+	return remappr_op_support_page(NODE_PERIPHERAL_KINDS, start, buf, cap);
 }
 
 static const struct remappr_control_keymap_ops keymap_ops = {

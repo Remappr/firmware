@@ -54,7 +54,11 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #include "joystick_app.h"
 #include "node_action.h"
 #include "node_bringup.h"
+#if defined(CONFIG_REMAPPR_RGB_LED)
+#include "node_lighting.h"
+#endif
 #include "node_safe_mode.h"
+#include "node_sinks.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
@@ -169,18 +173,6 @@ static bool route_axis(uint16_t pos, const struct remappr_output_descriptor *d)
 	return true;
 }
 
-/* The system verbs a joystick does (action_caps), on press: show the charge on
- * its LEDs / display (no battery service = nothing shown), and forget its
- * dongle to pair afresh. */
-static bool route_system(uint16_t pos, const struct remappr_output_descriptor *d)
-{
-	ARG_UNUSED(pos);
-	if (d->pressed) {
-		(void)remappr_device_runtime_system_action((uint8_t)d->u.system.action);
-	}
-	return true;
-}
-
 #if defined(NODE_ENGINE_HAS_CONSUMER)
 static bool route_consumer(uint16_t pos, const struct remappr_output_descriptor *d)
 {
@@ -192,7 +184,8 @@ static bool route_consumer(uint16_t pos, const struct remappr_output_descriptor 
 /* What this image can carry out. */
 static const struct remappr_action_caps action_caps = {
 	.functions = REMAPPR_FUNCTION_BITS,
-	.verbs = REMAPPR_DEVICE_RUNTIME_VERBS,
+	.services = NODE_ACTION_SERVICES,
+	.verbs = NODE_SYSTEM_VERBS,
 };
 
 /* Where a resolved action goes, by kind. One left out has no route here yet
@@ -201,7 +194,9 @@ static const node_route_fn routes[] = {
 #if defined(NODE_ENGINE_HAS_CONSUMER)
 	[REMAPPR_ACT_CONSUMER] = route_consumer,
 #endif
-	[REMAPPR_ACT_SYSTEM] = route_system,
+	[REMAPPR_ACT_SYSTEM] = node_local_route,
+	[REMAPPR_ACT_OUTPUT] = node_local_route,
+	[REMAPPR_ACT_LIGHTING] = node_local_route,
 	[REMAPPR_ACT_GAMEPAD_BUTTON] = route_button,
 	[REMAPPR_ACT_GAMEPAD_HAT] = route_hat,
 	[REMAPPR_ACT_GAMEPAD_AXIS] = route_axis,
@@ -444,6 +439,11 @@ static int boot_transports(const struct remappr_role_output *role)
 	ARG_UNUSED(role);
 
 	node_links_start(NULL); /* no cluster member: its report has no cluster form */
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	static struct remappr_rgb colors[NODE_LIGHTING_LAYERS * JOYSTICK_POSITIONS_MAX];
+
+	node_lighting_boot(colors, ARRAY_SIZE(colors));
+#endif
 	return 0;
 }
 
@@ -468,6 +468,9 @@ static void step(void)
 	remappr_axes_tick();
 	remappr_device_runtime_control_poll();
 	follow_settings();
+#if defined(CONFIG_REMAPPR_RGB_LED) && defined(CONFIG_REMAPPR_NODE_ENGINE)
+	node_lighting_follow(node_engine_layer());
+#endif
 	if (k_msgq_num_used_get(&joy_msgq) == 0U) {
 		flush();
 	}

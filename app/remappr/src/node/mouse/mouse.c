@@ -58,7 +58,11 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include "node_action.h"
 #include "node_bringup.h"
 #include "node_hold.h"
+#if defined(CONFIG_REMAPPR_RGB_LED)
+#include "node_lighting.h"
+#endif
 #include "node_safe_mode.h"
+#include "node_sinks.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
@@ -241,18 +245,6 @@ static bool route_device(uint16_t pos, const struct remappr_output_descriptor *d
 	return true;
 }
 
-/* The system verbs a mouse does (action_caps), on press: show the charge on its
- * LEDs / display (no battery service = nothing shown), and forget its dongle to
- * pair afresh. */
-static bool route_system(uint16_t pos, const struct remappr_output_descriptor *d)
-{
-	ARG_UNUSED(pos);
-	if (d->pressed) {
-		(void)remappr_device_runtime_system_action((uint8_t)d->u.system.action);
-	}
-	return true;
-}
-
 #if defined(NODE_ENGINE_HAS_CONSUMER)
 static bool route_consumer(uint16_t pos, const struct remappr_output_descriptor *d)
 {
@@ -264,8 +256,8 @@ static bool route_consumer(uint16_t pos, const struct remappr_output_descriptor 
 /* What this image can carry out. */
 static const struct remappr_action_caps action_caps = {
 	.functions = REMAPPR_FUNCTION_BITS,
-	.services = BIT(REMAPPR_ACT_DEVICE),
-	.verbs = REMAPPR_DEVICE_RUNTIME_VERBS,
+	.services = BIT(REMAPPR_ACT_DEVICE) | NODE_ACTION_SERVICES,
+	.verbs = NODE_SYSTEM_VERBS,
 };
 
 /* Where a resolved action goes, by kind. One left out has no route here yet
@@ -275,7 +267,9 @@ static const node_route_fn routes[] = {
 	[REMAPPR_ACT_CONSUMER] = route_consumer,
 #endif
 	[REMAPPR_ACT_POINTER] = route_pointer,
-	[REMAPPR_ACT_SYSTEM] = route_system,
+	[REMAPPR_ACT_SYSTEM] = node_local_route,
+	[REMAPPR_ACT_OUTPUT] = node_local_route,
+	[REMAPPR_ACT_LIGHTING] = node_local_route,
 	[REMAPPR_ACT_DEVICE] = route_device,
 };
 
@@ -614,6 +608,11 @@ static int boot_transports(const struct remappr_role_output *role)
 #else
 	node_links_start(NULL);
 #endif
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	static struct remappr_rgb colors[NODE_LIGHTING_LAYERS * REMAPPR_MOUSE_BUTTONS];
+
+	node_lighting_boot(colors, ARRAY_SIZE(colors));
+#endif
 	return 0;
 }
 
@@ -647,6 +646,9 @@ static void step(void)
 #endif
 	remappr_device_runtime_control_poll();
 	follow_settings();
+#if defined(CONFIG_REMAPPR_RGB_LED) && defined(CONFIG_REMAPPR_NODE_ENGINE)
+	node_lighting_follow(node_engine_layer());
+#endif
 }
 
 const struct node_function node_function = {

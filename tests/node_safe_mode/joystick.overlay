@@ -1,0 +1,46 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception */
+/* What makes this board a joystick: eight buttons and one axis. */
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+&adc0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	channel@0 {
+		reg = <0>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+	};
+};
+
+/ {
+	analog_axis {
+		compatible = "analog-axis";
+		poll-period-ms = <1000>;
+
+		axis_x {
+			io-channels = <&adc0 0>;
+			in-min = <0>;
+			in-max = <4095>;
+			out-min = <0>;
+			out-max = <4095>;
+			zephyr,axis = <INPUT_ABS_X>;
+		};
+	};
+
+	buttons {
+		compatible = "gpio-keys";
+
+		b0 { gpios = <&gpio0 0 0>; zephyr,code = <INPUT_BTN_SOUTH>; };
+		b1 { gpios = <&gpio0 1 0>; zephyr,code = <INPUT_BTN_EAST>; };
+		b2 { gpios = <&gpio0 2 0>; zephyr,code = <INPUT_BTN_NORTH>; };
+		b3 { gpios = <&gpio0 3 0>; zephyr,code = <INPUT_BTN_WEST>; };
+		b4 { gpios = <&gpio0 4 0>; zephyr,code = <INPUT_BTN_TL>; };
+		b5 { gpios = <&gpio0 5 0>; zephyr,code = <INPUT_BTN_TR>; };
+		b6 { gpios = <&gpio0 6 0>; zephyr,code = <INPUT_BTN_SELECT>; };
+		b7 { gpios = <&gpio0 7 0>; zephyr,code = <INPUT_BTN_START>; };
+	};
+};

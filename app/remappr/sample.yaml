@@ -170,6 +170,18 @@ tests:
       - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/mouse/nrf52840dk.overlay;../../tests/rigs/mouse/nrf52840dk_safe_boot.overlay"
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
+  # The mouse with an LED strip and a haptic actuator: the shared lighting and
+  # haptic sinks (src/node/node_lighting.c, node_sinks.c).
+  app.remappr.mouse.nrf52840dk.ui:
+    build_only: true
+    extra_args:
+      - FILE_SUFFIX=mouse
+      - REMAPPR_FLASHMAP=nrf52840dk
+      - remappr_CONFIG_REMAPPR_RGB_LED=y
+      - remappr_CONFIG_REMAPPR_HAPTIC_SVC=y
+      - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/mouse/nrf52840dk.overlay;../../tests/rigs/mouse/nrf52840dk_ui.overlay"
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.mouse.nrf52840dk.release:
     build_only: true
     extra_args:

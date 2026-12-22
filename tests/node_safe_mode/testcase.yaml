@@ -1,7 +1,33 @@
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags: remappr mouse joystick node
 tests:
   remappr.node_safe_mode:
-    platform_allow:
-      - native_sim
-    integration_platforms:
-      - native_sim
-    tags: remappr safe_mode mouse node
+    tags: safe_mode
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_MOUSE=y
+  # The lights, haptics, BLE host choice and system verbs of a mouse and a
+  # joystick (app/remappr/src/node/node_sinks.c, node_lighting.c).
+  remappr.node_safe_mode.sinks.mouse:
+    extra_conf_files: [sinks.conf]
+    extra_dtc_overlay_files: [app.overlay, strip.overlay]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_MOUSE=y
+  remappr.node_safe_mode.sinks.joystick:
+    extra_conf_files: [sinks.conf]
+    extra_dtc_overlay_files: [app.overlay, strip.overlay, joystick.overlay]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_JOYSTICK=y
+  # Without them: a config that binds one is refused.
+  remappr.node_safe_mode.no_sinks.mouse:
+    extra_conf_files: [no_sinks.conf]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_MOUSE=y
+  remappr.node_safe_mode.no_sinks.joystick:
+    extra_conf_files: [no_sinks.conf]
+    extra_dtc_overlay_files: [app.overlay, joystick.overlay]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_JOYSTICK=y

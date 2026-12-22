@@ -54,7 +54,8 @@ int node_engine_check(const uint8_t *blob, size_t len,
 		      const struct remappr_action_binding *direct, uint16_t direct_count);
 
 /** A host's new config: only behaviors, families and outputs this build has
- *  (remappr_config_check_families) and only macro calls the player makes. */
+ *  (remappr_config_check_families), only system verbs and output actions the
+ *  node does (node_sinks.h) and only macro calls the player makes. */
 int node_engine_check_push(const uint8_t *blob, size_t len);
 
 /** Activate @p blob's keymap (NULL or no keymap: the engine goes idle). Held
@@ -88,6 +89,9 @@ uint32_t node_engine_wait_us(uint32_t wait_us);
 /** The pointer moved: &autolayer pushes its layer and pops it after
  *  @p idle_ms without motion (0 = the build default). */
 void node_engine_pointer_active(uint16_t idle_ms);
+
+/** The active layer (0 with no keymap). */
+uint8_t node_engine_layer(void);
 
 /** Release everything the engine holds (a link loss, a reset). */
 void node_engine_quiesce(void);

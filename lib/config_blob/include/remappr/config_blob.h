@@ -1489,6 +1489,15 @@ int remappr_config_check_geometry(const uint8_t *buf, size_t len, uint16_t posit
 int remappr_config_check_peripherals(const uint8_t *buf, size_t len, uint32_t kinds);
 
 /**
+ * The same gate for any behavior whose `tap` is a verb: every record of @p type
+ * (enum remappr_behavior_type: REMAPPR_BH_SYSTEM, REMAPPR_BH_OUTPUT, ...) in
+ * TBL_BEHAVIOR and TBL_SUBS must name a verb in @p verbs (bit = verb).
+ *
+ * @return as remappr_config_check_peripherals().
+ */
+int remappr_config_check_verbs(const uint8_t *buf, size_t len, uint8_t type, uint32_t verbs);
+
+/**
  * The behavior gate (lib/behavior/Kconfig): a config may use only the behaviors
  * and families this image built (REMAPPR_BH_BUILT_*, REMAPPR_BEHAVIOR_HAS_*),
  * and only behaviors whose host outputs (manifest `requires`) the image counts

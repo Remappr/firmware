@@ -30,7 +30,7 @@ until the catalog has a device for it (docs/boards-and-config-plan.md).
 | `coproc` | `nrf52840dk.overlay`, `nrf54l15dk.overlay`: SPIS toward the main MCU, data-ready GPIO, status LEDs | preset `coproc` |
 | `dongle` | `nrf52840dk.overlay` + `.conf`: the receiver on a DK (USB on J3, console on UART0, bench USB name); `nrf52840dongle.overlay`: the stick's LEDs and firmware-update route | preset `dongle` |
 | `keyboard` | `nrf54lm20dk.overlay` (status LED, watchdog), `nucleo_u575zi_q.overlay` (no pointer interface for the endpoint budget, safe-boot, LED, fw-update route, watchdog): bare boards; `promicro_nrf52840.overlay` (uart0/pwm0 freed for the `nrf52840_test` wiring) | preset `keyboard` |
-| `mouse` | `nrf52840dk.overlay`: HID set, DK buttons as mouse buttons, PAW3395 on the Arduino header, input layout; `nrf52840dk_safe_boot.overlay`: button 4 is also the safe-boot button | preset `mouse` on the DK |
+| `mouse` | `nrf52840dk.overlay`: HID set, DK buttons as mouse buttons, PAW3395 on the Arduino header, input layout; `nrf52840dk_safe_boot.overlay`: button 4 is also the safe-boot button; `nrf52840dk_ui.overlay`: a WS2812 chain on A2, a haptic actuator on LED 1 | preset `mouse` on the DK |
 | `joystick` | `nrf52840dk.overlay`: HID set, thumbstick + d-pad on the Arduino header, DK buttons as A/B/X/Y, input layout | preset `joystick` on the DK |
 | `sim` | `nrf52840dk.overlay` (uart1 port, WS2812, OLED, haptic), `nucleo_u5a5zj_q.overlay`, `nucleo_u575zi_q.overlay` (usart2/usart3 ports) | preset `sim` on hardware |
 | `node_bus` | `nrf52840dk_member.overlay` (uart1 upstream port); `nucleo_u575zi_q_follower.overlay` + `.conf` (USER-button keymap, usart2 upstream, follower role) | cluster members on the bench |

@@ -40,6 +40,14 @@ cluster coordinator; without one GET_BEHAVIORS reports the output missing and
 a config that uses it is refused. `Minimal` builds the engine out (0.1.0
 behavior).
 
+## Lights and haptics
+
+With `CONFIG_REMAPPR_RGB_LED` and an LED device the joystick shows the lights of its
+config (`TBL_LIGHTING`, `TBL_RGB`: LED n takes the color of button n) at boot and
+on a push, or a dim rainbow without any; `&light` keys and lighting actions change
+them. With `CONFIG_REMAPPR_HAPTIC_SVC` a button may play a haptic effect
+(`&haptic`). In recovery the stored lights do not run.
+
 ## BLE and safe mode
 
 With the `remappr-ble` snippet the joystick also reports the keys and media keys
