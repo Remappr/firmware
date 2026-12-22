@@ -19,8 +19,10 @@ config REMAPPR_NODE_ENGINE_STANDARD
 	help
 	  Button remapping, block and pass, basic layer controls, key and
 	  modifier bindings, media keys, tap-hold and stored macros, with the
-	  output routes they need. Combos, conditional layers, key overrides,
-	  sequences, Unicode and macro recording are left out.
+	  output routes they need; lighting, haptic and BLE host bindings where
+	  the image has the LEDs, the actuator or BLE. Combos, conditional
+	  layers, key overrides, sequences, Unicode and macro recording are
+	  left out.
 
 config REMAPPR_NODE_ENGINE_MINIMAL
 	bool "Minimal: native controls and direct actions only (engine off)"
@@ -190,6 +192,12 @@ config REMAPPR_BH_MACRO
 	default y
 config REMAPPR_BH_MOUSE
 	default y if REMAPPR_NODE_MOUSE
+config REMAPPR_BH_LIGHT
+	default y if REMAPPR_RGB_LED
+config REMAPPR_BH_HAPTIC
+	default y if REMAPPR_HAPTIC_SVC
+config REMAPPR_BH_OUTPUT
+	default y if REMAPPR_BLE
 
 config REMAPPR_BEHAVIOR_COMBOS
 	default n

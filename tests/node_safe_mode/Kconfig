@@ -1,12 +1,20 @@
-# The mouse image's own options, from the app.
+# The node image's own options, from the app.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
+DT_UDC := n
 DT_CONFIG_SLOTS := $(dt_nodelabel_enabled,config_a_partition)
 
-config REMAPPR_NODE_MOUSE
-	def_bool y
+config TEST_NODE_SINKS
+	bool "Test the node's sinks (test_node_sinks.c), not its safe mode"
 
-rsource "../../app/remappr/src/node/mouse/Kconfig"
+config TEST_NODE_BLE
+	bool "The node has BLE (stubbed)"
+
+# The app turns it on with the function's USB interface, which is stubbed here.
+config REMAPPR_NODE_ENGINE
+	default y if TEST_NODE_SINKS
+
+rsource "../../app/remappr/src/node/Kconfig"
 
 source "Kconfig.zephyr"

@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception */
+/* A test LED strip, one LED per button (test_node_sinks.c). */
+/ {
+	chosen {
+		remappr,led-strip = &count_strip;
+	};
+
+	count_strip: count-strip {
+		compatible = "vnd,counting-strip";
+		chain-length = <8>;
+	};
+};

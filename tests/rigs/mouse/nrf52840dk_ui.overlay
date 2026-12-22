@@ -1,0 +1,59 @@
+/*
+ * Lights and haptics on the mouse DK, on top of nrf52840dk.overlay. A WS2812
+ * chain hangs off spi2 as a data line (only MOSI carries the signal): data on A2
+ * (P0.28), the unused clock on A3 (P0.29); neither pin is used by the PAW3395 or
+ * the joystick rig. The haptic "motor" is PWM0 channel 0, the DK's LED 1.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */
+
+#include <zephyr/dt-bindings/led/led.h>
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+&pinctrl {
+	ws2812_spi_default: ws2812_spi_default {
+		group1 {
+			psels = <NRF_PSEL(SPIM_SCK, 0, 29)>,
+				<NRF_PSEL(SPIM_MOSI, 0, 28)>;
+		};
+	};
+
+	ws2812_spi_sleep: ws2812_spi_sleep {
+		group1 {
+			psels = <NRF_PSEL(SPIM_SCK, 0, 29)>,
+				<NRF_PSEL(SPIM_MOSI, 0, 28)>;
+			low-power-enable;
+		};
+	};
+};
+
+&spi2 {
+	compatible = "nordic,nrf-spim";
+	status = "okay";
+	pinctrl-0 = <&ws2812_spi_default>;
+	pinctrl-1 = <&ws2812_spi_sleep>;
+	pinctrl-names = "default", "sleep";
+
+	led_strip: ws2812@0 {
+		compatible = "worldsemi,ws2812-spi";
+		reg = <0>;
+		spi-max-frequency = <4000000>;
+		chain-length = <8>;
+		color-mapping = <LED_COLOR_ID_GREEN
+				 LED_COLOR_ID_RED
+				 LED_COLOR_ID_BLUE>;
+		spi-one-frame = <0x70>;
+		spi-zero-frame = <0x40>;
+	};
+};
+
+/ {
+	chosen {
+		remappr,led-strip = &led_strip;
+	};
+
+	haptic {
+		compatible = "remappr,haptic";
+		pwms = <&pwm0 0 PWM_MSEC(1) PWM_POLARITY_NORMAL>;
+	};
+};

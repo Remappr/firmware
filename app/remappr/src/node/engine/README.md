@@ -27,6 +27,9 @@ The node keeps its hardware dispatch (motion, axes, reports) and calls
    counts an output (`CONFIG_REMAPPR_BEHAVIOR_OUTPUT_*`) only where it builds a
    route: the keyboard interfaces in devicetree, the 2.4 GHz link or the
    cluster coordinator. `&mouse` presses the mouse's own buttons.
+6. Lighting, haptic, BLE host and system bindings end in the sinks every node
+   shares (`../node_sinks.c`, `../node_lighting.c`). A push that binds one this
+   image cannot do is refused.
 
 A config without a keymap leaves every button native, as 0.1.0 did.
 
@@ -36,7 +39,7 @@ A config without a keymap leaves every button native, as 0.1.0 did.
 
 | Preset | What it builds |
 |---|---|
-| Standard (default) | `&key`, `&mods`, `&consumer`, `&block`, `&pass`, `&momentary`, `&togglelayer`, `&setbase`, `&modtap`, `&layertap`, `&macro` (and `&mouse` on a mouse). No combos, conditional layers, key overrides, sequences, Unicode or macro recording. |
+| Standard (default) | `&key`, `&mods`, `&consumer`, `&block`, `&pass`, `&momentary`, `&togglelayer`, `&setbase`, `&modtap`, `&layertap`, `&macro` (and `&mouse` on a mouse); `&light`, `&haptic` and `&output` where the image has RGB LEDs, a haptic actuator or BLE. No combos, conditional layers, key overrides, sequences, Unicode or macro recording. |
 | Minimal | No engine: native controls and direct actions only. |
 | All supported | Every behavior and rule table. Behaviors whose output has no route stay refused and are reported missing. |
 
@@ -50,4 +53,5 @@ The node serves the KEYBOARD keymap verbs over its buttons:
 `GET_LAYER_STATE` and `SET_BASE_LAYER`. The limits are the decode pools.
 
 Tests: `tests/node_engine` (this runtime), `tests/behavior` scenario
-`remappr.behavior.native_fallback` (the engine hook).
+`remappr.behavior.native_fallback` (the engine hook), `tests/node_safe_mode`
+scenarios `sinks` and `no_sinks` (the shared sinks on a real node loop).

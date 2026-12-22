@@ -4,7 +4,7 @@
 # and share cross-TU declarations through kb_internal.h (each guards its body
 # with CONFIG_REMAPPR_HID, so a headless/native_sim build compiles them empty).
 target_sources(app PRIVATE keyboard.c kb_layout.c kb_input.c kb_config.c
-		       kb_rgb.c kb_sinks.c kb_control.c kb_engine.c
+		       kb_sinks.c kb_control.c kb_engine.c
 		       kb_node_bus.c
 		       kb_pointer.c kb_screen.c)
 

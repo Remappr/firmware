@@ -23,6 +23,8 @@
 #include <string.h>
 
 #include "kb_internal.h"
+#include "node_safe_mode.h"
+#include "node_sinks.h" /* NODE_PERIPHERAL_KINDS */
 #include <remappr/slider.h> /* cluster slider space */
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
@@ -30,9 +32,6 @@
 #include <remappr/config_consumer.h> /* the keyboard's tables register as consumers */
 #include <remappr/behavior.h> /* engine pool element types (combo/macro/...) */
 #include <remappr/link_profile.h> /* §8 effective link knobs (N6) */
-#if defined(CONFIG_REMAPPR_BLE)
-#include <remappr/ble.h> /* S6 host link mode */
-#endif
 #if IS_ENABLED(CONFIG_REMAPPR_BATTERY)
 #include <remappr/battery_svc.h> /* §8.1 power-tier COMMIT enforcement (N6) */
 #endif
@@ -123,9 +122,6 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 #endif
 #include <remappr/device_config.h> /* the store, the gate and COMMIT (D1) */
 #include <app_version.h>
-#if defined(CONFIG_REMAPPR_RGB_LED)
-#include <remappr/rgb_led.h> /* a failed COMMIT drops the per-key map */
-#endif
 #if defined(CONFIG_REMAPPR_PART)
 #include <remappr/part_registry.h> /* TBL_SENSOR: sensor-settings plan §4 */
 #endif
@@ -378,14 +374,12 @@ void kb_bind_active_autocorrect(void)
 	const uint8_t *buf;
 	size_t len;
 
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	if (kb_safe_mode) {
+	if (node_recovery()) {
 		/* Recovery runs the compiled-in safe blob; the store's active blob is
 		 * the suspect config, so none of its tables may run (the safe blob
 		 * carries no dictionary). */
 		return;
 	}
-#endif
 
 	if (remappr_device_config_load(&buf, &len) != 0) {
 		return; /* built-in keymap: no blob, nothing to bind */
@@ -406,8 +400,8 @@ REMAPPR_CONFIG_CONSUMER_DEFINE(kb_tbl_autocorrect, NULL, kb_apply_autocorrect);
 static struct remappr_action_binding cfg_action_bindings[KB_CFG_ACTION_BINDINGS_CAP];
 
 /* §F: (re)load the semantic action bindings from a freshly activated blob and
- * hand them to the personality output adapter. Mirrors rgb_apply_blob() — a pure
- * per-table re-decode called on boot load and every COMMIT activation. An absent
+ * hand them to the personality output adapter. A pure per-table re-decode called
+ * on boot load and every COMMIT activation. An absent
  * table decodes to zero bindings, which clears any stale ones. A decode error
  * (over-cap / malformed frame) also clears, so a bad table can never leave the
  * previous config's bindings live. */
@@ -1115,26 +1109,6 @@ static void kb_apply_cluster_tables(const uint8_t *buf, size_t len)
 REMAPPR_CONFIG_CONSUMER_DEFINE(kb_tbl_cluster, NULL, kb_apply_cluster_tables);
 #endif /* CONFIG_REMAPPR_NODE_BUS */
 
-#if defined(CONFIG_REMAPPR_BLE)
-/* Link speed plan S6: the link profile's BLE host mode. Apart from the node
- * bus's profile apply above: a BLE keyboard may have no node bus, and fast is
- * not tied to the gaming profile's wired-power rule. No config, no
- * TBL_LINK_PROFILE or a rejected one = battery (the decoder resets to it). */
-static void kb_apply_ble_host_mode(const uint8_t *buf, size_t len)
-{
-	struct remappr_link_profile p;
-	bool present;
-
-	remappr_link_profile_default(&p);
-	if (buf != NULL) {
-		(void)remappr_config_decode_link_profile(buf, len, &p, &present);
-	}
-	remappr_ble_set_host_fast(p.ble_host_mode == REMAPPR_BLE_HOST_MODE_FAST);
-}
-
-REMAPPR_CONFIG_CONSUMER_DEFINE(kb_tbl_ble_mode, NULL, kb_apply_ble_host_mode);
-#endif /* CONFIG_REMAPPR_BLE */
-
 /* The shared tables this image reads, checked by the same rules the mouse and
  * the joystick use (audit 2026-11 E #30), at the pool sizes it decodes into. */
 static const struct remappr_config_shared_rules kb_shared_rules = {
@@ -1191,7 +1165,7 @@ static int kb_config_check(const uint8_t *blob, size_t len)
 	}
 	rc = remappr_config_check_shared(blob, len, &kb_shared_rules);
 	/* §5.2-J: only the &peripheral kinds this build drives (E #34). */
-	rc = (rc != 0) ? rc : remappr_config_check_peripherals(blob, len, kb_peripheral_kinds());
+	rc = (rc != 0) ? rc : remappr_config_check_peripherals(blob, len, NODE_PERIPHERAL_KINDS);
 	/* §4a: bindings only for the encoders this image can bind; the slider
 	 * service checks TBL_SLIDER the same way, so without it none may bind. */
 	rc = (rc != 0) ? rc : remappr_config_encoders_check(blob, len, KB_ENCODER_SPACE);
@@ -1255,7 +1229,7 @@ static int kb_boot_apply(const uint8_t *blob, size_t len)
 	kb_boot_keymap = NULL;
 	if (blob == NULL) {
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-		if (kb_safe_mode) {
+		if (node_recovery()) {
 			blob = remappr_safe_blob(&len);
 			if (remappr_config_decode_keymap(blob, len, &cfg_pools, &cfg_keymap) ==
 			    REMAPPR_CONFIG_OK) {
@@ -1305,9 +1279,6 @@ static int kb_commit_apply(const uint8_t *blob, size_t len)
 	kb_base_layer_restore(&engine);
 	kb_unicode_mode_restore(&engine); /* the swap took the config's mode */
 	kb_apply_matrix_timing(&cfg_keymap);
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	rgb_apply_blob(blob, len); /* the per-key RGB map from the same blob */
-#endif
 	LOG_INF("Activated app-pushed config (engine gen %u)",
 		remappr_engine_generation(&engine));
 	return 0;
@@ -1329,9 +1300,6 @@ static void kb_commit_defaults(void)
 
 	remappr_engine_set_keymap(&engine, km);
 	kb_apply_matrix_timing(km); /* built-in carries no override: DT defaults */
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	remappr_rgb_led_set_keymap(NULL);
-#endif
 	kb_base_layer_restore(&engine);
 	kb_unicode_mode_restore(&engine);
 }
@@ -1417,16 +1385,14 @@ const struct remappr_keymap *load_stored_config(void)
 	/* What the control core reports (GET_PERSONALITY_MAP): a keyboard NODE,
 	 * with the board's hardware-capability bitmask. */
 	kb_desc.info.hw_caps = kb_caps_bits();
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 	/* In recovery the keyboard runs the compiled-in safe blob, not the user's
 	 * config: say so, so the app offers a re-flash instead of a keymap editor
 	 * over a config that is not running (audit 2026-11 E #33). The store stays
 	 * wired so a host can re-flash (the whole point of recovery). */
-	if (kb_safe_mode) {
+	if (node_recovery()) {
 		kb_desc.info.personality = REMAPPR_PERSONALITY_RECOVERY;
 		kb_desc.recovery = true;
 	}
-#endif
 	(void)remappr_device_config_init(&kb_desc);
 	kb_config_booted = true; /* a later config is a COMMIT: no role change */
 	return kb_boot_keymap;

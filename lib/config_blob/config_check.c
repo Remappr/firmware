@@ -87,8 +87,8 @@ int remappr_config_check_geometry(const uint8_t *buf, size_t len, uint16_t posit
  * type at byte 0 and `tap` at bytes 4..5 (keymap_decode.c). */
 #define BEHAVIOR_REC_LEN 16U
 
-static int check_peripheral_table(const uint8_t *buf, size_t len, uint16_t id,
-				  uint32_t kinds)
+static int check_verb_table(const uint8_t *buf, size_t len, uint16_t id, uint8_t type,
+			    uint32_t verbs)
 {
 	const uint8_t *data;
 	uint32_t dlen;
@@ -108,28 +108,34 @@ static int check_peripheral_table(const uint8_t *buf, size_t len, uint16_t id,
 	}
 	for (uint16_t i = 0; i < count; i++) {
 		const uint8_t *r = &data[2U + (uint32_t)i * BEHAVIOR_REC_LEN];
-		const uint16_t kind = rd_u16(&r[4]);
+		const uint16_t verb = rd_u16(&r[4]);
 
-		if (r[0] != REMAPPR_BH_PERIPHERAL) {
+		if (r[0] != type) {
 			continue;
 		}
-		if (kind >= 32U || (kinds & (1UL << kind)) == 0U) {
+		if (verb >= 32U || (verbs & (1UL << verb)) == 0U) {
 			return REMAPPR_CONFIG_ERR_CAPABILITY;
 		}
 	}
 	return REMAPPR_CONFIG_OK;
 }
 
+int remappr_config_check_verbs(const uint8_t *buf, size_t len, uint8_t type, uint32_t verbs)
+{
+	int rc = check_verb_table(buf, len, REMAPPR_TBL_BEHAVIOR, type, verbs);
+
+	return (rc != REMAPPR_CONFIG_OK)
+		       ? rc
+		       : check_verb_table(buf, len, REMAPPR_TBL_SUBS, type, verbs);
+}
+
 int remappr_config_check_peripherals(const uint8_t *buf, size_t len, uint32_t kinds)
 {
-	int rc = check_peripheral_table(buf, len, REMAPPR_TBL_BEHAVIOR, kinds);
-
-	return (rc != REMAPPR_CONFIG_OK) ? rc
-					 : check_peripheral_table(buf, len, REMAPPR_TBL_SUBS, kinds);
+	return remappr_config_check_verbs(buf, len, REMAPPR_BH_PERIPHERAL, kinds);
 }
 
 /* A TBL_BEHAVIOR-format table holds no record of a type whose family this
- * image built out (the same walk as check_peripheral_table). */
+ * image built out (the same walk as check_verb_table). */
 static int check_family_records(const uint8_t *buf, size_t len, uint16_t id)
 {
 	const uint8_t *data;

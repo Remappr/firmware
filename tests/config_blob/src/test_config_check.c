@@ -314,6 +314,16 @@ ZTEST(config_check, test_peripheral_in_composite_subs_refused)
 		      REMAPPR_CONFIG_OK);
 }
 
+/* The same walk for another behavior's verbs: only its own records count. */
+ZTEST(config_check, test_verbs_of_one_behavior)
+{
+	peripheral_blob(REMAPPR_PERIPH_HAPTIC, false);
+	zassert_equal(remappr_config_check_verbs(b.buf, b.len, REMAPPR_BH_SYSTEM, 0U),
+		      REMAPPR_CONFIG_OK, "no &system record");
+	zassert_equal(remappr_config_check_verbs(b.buf, b.len, REMAPPR_BH_PERIPHERAL, 0U),
+		      REMAPPR_CONFIG_ERR_CAPABILITY);
+}
+
 ZTEST(config_check, test_peripheral_bad_frame_refused)
 {
 	bb_init(&b);

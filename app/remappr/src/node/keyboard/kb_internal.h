@@ -384,34 +384,13 @@ void kb_bind_active_autocorrect(void);
 #endif /* CONFIG_REMAPPR_CONFIG_STORE_FLASH */
 #endif /* CONFIG_REMAPPR_BEHAVIOR */
 
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-/* Recovery verdict: the boot path (main.c) resolves and owns it; load_stored_
- * config() and kb_rgb.c read it. */
-extern bool kb_safe_mode;
-#endif
-
-/* ---- Per-key RGB map (owned by kb_rgb.c) ---------------------------------
- *
- * The config-blob -> per-key color map path: control re-applies a freshly
- * committed blob via rgb_apply_blob(), the boot seed re-applies the stored one
- * via rgb_apply_from_store(), and the run loop / boot seed track the engine's
- * active layer through rgb_last_layer. The effect-driven lighting sink stays in
- * main.c. Guarded to match the definitions (per-key map needs the cfg pools). */
-#if defined(CONFIG_REMAPPR_BEHAVIOR) && \
-	defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH) && defined(CONFIG_REMAPPR_RGB_LED)
-extern uint8_t rgb_last_layer;
-void rgb_apply_blob(const uint8_t *blob, size_t len);
-void rgb_apply_from_store(void);
-#endif
-
 /* ---- Engine + behavior action sinks (owned by main.c / kb_sinks.c) -------
  *
  * The one engine instance + its layer-0 cell grid (eng_cells, filled by
  * engine_setup) are defined in main.c, the composition root. engine_setup()
  * wires the action sinks via engine_register_sinks() — or, under the personality
  * adapter, routes them through adapter_route() — and registers engine_report()
- * as the engine's settled-state output callback. extpower_init() brings the
- * switched peripheral rail up at boot. */
+ * as the engine's settled-state output callback. */
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 #include <remappr/behavior.h> /* remappr_engine / remappr_behavior / remappr_kbd_state */
 /* adapter_route's descriptor type is defined in <remappr/personality_adapter.h>;
@@ -420,7 +399,6 @@ void rgb_apply_from_store(void);
 struct remappr_output_descriptor;
 extern struct remappr_engine engine;
 extern struct remappr_behavior eng_cells[KB_MAX_LAYERS * KB_NUM_POSITIONS];
-void extpower_init(void);
 void engine_report(void *user, const struct remappr_kbd_state *state);
 /* Re-drive the engine's current settled report once the host-link arbiter says
  * a report no host took left the host stale (remappr_host_link_replay_due) — a
@@ -519,9 +497,6 @@ void kb_register_sysctrl_sink(void);
  * system-control sink: the adapter has no peripheral action kind. */
 void kb_register_peripheral_sink(void);
 
-/* The enum remappr_peripheral_kind values this build drives, as a bitmask
- * (bit = kind): what the store gate lets a config bind (audit 2026-11 E #34). */
-uint32_t kb_peripheral_kinds(void);
 #if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 void engine_register_sinks(void);
 #endif

@@ -9,5 +9,5 @@ project(remappr_kb_coordinator_test)
 # (USB stack, bus threads) is built.
 set(KB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../app/remappr/src/node/keyboard)
 target_sources(app PRIVATE src/test_kb_coordinator.c ${KB_DIR}/kb_sinks.c)
-target_include_directories(app PRIVATE ${KB_DIR})
+target_include_directories(app PRIVATE ${KB_DIR} ${KB_DIR}/..)
 target_compile_definitions(app PRIVATE CONFIG_REMAPPR_HID=1 CONFIG_REMAPPR_NODE_BUS=1)

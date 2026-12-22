@@ -50,6 +50,13 @@ static void on_mouse(void *user, enum remappr_mouse_op op, uint8_t code, bool pr
 	mouse_pressed = pressed;
 }
 
+/* No device runtime here: node_sinks.c's own verbs are tests/node_safe_mode's. */
+bool remappr_device_runtime_system_action(uint8_t action)
+{
+	ARG_UNUSED(action);
+	return false;
+}
+
 static struct bb blob;
 
 /* Behaviors: 0 transparent, 1 &mouse KEY middle, 2 &block. Position 0 is the
