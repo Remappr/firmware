@@ -66,8 +66,11 @@ int node_engine_apply(const uint8_t *blob, size_t len);
 /** Does a keymap own button @p pos (not native-only)? */
 bool node_engine_owns(uint16_t pos);
 
-/** One physical edge of button @p pos (call only when node_engine_owns()). */
-void node_engine_edge(uint16_t pos, bool pressed);
+/** One physical edge of button @p pos at @p time_us (0 = now; call only when
+ *  node_engine_owns()). The engine runs up to that time, so a press and a
+ *  release that waited in the queue keep their distance; node_engine_poll()
+ *  then fires what fell due since. */
+void node_engine_edge(uint16_t pos, bool pressed, uint32_t time_us);
 
 /** The node has a route for a direct Consumer action (node_engine_consumer). */
 #if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_HOST_LINK) &&                    \

@@ -284,10 +284,11 @@ bool node_engine_owns(uint16_t pos)
 	return active && pos < keymap.num_positions;
 }
 
-void node_engine_edge(uint16_t pos, bool pressed)
+void node_engine_edge(uint16_t pos, bool pressed, uint32_t time_us)
 {
 	const struct remappr_key_event ev = {
-		.position = pos, .pressed = pressed, .time_us = now_us(),
+		.position = pos, .pressed = pressed,
+		.time_us = (time_us != 0U) ? time_us : now_us(),
 	};
 
 	(void)remappr_engine_post(&eng, &ev);

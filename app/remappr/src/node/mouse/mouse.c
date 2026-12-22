@@ -315,13 +315,13 @@ static void engine_mouse(void *user, enum remappr_mouse_op op, uint8_t code, boo
  * the engine when the keymap binds it, else its native control. */
 void node_input_key(uint16_t physical, bool pressed, uint32_t time_us)
 {
-	ARG_UNUSED(time_us);
+	ARG_UNUSED(time_us); /* no engine: only the edge counts */
 	if (bound_edge((uint8_t)physical, pressed)) {
 		return;
 	}
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	if (node_engine_owns(physical)) {
-		node_engine_edge(physical, pressed);
+		node_engine_edge(physical, pressed, time_us);
 		return;
 	}
 #endif

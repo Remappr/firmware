@@ -126,21 +126,21 @@ ZTEST(node_engine, test_keymap_routes_buttons)
 	zassert_ok(node_engine_apply(blob.buf, blob.len));
 	zassert_true(node_engine_owns(0) && node_engine_owns(POSITIONS - 1));
 
-	node_engine_edge(3, true); /* transparent: native */
-	node_engine_edge(3, false);
+	node_engine_edge(3, true, 0U); /* transparent: native */
+	node_engine_edge(3, false, 0U);
 	zassert_equal(native_down[3], 1);
 	zassert_equal(native_up[3], 1);
 
-	node_engine_edge(0, true); /* &mouse KEY middle */
+	node_engine_edge(0, true, 0U); /* &mouse KEY middle */
 	zassert_equal(mouse_edges, 1);
 	zassert_true(mouse_pressed);
 	zassert_equal(mouse_code, REMAPPR_MBTN_MIDDLE);
-	node_engine_edge(0, false);
+	node_engine_edge(0, false, 0U);
 	zassert_equal(mouse_edges, 2);
 	zassert_false(mouse_pressed);
 
-	node_engine_edge(1, true); /* &block: consumed, never native */
-	node_engine_edge(1, false);
+	node_engine_edge(1, true, 0U); /* &block: consumed, never native */
+	node_engine_edge(1, false, 0U);
 	zassert_equal(native_down[1] + native_up[1], 0);
 	zassert_equal(native_down[0] + native_up[0], 0, "a bound button is not native");
 }
@@ -149,7 +149,7 @@ ZTEST(node_engine, test_new_config_releases_held_native_once)
 {
 	build(POSITIONS, false);
 	zassert_ok(node_engine_apply(blob.buf, blob.len));
-	node_engine_edge(4, true);
+	node_engine_edge(4, true, 0U);
 	zassert_equal(native_down[4], 1);
 
 	build_empty();
@@ -166,9 +166,9 @@ ZTEST(node_engine, test_refused_config_keeps_running_keymap)
 	build(POSITIONS + 1, false); /* one position past the buttons */
 	zassert_equal(node_engine_check(blob.buf, blob.len, NULL, 0), REMAPPR_CONFIG_ERR_BOUNDS);
 
-	node_engine_edge(0, true);
+	node_engine_edge(0, true, 0U);
 	zassert_equal(mouse_edges, 1, "the running keymap still plays");
-	node_engine_edge(0, false);
+	node_engine_edge(0, false, 0U);
 }
 
 ZTEST(node_engine, test_combo_on_direct_button_refused)
@@ -189,12 +189,12 @@ ZTEST(node_engine, test_combo_miss_replays_native_once)
 	build(POSITIONS, true);
 	zassert_ok(node_engine_apply(blob.buf, blob.len));
 
-	node_engine_edge(5, true);
+	node_engine_edge(5, true, 0U);
 	zassert_equal(native_down[5], 0, "held back while the combo may form");
 	k_msleep(60);
 	zassert_true(node_engine_poll(), "the combo window fell due");
 	zassert_equal(native_down[5], 1, "replayed native exactly once");
-	node_engine_edge(5, false);
+	node_engine_edge(5, false, 0U);
 	zassert_equal(native_up[5], 1);
 }
 
@@ -204,7 +204,7 @@ ZTEST(node_engine, test_wait_follows_deadline)
 	build(POSITIONS, true);
 	zassert_ok(node_engine_apply(blob.buf, blob.len));
 	zassert_equal(node_engine_wait_us(UINT32_MAX), UINT32_MAX, "nothing armed");
-	node_engine_edge(5, true);
+	node_engine_edge(5, true, 0U);
 	zassert_true(node_engine_wait_us(UINT32_MAX) <= 50000U, "wakes for the combo window");
 	node_engine_quiesce();
 }
