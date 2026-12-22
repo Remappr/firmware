@@ -268,7 +268,9 @@ bool nb_detect_level(struct nb_port *p);
 
 /* TX path + join action dispatch + input delivery, reached from node_bus_rx.c. */
 void nb_deliver(const struct remappr_input_event *ev);
-void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev);
+/* @return false when @p ev is a press the full tracker cannot hold: drop it, since
+ * a departure could never release it (rule 21). */
+bool nb_track_press(struct nb_port *p, const struct remappr_input_event *ev);
 #if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
 /* One input event received on @p p (node_bus_rx.c): the joined-port check, press
  * tracking and delivery or forwarding. Node-bus thread only. */

@@ -127,13 +127,15 @@ NB_INPUT_LINKAGE void nb_handle_input(struct nb_port *p, const struct remappr_in
 	nb_power_input(); /* §5.8: a member's input is cluster activity */
 
 	if (fwd == REMAPPR_FWD_CONSUME) {
-		nb_track_press(p, ev);
-		nb_deliver(ev);
+		if (nb_track_press(p, ev)) {
+			nb_deliver(ev);
+		}
 	} else if (fwd == REMAPPR_FWD_FORWARD && nb_upstream >= 0) {
 		/* A relay tracks what it forwards per ingress port too, so a departing
 		 * subtree's held keys are released upstream (rule 21 across hops). */
-		nb_track_press(p, ev);
-		(void)nb_forward_upstream(ev); /* §5.2: also joins our snapshot */
+		if (nb_track_press(p, ev)) {
+			(void)nb_forward_upstream(ev); /* §5.2: also joins our snapshot */
+		}
 	}
 }
 
