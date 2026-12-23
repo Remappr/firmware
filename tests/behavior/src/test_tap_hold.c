@@ -332,4 +332,63 @@ ZTEST(tap_hold, test_next_deadline_picks_the_nearest)
 	zassert_equal(dl, MS(40), "the queued event comes before the term");
 }
 
+/* ---- the release debounce at the end of the term ---------------------------- */
+
+static void build_debounced(void)
+{
+	build(REMAPPR_TH_HOLD_PREFERRED, 0, 0, 0);
+	km.release_debounce_ms = 5;
+}
+
+ZTEST(tap_hold, test_release_in_debounce_at_the_term_is_a_tap)
+{
+	uint32_t dl = 0;
+
+	build_debounced();
+	press(0, MS(0));
+	release(0, MS(197));
+	zassert_true(remappr_engine_next_deadline(&g_eng, MS(197), &dl));
+	zassert_equal(dl, MS(202), "the release decides, not the term");
+	tick(MS(200));
+	zassert_equal(cap_count(), 0U, "undecided at the term");
+	zassert_true(remappr_engine_next_deadline(&g_eng, MS(200), &dl));
+	zassert_equal(dl, MS(202), "no wake at the lapsed term");
+	tick(MS(202));
+	zassert_true(cap_key_ever(U_A), "a tap");
+	zassert_false(cap_mods_ever(REMAPPR_MOD_LSHIFT), "never held");
+	zassert_false(cap_has_key(cap_count() - 1, U_A), "A released");
+}
+
+ZTEST(tap_hold, test_bounce_at_the_term_is_a_hold)
+{
+	uint32_t dl = 0;
+
+	build_debounced();
+	press(0, MS(0));
+	release(0, MS(197));
+	tick(MS(200));
+	press(0, MS(201)); /* a bounce: the key never went up */
+	zassert_equal(cap_last()[0], REMAPPR_MOD_LSHIFT, "the lapsed term decides at once");
+	zassert_false(remappr_engine_next_deadline(&g_eng, MS(201), &dl), "nothing left");
+	zassert_false(cap_key_ever(U_A));
+	release(0, MS(300));
+	tick(MS(305));
+	zassert_equal(cap_last()[0], 0, "released");
+}
+
+/* With the cluster's late slack the term is decided after it lapsed, so an edge
+ * past the term can be in the debounce by then: that one held the key. */
+ZTEST(tap_hold, test_release_after_the_term_is_a_hold)
+{
+	build_debounced();
+	remappr_engine_set_late_us(&g_eng, 3000U);
+	press(0, MS(0));
+	release(0, MS(201));
+	tick(MS(203));
+	zassert_equal(cap_last()[0], REMAPPR_MOD_LSHIFT, "held");
+	tick(MS(206));
+	zassert_equal(cap_last()[0], 0, "released");
+	zassert_false(cap_key_ever(U_A), "no tap");
+}
+
 ZTEST_SUITE(tap_hold, NULL, NULL, NULL, NULL, NULL);

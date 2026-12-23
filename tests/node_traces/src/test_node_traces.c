@@ -625,7 +625,7 @@ TRACE(tap_hold_prior_idle, cfg_tap_hold)
 TRACE(tap_hold_own_term, cfg_tap_hold)
 {
 	decide(8);
-	note("80 ms: a tap at 70 ms; at 77 ms the release debounce makes it a hold");
+	note("80 ms: a tap at 70 ms, and at 77 ms, with the release debounce past the term");
 	down(8);
 	wait(70);
 	up(8);

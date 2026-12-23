@@ -1122,7 +1122,7 @@ bool remappr_engine_next_deadline(const struct remappr_engine *e,
 	nearest(e->inq_count > 0U, now_us, &any, &best);
 	/* The categories remappr_engine_tick() fires, with the same armed tests. */
 	nearest(eng_combo_capturing(e), eng_combo_deadline(e) + e->late_us, &any, &best);
-	nearest(eng_pending_active(e), eng_pending_deadline(e) + e->late_us, &any, &best);
+	nearest(eng_pending_timed(e), eng_pending_deadline(e) + e->late_us, &any, &best);
 	nearest(eng_tapdance_active(e), eng_tapdance_deadline(e), &any, &best);
 	nearest(eng_leader_active(e), eng_leader_deadline(e), &any, &best);
 	nearest(eng_macro_waiting(e), eng_macro_resume(e), &any, &best);

@@ -114,10 +114,23 @@ static inline uint32_t eng_pending_deadline(const struct remappr_engine *e)
 	return e->pending.deadline_us;
 }
 
+/* The term can still decide: a decision is open, and its key did not come up in
+ * time for a tap. One that did, with its release still in the debounce, is left
+ * to that release; a bounce cancels it and the term decides after all. */
+static inline bool eng_pending_timed(const struct remappr_engine *e)
+{
+	const struct remappr_pos_state *ps = &e->pos[e->pending.position];
+
+	return e->pending.active &&
+	       !(ps->release_pending &&
+		 eng_before(ps->release_deadline_us - MS_US(e->km->release_debounce_ms),
+			    e->pending.deadline_us));
+}
+
 /* The decision's term lapsed: hold, or tap for tap-unless-interrupted. */
 static inline bool eng_pending_tick(struct remappr_engine *e, uint32_t now)
 {
-	if (!e->pending.active || !eng_due(now, e->pending.deadline_us)) {
+	if (!eng_pending_timed(e) || !eng_due(now, e->pending.deadline_us)) {
 		return false;
 	}
 	e->now_us = e->pending.deadline_us;
@@ -183,6 +196,12 @@ static inline uint32_t eng_pending_deadline(const struct remappr_engine *e)
 {
 	(void)e;
 	return 0U;
+}
+
+static inline bool eng_pending_timed(const struct remappr_engine *e)
+{
+	(void)e;
+	return false;
 }
 
 static inline bool eng_pending_tick(struct remappr_engine *e, uint32_t now)
