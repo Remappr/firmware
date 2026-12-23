@@ -32,8 +32,8 @@
    1830  > key 0 up
    1860  > key 0 down
    2010  keys mods 00 : 2
-   2010  keys mods 00
    2260  > key 0 up
+   2265  keys mods 00
    2560  # another key ends it at once
    2560  > key 0 down
    2590  > key 0 up
@@ -46,12 +46,12 @@
    2980  # a modifier, then a layer
    2980  > key 1 down
    3180  keys mods 02
-   3180  keys mods 00
    3280  > key 8 down
-   3280  keys mods 00 : i
+   3280  keys mods 02 : i
    3300  > key 8 up
-   3305  keys mods 00
+   3305  keys mods 02
    3320  > key 1 up
+   3325  keys mods 00
    3620  > key 1 down
    3650  > key 1 up
    3680  > key 1 down

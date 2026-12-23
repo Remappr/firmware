@@ -114,10 +114,23 @@ static inline uint32_t eng_pending_deadline(const struct remappr_engine *e)
 	return e->pending.deadline_us;
 }
 
+/* The term can still decide: a decision is open, and its key did not come up in
+ * time for a tap. One that did, with its release still in the debounce, is left
+ * to that release; a bounce cancels it and the term decides after all. */
+static inline bool eng_pending_timed(const struct remappr_engine *e)
+{
+	const struct remappr_pos_state *ps = &e->pos[e->pending.position];
+
+	return e->pending.active &&
+	       !(ps->release_pending &&
+		 eng_before(ps->release_deadline_us - MS_US(e->km->release_debounce_ms),
+			    e->pending.deadline_us));
+}
+
 /* The decision's term lapsed: hold, or tap for tap-unless-interrupted. */
 static inline bool eng_pending_tick(struct remappr_engine *e, uint32_t now)
 {
-	if (!e->pending.active || !eng_due(now, e->pending.deadline_us)) {
+	if (!eng_pending_timed(e) || !eng_due(now, e->pending.deadline_us)) {
 		return false;
 	}
 	e->now_us = e->pending.deadline_us;
@@ -185,6 +198,12 @@ static inline uint32_t eng_pending_deadline(const struct remappr_engine *e)
 	return 0U;
 }
 
+static inline bool eng_pending_timed(const struct remappr_engine *e)
+{
+	(void)e;
+	return false;
+}
+
 static inline bool eng_pending_tick(struct remappr_engine *e, uint32_t now)
 {
 	(void)e;
@@ -229,12 +248,13 @@ static inline uint32_t eng_combo_deadline(const struct remappr_engine *e)
 	return e->combo_deadline_us;
 }
 
-/* The formation window lapsed: replay the candidates as ordinary keys. */
+/* The formation window lapsed: the capture ends. */
 static inline bool eng_combo_tick(struct remappr_engine *e, uint32_t now)
 {
 	if (!e->combo_capturing || !eng_due(now, e->combo_deadline_us)) {
 		return false;
 	}
+	e->now_us = e->combo_deadline_us;
 	eng_combo_flush_all(e);
 	return true;
 }

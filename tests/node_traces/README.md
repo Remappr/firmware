@@ -60,9 +60,8 @@ kept loose on purpose, and only they:
   the step, how often, and how long, rounded up to 10 ms (100 ms from 100 ms on).
   The first report after a rest has its exact time; `~` marks one rounded down
   to 10 ms. A different step, rate or acceleration still shows.
-- **What a poll finds**: a report the host did not take (`host_away`), and the
-  LEDs after the app sets the base layer (`key_colors`). Those recordings say
-  from where their times are rounded up to 100 ms.
+- **What a poll finds**: a report the host did not take (`host_away`). That
+  recording says from where its times are rounded up to 100 ms.
 
 The slider's driver reads and filters by itself, counted from power-on.
 

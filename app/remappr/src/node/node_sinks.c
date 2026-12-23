@@ -127,8 +127,11 @@ void node_system_action(void *user, enum remappr_system_action action)
 #endif
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 	case REMAPPR_SYS_CLEAR_STORAGE: {
-		const int rc = remappr_config_store_wipe(remappr_device_config_store());
+		int rc = remappr_config_store_wipe(remappr_device_config_store());
 
+		if (rc == REMAPPR_STORE_OK) {
+			rc = kb_base_layer_forget();
+		}
 		LOG_INF("System action: clear storage (%d); defaults apply on next boot", rc);
 		break;
 	}

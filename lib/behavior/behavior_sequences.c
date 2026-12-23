@@ -18,8 +18,10 @@
  *
  * A tap-dance counts presses of one position within an inter-tap window. The
  * window restarts on each tap; when it lapses (or another key interrupts), the
- * dance fires sub[count-1] (clamped to the last sub) as a complete tap. The key
- * is treated as not held at fire time — multi-tap dances are tap-only in v1.
+ * dance runs sub[count-1] (clamped to the last sub): held until the key's release
+ * if it is still down, else as a complete tap. The position's `down` tells which;
+ * it is clear on one that only borrows the position (an encoder, a combo, a
+ * leader sequence), so those stay complete taps.
  */
 
 static uint32_t tapdance_window_us(struct remappr_engine *e,
@@ -60,7 +62,7 @@ void eng_resolve_tapdance(struct remappr_engine *e)
 		return;
 	}
 
-	/* Fire as a complete tap: the dance has already ended physically. */
+	const bool held = e->pos[td.position].down;
 	struct remappr_key_event ev = {
 		.position = td.position,
 		.pressed = true,
@@ -68,6 +70,9 @@ void eng_resolve_tapdance(struct remappr_engine *e)
 	};
 
 	eng_apply_behavior(e, td.position, sub, &ev, e->last_input_us, e->have_input);
+	if (held) {
+		return; /* its release undoes it, as any key's */
+	}
 	eng_one_shot_release(e, td.position);
 	e->pos[td.position].last_release_us = e->now_us;
 }
@@ -79,6 +84,7 @@ void eng_handle_tapdance(struct remappr_engine *e,
 	struct remappr_tapdance *td = &e->td;
 
 	if (ev->position == td->position) {
+		e->pos[ev->position].down = ev->pressed;
 		if (ev->pressed) {
 			td->count++;
 			td->deadline_us = ev->time_us +

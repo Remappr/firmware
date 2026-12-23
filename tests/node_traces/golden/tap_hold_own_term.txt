@@ -50,9 +50,9 @@
    2860  keys mods 00 : p
    2890  > key 8 down
    2930  > key 15 up
+   2935  keys mods 00
    2950  > key 8 up
-   2955  keys mods 00 : i p
-   2955  keys mods 00 : p
+   2955  keys mods 00 : i
    2955  keys mods 00
    3250  # tap, then hold at once
    3250  > key 8 down
@@ -63,13 +63,13 @@
    3410  keys mods 02
    3630  > key 8 up
    3635  keys mods 00
-   3930  # 80 ms: a tap at 70 ms; at 77 ms the release debounce makes it a hold
+   3930  # 80 ms: a tap at 70 ms, and at 77 ms, with the release debounce past the term
    3930  > key 8 down
    4000  > key 8 up
    4005  keys mods 00 : i
    4005  keys mods 00
    4200  > key 8 down
    4277  > key 8 up
-   4280  keys mods 02
+   4282  keys mods 00 : i
    4282  keys mods 00
    5277  end

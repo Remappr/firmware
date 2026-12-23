@@ -65,6 +65,18 @@ static inline void node_ext_power_init(void)
 }
 #endif
 
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD) && defined(CONFIG_REMAPPR_NODE_ENGINE)
+/** Forget the base layer &setbasesaved kept (kb_engine.c): it names a layer of the
+ *  config, so it goes when that is cleared. The running keymap stays on it.
+ *  @return 0, or a settings error: it is still kept. */
+int kb_base_layer_forget(void);
+#else
+static inline int kb_base_layer_forget(void)
+{
+	return 0;
+}
+#endif
+
 /** Engine system callback. */
 void node_system_action(void *user, enum remappr_system_action action);
 

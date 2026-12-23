@@ -2,19 +2,19 @@
       0  # two keys in time, in either order, and too late
       0  > key 0 down
      10  > key 1 down
-     10  keys mods 00 : 1
+     50  keys mods 00 : 1
      90  > key 0 up
      95  keys mods 00
     110  > key 1 up
     210  > key 1 down
     220  > key 0 down
-    220  keys mods 00 : 1
+    260  keys mods 00 : 1
     300  > key 1 up
     305  keys mods 00
     320  > key 0 up
     420  > key 0 down
     420  > key 1 down
-    420  keys mods 00 : 1
+    470  keys mods 00 : 1
     500  > key 0 up
     505  keys mods 00
     520  > key 1 up
@@ -29,12 +29,10 @@
     880  # three keys
     880  > key 0 down
     890  > key 1 down
-    890  keys mods 00 : 1
     900  > key 2 down
-    950  keys mods 00 : c 1
+    900  keys mods 00 : 2
     980  > key 2 up
     980  > key 1 up
-    985  keys mods 00 : c
     985  keys mods 00
     990  > key 0 up
    1090  # one key alone: tapped, held

@@ -625,7 +625,7 @@ TRACE(tap_hold_prior_idle, cfg_tap_hold)
 TRACE(tap_hold_own_term, cfg_tap_hold)
 {
 	decide(8);
-	note("80 ms: a tap at 70 ms; at 77 ms the release debounce makes it a hold");
+	note("80 ms: a tap at 70 ms, and at 77 ms, with the release debounce past the term");
 	down(8);
 	wait(70);
 	up(8);
@@ -1763,7 +1763,6 @@ TRACE(key_colors, cfg_key_colors)
 	up(0);
 	wait(100);
 	note("the app's base layer");
-	coarse_time(100, "the LEDs follow it at the loop's next pass, up to 50 ms later");
 	set_layer(1);
 	wait(100);
 	set_layer(0);
@@ -2005,12 +2004,13 @@ static void kept_after_reset(void)
 static void kept_after_clear(void)
 {
 	boot();
-	note("the built-in keymap, on the base layer the cleared config kept");
+	note("the built-in keymap, on its own base layer: the kept one went with the config");
 	tap(8, 20);
 	tap(0, 20);
 	push(cfg_kept);
 	tap(8, 20);
-	note("factory reset, by key");
+	note("keep a base layer again, then factory reset, by key");
+	tap(0, 20);
 	tap(6, 20);
 }
 

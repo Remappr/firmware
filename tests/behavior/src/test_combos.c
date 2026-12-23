@@ -75,4 +75,129 @@ ZTEST(combos, test_noncombo_key_aborts)
 	zassert_false(cap_key_ever(U_X), "combo did not fire");
 }
 
+/* ---- a combo whose keys are part of a longer one --------------------------- */
+
+/* 0+1 => X (listed first), 0+1+2 => D, 3+4 => E; key i types the i-th letter. */
+static void build_longer(void)
+{
+	static struct remappr_behavior keys[6];
+	static const uint16_t three[] = {0, 1, 2};
+	static const uint16_t apart[] = {3, 4};
+	static struct remappr_combo list[3];
+
+	for (uint16_t i = 0; i < ARRAY_SIZE(keys); i++) {
+		keys[i] = (struct remappr_behavior){.type = REMAPPR_BH_KEY, .tap = 0x20U + i};
+	}
+	build();
+	list[0] = combos[0];
+	list[1] = (struct remappr_combo){
+		.positions = three,
+		.num_positions = 3,
+		.timeout_ms = 50,
+		.layer = REMAPPR_COMBO_ANY_LAYER,
+		.output = {.type = REMAPPR_BH_KEY, .tap = U_D},
+	};
+	list[2] = (struct remappr_combo){
+		.positions = apart,
+		.num_positions = 2,
+		.timeout_ms = 50,
+		.layer = REMAPPR_COMBO_ANY_LAYER,
+		.output = {.type = REMAPPR_BH_KEY, .tap = U_E},
+	};
+	km.cells = keys;
+	km.num_positions = ARRAY_SIZE(keys);
+	km.combos = list;
+	km.num_combos = ARRAY_SIZE(list);
+	eng_start(&km);
+}
+
+ZTEST(combos, test_longer_combo_wins)
+{
+	build_longer();
+	press(0, MS(0));
+	press(1, MS(10));
+	zassert_equal(cap_count(), 0U, "0+1 waits for key 2");
+	press(2, MS(20));
+	zassert_true(cap_has_key(cap_count() - 1, U_D), "0+1+2 fires at once");
+	zassert_false(cap_key_ever(U_X), "not the shorter one");
+	release(1, MS(30));
+	zassert_false(cap_has_key(cap_count() - 1, U_D), "D up");
+	release(0, MS(40));
+	release(2, MS(50));
+	zassert_equal(cap_count(), 2U, "nothing else");
+}
+
+ZTEST(combos, test_shorter_combo_fires_at_the_window)
+{
+	build_longer();
+	press(0, MS(0));
+	press(1, MS(10));
+	tick(MS(49));
+	zassert_equal(cap_count(), 0U, "still waiting");
+	tick(MS(50));
+	zassert_true(cap_has_key(cap_count() - 1, U_X), "0+1 fires");
+	press(2, MS(60)); /* too late for the longer one */
+	tick(MS(110));
+	zassert_true(cap_has_key(cap_count() - 1, 0x22), "key 2 types");
+	zassert_false(cap_key_ever(U_D));
+	release(0, MS(120));
+	zassert_false(cap_has_key(cap_count() - 1, U_X), "X up");
+}
+
+ZTEST(combos, test_shorter_combo_fires_on_release)
+{
+	build_longer();
+	press(0, MS(0));
+	press(1, MS(10));
+	release(0, MS(20));
+	zassert_equal(cap_count(), 2U, "a complete tap");
+	zassert_true(cap_has_key(0, U_X), "X down");
+	zassert_false(cap_has_key(1, U_X), "X up with the key that ended it");
+	release(1, MS(30));
+	zassert_equal(cap_count(), 2U, "no key left over");
+}
+
+ZTEST(combos, test_shorter_combo_fires_on_another_key)
+{
+	build_longer();
+	press(0, MS(0));
+	press(1, MS(10));
+	press(5, MS(20));
+	zassert_true(cap_has_key(0, U_X), "X first");
+	zassert_true(cap_has_key(1, 0x25), "then key 5");
+	zassert_false(cap_key_ever(0x20), "no member types");
+	zassert_false(cap_key_ever(0x21), "no member types");
+}
+
+ZTEST(combos, test_key_that_ends_the_wait_can_start_a_combo)
+{
+	build_longer();
+	press(0, MS(0));
+	press(1, MS(10));
+	press(3, MS(20));
+	zassert_true(cap_has_key(cap_count() - 1, U_X), "X fires");
+	press(4, MS(30));
+	zassert_true(cap_has_key(cap_count() - 1, U_E), "and 3+4 still forms");
+	zassert_false(cap_key_ever(0x23), "key 3 was captured");
+}
+
+ZTEST(combos, test_combo_without_a_longer_one_does_not_wait)
+{
+	build_longer();
+	press(3, MS(0));
+	press(4, MS(10));
+	zassert_true(cap_has_key(0, U_E), "fires at its last key");
+}
+
+ZTEST(combos, test_waiting_combo_fires_on_a_config_swap)
+{
+	build_longer();
+	press(0, MS(0));
+	press(1, MS(10));
+	remappr_engine_set_keymap(&g_eng, &km);
+	zassert_true(cap_key_ever(U_X), "fired, not replayed as keys");
+	zassert_false(cap_key_ever(0x20));
+	zassert_false(cap_has_key(cap_count() - 1, U_X), "and nothing stays down");
+}
+
 ZTEST_SUITE(combos, NULL, NULL, NULL, NULL, NULL);

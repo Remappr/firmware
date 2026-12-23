@@ -32,6 +32,10 @@ void eng_force_resolve(struct remappr_engine *e)
 	if (eng_tapdance_active(e)) {
 		e->stats.forced_resolves++;
 		eng_resolve_tapdance(e);
+		if (eng_pending_active(e)) {
+			/* The key is still down and the dance picked a tap-hold. */
+			eng_resolve_as_tap(e, false);
+		}
 	}
 	if (eng_leader_active(e)) {
 		eng_leader_cancel(e);
