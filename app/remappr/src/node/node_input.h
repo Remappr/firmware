@@ -72,6 +72,13 @@ extern struct remappr_device_runtime_input node_input;
  *  @return true when a release was owed. */
 bool node_input_run(uint32_t wait_us, uint32_t max);
 
+/** The position of key code @p code: the first function's that knows it, else -1. */
+int node_input_position(uint16_t code);
+
+/** Run position @p pos's native control; a position without one does nothing. For
+ *  the router and for a keyboard, which takes its edges itself. */
+void node_input_native(uint16_t pos, bool pressed);
+
 /* ---- the streams: each one only where the node has the route --------------
  *
  * Keys and encoder detents go to the functions' hooks (node.h). Runs on the

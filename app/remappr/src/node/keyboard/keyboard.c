@@ -15,7 +15,7 @@
  * baked into this file.
  *
  * The node runtime (src/node/main.c) owns main(): it boots this function
- * through remappr_boot_run() with kb_boot_ops and calls its hooks (kb_node_fn)
+ * through remappr_boot_run() with kb_boot_ops and calls its hooks (node_fn_1_keyboard)
  * in the loop.
  * On boards without the HID path (e.g. native_sim, which has no USB controller
  * and no shield), the node logs its boot only — keeping the CI smoke build/run
@@ -614,7 +614,7 @@ static const struct remappr_boot_ops kb_boot_ops = {
 	.config_extra_caps = KB_BOOT_CLUSTER_ENCODERS | KB_BOOT_CLUSTER_SLIDERS,
 };
 
-REMAPPR_NODE_FN_DEFINE(kb_node_fn,
+REMAPPR_NODE_FN_DEFINE(node_fn_1_keyboard,
 	.name = "keyboard_node",
 	.boot = &kb_boot_ops,
 	.boot_state = KB_BOOT_STATE_OUT,
@@ -632,6 +632,6 @@ REMAPPR_NODE_FN_DEFINE(kb_node_fn,
 #else /* !CONFIG_REMAPPR_HID */
 
 /* No HID path (native_sim): the node logs its boot only. */
-REMAPPR_NODE_FN_DEFINE(kb_node_fn, .name = "keyboard_node");
+REMAPPR_NODE_FN_DEFINE(node_fn_1_keyboard, .name = "keyboard_node");
 
 #endif /* CONFIG_REMAPPR_HID */

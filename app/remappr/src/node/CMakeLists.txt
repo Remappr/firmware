@@ -1,6 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
-# The node runtime's one main(), then the function the preset picks.
+if(NOT CONFIG_REMAPPR_NODE_KEYBOARD AND NOT CONFIG_REMAPPR_NODE_MOUSE AND
+   NOT CONFIG_REMAPPR_NODE_JOYSTICK)
+	message(FATAL_ERROR "This node has no function: set CONFIG_REMAPPR_NODE_KEYBOARD, "
+		"CONFIG_REMAPPR_NODE_MOUSE or CONFIG_REMAPPR_NODE_JOYSTICK (a preset does: "
+		"-DFILE_SUFFIX=keyboard, mouse or joystick).")
+endif()
+if((CONFIG_REMAPPR_NODE_JOYSTICK AND (CONFIG_REMAPPR_NODE_KEYBOARD OR CONFIG_REMAPPR_NODE_MOUSE)) OR
+   (CONFIG_REMAPPR_NODE_KEYBOARD AND CONFIG_REMAPPR_NODE_MOUSE))
+	message(FATAL_ERROR "This node has several functions, which do not work together yet: set "
+		"one of CONFIG_REMAPPR_NODE_KEYBOARD, CONFIG_REMAPPR_NODE_MOUSE and "
+		"CONFIG_REMAPPR_NODE_JOYSTICK.")
+endif()
+
+# The node runtime's one main(), then the functions of this node.
 target_sources(app PRIVATE main.c)
 zephyr_linker_sources(SECTIONS node_sections.ld)
 target_include_directories(app PRIVATE .)

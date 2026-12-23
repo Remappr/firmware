@@ -506,7 +506,7 @@ static void mouse_run(enum node_phase phase)
 	}
 }
 
-REMAPPR_NODE_FN_DEFINE(mouse_node_fn,
+REMAPPR_NODE_FN_DEFINE(node_fn_2_pointer,
 	.name = "mouse_node",
 	.boot = &boot_ops,
 	.position = button_position,
@@ -527,6 +527,6 @@ REMAPPR_NODE_FN_DEFINE(mouse_node_fn,
 #else /* !CONFIG_REMAPPR_HID_MOUSE */
 
 /* No HID path (native_sim): the node logs its boot only. */
-REMAPPR_NODE_FN_DEFINE(mouse_node_fn, .name = "mouse_node");
+REMAPPR_NODE_FN_DEFINE(node_fn_2_pointer, .name = "mouse_node");
 
 #endif /* CONFIG_REMAPPR_HID_MOUSE */

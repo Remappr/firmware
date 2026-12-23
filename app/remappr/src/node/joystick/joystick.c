@@ -391,7 +391,7 @@ static void joystick_run(enum node_phase phase)
 	}
 }
 
-REMAPPR_NODE_FN_DEFINE(joystick_node_fn,
+REMAPPR_NODE_FN_DEFINE(node_fn_3_gamepad,
 	.name = "joystick_node",
 	.boot = &boot_ops,
 	.position = joystick_key_position,
@@ -410,6 +410,6 @@ REMAPPR_NODE_FN_DEFINE(joystick_node_fn,
 #else /* !CONFIG_REMAPPR_HID_GAMEPAD */
 
 /* No HID path (native_sim): the node logs its boot only. */
-REMAPPR_NODE_FN_DEFINE(joystick_node_fn, .name = "joystick_node");
+REMAPPR_NODE_FN_DEFINE(node_fn_3_gamepad, .name = "joystick_node");
 
 #endif /* CONFIG_REMAPPR_HID_GAMEPAD */

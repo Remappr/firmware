@@ -28,7 +28,7 @@
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
-#include "node_counts.h" /* the function's own: what this node has */
+#include "node_counts.h" /* what this node has */
 #include "node_input.h"
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include "node_lighting.h"
@@ -93,9 +93,9 @@ static void pass(void)
 	remappr_cluster_fwd_retry();
 #endif
 	run(NODE_TICK);
-#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) || defined(REMAPPR_HAVE_CONTROL)
-	/* On this thread, so a COMMIT can activate a keymap safely. A keyboard with
-	 * no config store serves no control (kb_internal.h), so it links none. */
+#if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
+	/* On this thread, so a COMMIT can activate a keymap safely. A node with no
+	 * config store has no control core to serve. */
 	remappr_device_runtime_control_poll();
 #endif
 #if defined(CONFIG_REMAPPR_RGB_LED) && defined(CONFIG_REMAPPR_NODE_ENGINE)

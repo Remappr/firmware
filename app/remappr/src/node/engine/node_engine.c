@@ -19,7 +19,7 @@
 #include <remappr/host_link.h>
 #endif
 
-#include "node_counts.h" /* the function's own: what this node has */
+#include "node_counts.h" /* what this node has */
 #include "node_engine.h"
 #include "node_sinks.h"
 
@@ -199,7 +199,7 @@ static void sysctrl(void *user, uint16_t usage)
 static void native(void *user, uint16_t pos, bool pressed)
 {
 	ARG_UNUSED(user);
-	if (NE_ENGINE_POSITIONS > NODE_POSITIONS && pos >= NODE_POSITIONS) {
+	if (NE_ENGINE_POSITIONS > NODE_POSITIONS && pos == NE_ENGINE_POSITIONS - 1) {
 		tap_passed = true; /* the tap slot is no button */
 		return;
 	}
