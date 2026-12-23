@@ -25,6 +25,7 @@
 #include "engine/node_engine.h"
 #include "node_safe_mode.h"
 #include "node_sinks.h" /* NODE_PERIPHERAL_KINDS */
+#include "node_tables.h"
 #include <remappr/slider.h> /* cluster slider space */
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
@@ -1008,12 +1009,12 @@ static int kb_config_check_synced(const uint8_t *blob, size_t len)
 	return REMAPPR_CONFIG_OK;
 }
 
-/* Store gate, the keyboard's part: only a keyboard config with a keymap (audit
- * 2026-11 E #27), whose shared tables pass the shared check, whose &peripheral
+/* Store gate, the keyboard's part: only a config with a keymap (audit 2026-11
+ * E #27), whose shared tables pass the shared check, whose &peripheral
  * keys name a driven peripheral and whose encoder and slider bindings name
  * inputs it can bind. A host's new config must also use only the behavior
  * families built in (kb_config_check_push()). device_config adds the
- * rest (a config for this device, TBL_SENSOR fits the sensors present, TBL_POWER,
+ * rest (a config this node can take, TBL_SENSOR fits the sensors present, TBL_POWER,
  * no consumer refuses a table), so only such a config is accepted at VALIDATE
  * and may become active (sensor-settings plan §0). A refused stored slot is
  * kept, not erased (device_config's seed). */
@@ -1022,8 +1023,6 @@ static int kb_config_check(const uint8_t *blob, size_t len)
 	int rc = remappr_config_check_keyboard(blob, len);
 
 	if (rc != REMAPPR_CONFIG_OK) {
-		LOG_WRN("Config v%u refused: not a keyboard config (%d)",
-			sys_get_le32(&blob[8]), rc);
 		return rc;
 	}
 	rc = kb_config_check_synced(blob, len);
@@ -1049,7 +1048,6 @@ static int kb_config_check(const uint8_t *blob, size_t len)
  * macro calls the player makes (config_check.c). A
  * stored or synced one still loads without this: the keys bound to a missing
  * behavior do nothing (kb_log_inert(), GET_BEHAVIORS). */
-#if defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
 static int kb_config_check_push(const uint8_t *blob, size_t len)
 {
 	int rc = remappr_config_check_families(blob, len);
@@ -1065,7 +1063,6 @@ static int kb_config_check_push(const uint8_t *blob, size_t len)
 	 * capacities, before activation and without touching the live pools. */
 	return (rc != 0) ? rc : remappr_config_check_keymap(blob, len, node_engine_pools());
 }
-#endif
 
 /* Count the cells whose behavior this build lacks: the engine skips them. */
 static void kb_log_inert(const struct remappr_keymap *km, const uint8_t *blob)
@@ -1165,9 +1162,9 @@ static struct remappr_device_config_desc kb_desc = {
 	.personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
 	.accept_missing_personality = true,
 	.check = kb_config_check,
-#if defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
+	.tables = NODE_TABLES,
+	.positions = KB_NUM_POSITIONS,
 	.check_push = kb_config_check_push,
-#endif
 	.apply = kb_config_apply,
 	.seed = kb_config_seed,
 };

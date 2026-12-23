@@ -550,6 +550,10 @@ enum remappr_control_event_id {
  * CONFIG_REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH. Without it a host push with one is
  * refused. Set only beside the KEYBOARD namespace. */
 #define REMAPPR_FEAT_MACRO_CALL        (1U << 24)
+/* A config may declare any node personality (keyboard, mouse, joystick): the
+ * node takes it when it can apply every table in it. Without the bit a config
+ * must declare the device's own personality. */
+#define REMAPPR_FEAT_ANY_PERSONALITY   (1U << 25)
 /* Every bit of the behavior-family group (13-20). */
 #define REMAPPR_FEAT_FAMILY_MASK                                              \
 	(REMAPPR_FEAT_BEHAVIOR_FAMILIES | REMAPPR_FEAT_TAP_HOLD |             \

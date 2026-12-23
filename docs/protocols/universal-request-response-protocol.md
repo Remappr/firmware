@@ -1009,7 +1009,29 @@ renumbered.
 | 22  | `CLUSTER_POWER`       | TBL_PERSONALITY `cluster_power` byte (§5.8) |
 | 23  | `TBL_CLUSTER_V2`      | TBL_CLUSTER v2 with the side map (§5.3) |
 | 24  | `MACRO_CALL`          | a TBL_MACRO step may CALL another macro (op 5, arg = macro index), nested up to `CONFIG_REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH` calls (default 4: A calling B is 1). Clear = a push with a call is refused (`ERR_REFERENCE`) |
-| 25-31| reserved             | must be 0 |
+| 25  | `ANY_PERSONALITY`     | a config may declare any node personality (keyboard, mouse, joystick) if the node can apply it, see below. Clear = it must declare the device's own |
+| 26-31| reserved             | must be 0 |
+
+With bit 25 set, the personality a config declares (TBL_PERSONALITY byte 0) is
+a label, and VALIDATE and COMMIT hold a config by that label:
+
+| Declared | On a node | On a dongle |
+| --- | --- | --- |
+| the device's own | taken; a table the image has no reader for does nothing | taken |
+| another node's | taken when it fits (below), else refused | refused |
+| none, or 0 | a keyboard takes it as its own; a mouse or joystick refuses it | refused |
+| dongle | refused | its own |
+| recovery, or a value the firmware does not know | refused | refused |
+
+A config that declares another node's personality fits when its keymap, if it has
+one, has as many positions as the node or a side map (TBL_CLUSTER v2) that covers
+the node and the keymap (`ERR_BOUNDS`); when the image applies every table in it
+(`ERR_CAPABILITY`, also for a table id the firmware does not know and for a
+sensor resolution, an accel curve or a per-key colour map without the hardware);
+and when it passes every check of the image's own configs, such as a keyboard's
+need for a keymap. TBL_NAMES is always allowed. A stored config, and one a member
+takes from its coordinator, skip the table rule: they load, and what they use that
+is missing does nothing. All these refusals reach the host as `ERR_INVALID`.
 
 With bit 13 set, a clear family bit means the keyboard was built without that
 family (lib/behavior/Kconfig): its store gate refuses a config that uses one of

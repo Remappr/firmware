@@ -2,7 +2,8 @@
 /*
  * Tests for the device config service (subsys/remappr/device_config) on the
  * flash simulator: which configs the store gate keeps for an image, with and
- * without the accept-missing-personality flag, the boot-time open / load that
+ * without the accept-missing-personality flag, what a config made for another
+ * node personality must fit, the boot-time open / load that
  * hands the active config to remappr_boot_run() before it is applied, a
  * recovery boot, and the seed a fresh store gets.
  *
@@ -20,6 +21,7 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/ztest.h>
 
+#include <remappr/capabilities.h>
 #include <remappr/config_blob.h>
 #include <remappr/control.h>
 #include <remappr/device_config.h>
@@ -65,7 +67,7 @@ static int seed(uint8_t *buf, size_t cap)
 }
 
 /* One descriptor per boot: the service takes a new pointer as a new image. */
-static struct remappr_device_config_desc boots[32];
+static struct remappr_device_config_desc boots[48];
 static unsigned int boot_count;
 
 static struct remappr_device_config_desc *boot(bool accept_missing)
@@ -80,6 +82,9 @@ static struct remappr_device_config_desc *boot(bool accept_missing)
 			 .personality = REMAPPR_PERSONALITY_KEYBOARD_NODE},
 		.personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
 		.accept_missing_personality = accept_missing,
+		.tables = BIT64(REMAPPR_TBL_PERSONALITY) | BIT64(REMAPPR_TBL_LAYER) |
+			  BIT64(REMAPPR_TBL_CLUSTER) | BIT64(REMAPPR_TBL_MOUSE),
+		.positions = 1U, /* build()'s keymap */
 		.apply = apply,
 	};
 	applied_blob = 0;
@@ -154,18 +159,23 @@ static uint8_t req(uint8_t cmd, const uint8_t *arg, uint16_t arg_len)
 
 /* Push a config through the protocol. @return the VALIDATE status when it is
  * refused there, else the COMMIT status. */
-static uint8_t push(uint32_t ver, enum remappr_personality personality)
+static uint8_t push_blob(const struct bb *b)
 {
-	static struct bb b;
-
-	build(&b, ver, personality);
 	zassert_equal(req(REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0), REMAPPR_CTRL_OK, "begin");
-	zassert_equal(req(REMAPPR_CMD_WRITE_CONFIG_CHUNK, b.buf, (uint16_t)b.len),
+	zassert_equal(req(REMAPPR_CMD_WRITE_CONFIG_CHUNK, b->buf, (uint16_t)b->len),
 		      REMAPPR_CTRL_OK, "chunk");
 
 	const uint8_t v = req(REMAPPR_CMD_VALIDATE_CONFIG, NULL, 0);
 
 	return (v != REMAPPR_CTRL_OK) ? v : req(REMAPPR_CMD_COMMIT_CONFIG, NULL, 0);
+}
+
+static uint8_t push(uint32_t ver, enum remappr_personality personality)
+{
+	static struct bb b;
+
+	build(&b, ver, personality);
+	return push_blob(&b);
 }
 
 /* A thread below the caller's priority, as the node bus is below the main loop. */
@@ -260,8 +270,8 @@ ZTEST(device_config, test_missing_personality_refused_by_default)
 }
 
 /* With the flag (the keyboard: shipped devices hold configs without the
- * table) a config that names no device is this image's own. One that names
- * another device is still refused. */
+ * table) a config that names no device is this image's own. One of another
+ * class is still refused. */
 ZTEST(device_config, test_missing_personality_accepted_with_flag)
 {
 	uint32_t ver = 0;
@@ -276,8 +286,12 @@ ZTEST(device_config, test_missing_personality_accepted_with_flag)
 	zassert_true(remappr_device_config_active(&ver), "active");
 	zassert_equal(ver, 5U, "at its version");
 
-	zassert_not_equal(push(6, REMAPPR_PERSONALITY_MOUSE_NODE), REMAPPR_CTRL_OK,
-			  "a mouse config is not a keyboard's, flag or not");
+	zassert_not_equal(push(6, REMAPPR_PERSONALITY_DONGLE), REMAPPR_CTRL_OK,
+			  "a dongle config is not a node's, flag or not");
+	zassert_not_equal(push(6, REMAPPR_PERSONALITY_RECOVERY), REMAPPR_CTRL_OK,
+			  "nor may a config declare recovery");
+	zassert_not_equal(push(6, (enum remappr_personality)15), REMAPPR_CTRL_OK,
+			  "nor a personality this firmware does not know");
 	zassert_true(remappr_device_config_active(&ver), "the old config stays active");
 	zassert_equal(ver, 5U, "unchanged");
 
@@ -482,6 +496,168 @@ ZTEST(device_config, test_push_check_skips_a_synced_config)
 	/* The flag ends with the adopt: a host push is checked again. */
 	zassert_not_equal(push(22, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK);
 	zassert_equal(applied_version, 21U);
+}
+
+/* ---- a config made for another node personality (composable-node §3.6) ----- */
+
+#define NO_TABLE 0xFFFFU
+
+/* A keymap of @p positions, declared @p p's, plus an empty table @p extra. */
+static const struct bb *other(uint32_t ver, enum remappr_personality p, uint16_t positions,
+			      uint16_t extra)
+{
+	static struct bb b;
+
+	bb_init(&b);
+	bb_personality(&b, (uint8_t)p);
+	if (positions != 0U) {
+		bb_layer(&b, 1, positions, 200, 5);
+	}
+	if (extra != NO_TABLE) {
+		bb_table_begin(&b, extra, 1);
+		bb_put16(&b, 0);
+		bb_table_end(&b);
+	}
+	bb_finalize(&b, 1, 1, ver);
+	while ((b.len % 16U) != 0U) {
+		bb_put8(&b, 0);
+	}
+	return &b;
+}
+
+ZTEST(device_config, test_other_personality_accepted_when_applicable)
+{
+	wipe();
+	zassert_ok(remappr_device_config_init(boot(true)));
+
+	zassert_equal(push(5, REMAPPR_PERSONALITY_MOUSE_NODE), REMAPPR_CTRL_OK);
+	zassert_equal(applied_version, 5U);
+	zassert_equal(push(6, REMAPPR_PERSONALITY_JOYSTICK_NODE), REMAPPR_CTRL_OK);
+	zassert_equal(applied_version, 6U);
+	zassert_equal(push_blob(other(7, REMAPPR_PERSONALITY_MOUSE_NODE, 0, NO_TABLE)),
+		      REMAPPR_CTRL_OK, "whether a keymap is needed is the image's check");
+
+	zassert_ok(remappr_device_config_init(boot(true))); /* reboot */
+	zassert_equal(applied_blob, 1U, "it loads as the stored config");
+	zassert_equal(applied_version, 7U);
+}
+
+ZTEST(device_config, test_other_personality_refused_for_a_table_not_applied)
+{
+	const uint16_t lacking[] = {REMAPPR_TBL_JOYSTICK, REMAPPR_TBL_DONGLE,
+				    63, 64, 64 + REMAPPR_TBL_LAYER, 0x8001};
+
+	wipe();
+	zassert_ok(remappr_device_config_init(boot(true)));
+	for (size_t i = 0; i < ARRAY_SIZE(lacking); i++) {
+		zassert_not_equal(push_blob(other(5, REMAPPR_PERSONALITY_MOUSE_NODE, 1,
+						  lacking[i])),
+				  REMAPPR_CTRL_OK, "table %u", lacking[i]);
+	}
+	zassert_equal(applied_blob, 0U);
+
+	/* The image's own config is taken as before: the table does nothing. */
+	zassert_equal(push_blob(other(5, REMAPPR_PERSONALITY_KEYBOARD_NODE, 1,
+				      REMAPPR_TBL_JOYSTICK)), REMAPPR_CTRL_OK);
+	zassert_equal(push_blob(other(6, REMAPPR_PERSONALITY_UNKNOWN, 1,
+				      REMAPPR_TBL_JOYSTICK)), REMAPPR_CTRL_OK);
+	zassert_equal(applied_version, 6U);
+}
+
+/* The image reads TBL_MOUSE, but a sensor resolution needs a sensor. */
+ZTEST(device_config, test_other_personality_refused_for_missing_hardware)
+{
+	static struct bb b;
+
+	for (int sensor = 0; sensor <= 1; sensor++) {
+		struct remappr_device_config_desc *d = boot(true);
+
+		wipe();
+		d->info.hw_caps = (sensor != 0) ? REMAPPR_CAP_POINTER : 0U;
+		zassert_ok(remappr_device_config_init(d));
+		bb_init(&b);
+		bb_personality(&b, REMAPPR_PERSONALITY_MOUSE_NODE);
+		bb_mouse(&b, 1600, 0, 0, NULL, 0);
+		bb_finalize(&b, 1, 1, 5);
+		while ((b.len % 16U) != 0U) {
+			bb_put8(&b, 0);
+		}
+		zassert_equal(push_blob(&b) == REMAPPR_CTRL_OK, sensor != 0);
+	}
+}
+
+ZTEST(device_config, test_other_personality_refused_for_another_geometry)
+{
+	const struct remappr_cluster_side sides[] = {{.side = 0, .rows = 1, .cols = 1},
+						     {.side = 1, .rows = 1, .cols = 2}};
+	static struct bb b;
+	struct remappr_device_config_desc *d;
+
+	wipe();
+	zassert_ok(remappr_device_config_init(boot(true)));
+	zassert_not_equal(push_blob(other(5, REMAPPR_PERSONALITY_MOUSE_NODE, 2, NO_TABLE)),
+			  REMAPPR_CTRL_OK, "two keys on a node of one");
+	/* The image's own: as before, a cluster keymap may be larger. */
+	zassert_equal(push_blob(other(5, REMAPPR_PERSONALITY_KEYBOARD_NODE, 2, NO_TABLE)),
+		      REMAPPR_CTRL_OK);
+
+	/* A side map with a side of this node's size covers a larger keymap. */
+	bb_init(&b);
+	bb_personality(&b, REMAPPR_PERSONALITY_MOUSE_NODE);
+	bb_layer(&b, 1, 3, 200, 5);
+	bb_cluster_v2(&b, NULL, 0, sides, ARRAY_SIZE(sides));
+	bb_finalize(&b, 1, 1, 6);
+	while ((b.len % 16U) != 0U) {
+		bb_put8(&b, 0);
+	}
+	zassert_equal(push_blob(&b), REMAPPR_CTRL_OK);
+	zassert_equal(applied_version, 6U);
+
+	/* A stored one is held to the geometry too: the node may have been
+	 * another device before this firmware. */
+	d = boot(true);
+	d->positions = 9U;
+	zassert_ok(remappr_device_config_init(d));
+	zassert_equal(applied_version, 5U, "the other slot's, which is the image's own");
+}
+
+/* A table the image no longer applies does not cost it a stored or synced config. */
+ZTEST(device_config, test_other_personality_stored_and_synced_configs_load)
+{
+	struct remappr_device_config_desc *d;
+	const struct bb *b;
+
+	wipe();
+	zassert_ok(remappr_device_config_init(boot(true)));
+	zassert_equal(push(5, REMAPPR_PERSONALITY_MOUSE_NODE), REMAPPR_CTRL_OK);
+
+	d = boot(true);
+	d->tables = 0U;
+	zassert_ok(remappr_device_config_init(d));
+	zassert_equal(applied_version, 5U, "stored");
+	b = other(6, REMAPPR_PERSONALITY_MOUSE_NODE, 1, REMAPPR_TBL_JOYSTICK);
+	zassert_ok(remappr_device_config_adopt(b->buf, b->len));
+	zassert_equal(applied_version, 6U, "synced");
+	b = other(7, REMAPPR_PERSONALITY_DONGLE, 1, NO_TABLE);
+	zassert_equal(remappr_device_config_adopt(b->buf, b->len), -ENODEV, "a dongle's");
+	zassert_not_equal(push(8, REMAPPR_PERSONALITY_MOUSE_NODE), REMAPPR_CTRL_OK,
+			  "a push is held to the tables again");
+}
+
+ZTEST(device_config, test_dongle_takes_only_its_own)
+{
+	struct remappr_device_config_desc *d = boot(false);
+
+	wipe();
+	d->personality = REMAPPR_PERSONALITY_DONGLE;
+	zassert_ok(remappr_device_config_init(d));
+	zassert_not_equal(push(5, REMAPPR_PERSONALITY_KEYBOARD_NODE), REMAPPR_CTRL_OK);
+	zassert_not_equal(push(5, REMAPPR_PERSONALITY_MOUSE_NODE), REMAPPR_CTRL_OK);
+	zassert_not_equal(push(5, REMAPPR_PERSONALITY_JOYSTICK_NODE), REMAPPR_CTRL_OK);
+	zassert_not_equal(push(5, REMAPPR_PERSONALITY_RECOVERY), REMAPPR_CTRL_OK);
+	zassert_not_equal(push(5, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK);
+	zassert_equal(push(5, REMAPPR_PERSONALITY_DONGLE), REMAPPR_CTRL_OK);
+	zassert_equal(applied_version, 5U);
 }
 
 /* ---- a cluster coordinator's config on a module of 17 keys (§5.5) --------- */

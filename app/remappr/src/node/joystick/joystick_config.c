@@ -32,6 +32,7 @@
 
 #include "joystick_app.h"
 #include "node_safe_mode.h"
+#include "node_tables.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
@@ -384,7 +385,9 @@ static struct remappr_device_config_desc desc = {
 	},
 	.personality = REMAPPR_PERSONALITY_JOYSTICK_NODE,
 	.check = check,
-#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
+	.tables = NODE_TABLES,
+	.positions = JOYSTICK_KEY_COUNT,
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	.check_push = node_engine_check_push,
 #endif
 	.apply = apply,

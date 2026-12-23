@@ -183,6 +183,59 @@ ZTEST(node_sinks, test_a_verb_nothing_does_is_refused)
 			  REMAPPR_CTRL_OK);
 }
 
+/* A config labelled for a keyboard: the node takes one it can apply, runs it
+ * after a restart too, and stays what it is (composable-node plan §3.6). */
+ZTEST(node_sinks, test_a_config_with_a_keyboard_label)
+{
+	const struct cell key = {REMAPPR_BH_NONE};
+	const struct {
+		uint16_t table; /* one more, empty */
+		bool taken;
+	} cases[] = {
+		{REMAPPR_TBL_CLUSTER, false},
+		{REMAPPR_TBL_DONGLE, false},
+		{REMAPPR_TBL_MOUSE, false}, /* a joystick's; malformed on a mouse */
+		{REMAPPR_TBL_NAMES, true},
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		bb_init(&b);
+		bb_personality(&b, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+		put_keymap(&key, 1);
+		bb_table_begin(&b, cases[i].table, 1);
+		bb_put16(&b, 0);
+		bb_table_end(&b);
+		node_blob_end(&b, ++version);
+		zassert_equal(node_push(&b) == REMAPPR_CTRL_OK, cases[i].taken, "table %u",
+			      cases[i].table);
+	}
+	for (int boot = 0; boot < 2; boot++) {
+		button(0, true);
+		zassert_equal(node_buttons, 0U, "blocked by the keymap");
+		button(0, false);
+		zassert_true(native6());
+		node_power_lost();
+		node_boot_for(GOOD_MS);
+	}
+
+	bb_init(&b);
+	bb_personality(&b, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	put_keymap(&key, 1);
+	put_lighting(HUE_OTHER);
+	node_blob_end(&b, ++version);
+	zassert_equal(node_push(&b) == REMAPPR_CTRL_OK, IS_ENABLED(CONFIG_REMAPPR_RGB_LED));
+
+	bb_init(&b);
+	bb_personality(&b, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	bb_layer(&b, 1, BUTTONS - 1U, 200, 0);
+	bb_behaviors_begin(&b, 1);
+	bb_behavior(&b, REMAPPR_BH_TRANS, 0, 0, 0, 0, 0, 0, 0);
+	bb_behaviors_end(&b);
+	bb_bindings(&b, (const uint16_t[BUTTONS]){0}, BUTTONS - 1U);
+	node_blob_end(&b, ++version);
+	zassert_not_equal(node_push(&b), REMAPPR_CTRL_OK, "another number of keys");
+}
+
 ZTEST(node_sinks, test_system_verb)
 {
 	zassert_equal(push_key((struct cell){REMAPPR_BH_SYSTEM, REMAPPR_SYS_CLEAR_STORAGE}),

@@ -1057,20 +1057,6 @@ int remappr_config_decode_cluster_mode(const uint8_t *buf, size_t len,
 int remappr_config_decode_cluster_power(const uint8_t *buf, size_t len,
 					uint8_t *cluster_power_out);
 
-/**
- * Check that a validated blob is meant for this device: its TBL_PERSONALITY
- * byte 0 must equal @p want. Images that own their config through the
- * device-config service gate every slot and every staged blob on it, so a
- * keyboard config pushed to a dongle is refused instead of half-applied.
- *
- * @return REMAPPR_CONFIG_OK on a match; REMAPPR_CONFIG_ERR_MISSING when the blob
- *         declares no personality; REMAPPR_CONFIG_ERR_DEVICE when it declares a
- *         different one; REMAPPR_CONFIG_ERR_TABLE_VER / _TABLE_FRAME on a
- *         malformed table.
- */
-int remappr_config_check_personality(const uint8_t *buf, size_t len,
-				     enum remappr_personality want);
-
 /* ---- dongle settings decode (device-config plan, step 1) ----------------- */
 
 /*
@@ -1443,23 +1429,19 @@ int remappr_config_decode_actions(const uint8_t *buf, size_t len,
 // Pattern check: no GoF pattern (-) — rejected — two pure validators over the existing decoders, a plain rules struct
 
 /**
- * The keyboard store gate's kind check: a config a keyboard can run. It must
- * declare the keyboard personality, or none (a config written before
- * TBL_PERSONALITY, or the seeded built-in keymap), and carry a keymap
- * (TBL_LAYER and TBL_BINDING). A mouse, joystick or dongle config, or one with
- * no keymap, is refused instead of becoming active and failing to decode on
- * every boot.
+ * The keyboard store gate's keymap check: a keyboard runs only a config that
+ * carries one (TBL_LAYER and TBL_BINDING); without it the config would become
+ * active and fail to decode on every boot. Which personalities it may declare
+ * is device_config's question.
  *
- * @return REMAPPR_CONFIG_OK; REMAPPR_CONFIG_ERR_DEVICE for another declared
- *         personality; REMAPPR_CONFIG_ERR_MISSING with no keymap;
- *         REMAPPR_CONFIG_ERR_TABLE_VER / _TABLE_FRAME on a malformed
- *         TBL_PERSONALITY.
+ * @return REMAPPR_CONFIG_OK, or REMAPPR_CONFIG_ERR_MISSING with no keymap.
  */
 int remappr_config_check_keyboard(const uint8_t *buf, size_t len);
 
 /**
- * The geometry gate for a keyboard config a cluster coordinator syncs (§5.5): a
- * member of @p positions keys takes it only when
+ * The geometry gate for a keymap made for another node: one a cluster
+ * coordinator syncs (§5.5), or one in a config that declares another node
+ * personality (device_config). A node of @p positions keys takes it only when
  *   - the keymap has exactly @p positions; or
  *   - the config's TBL_CLUSTER v2 side map has a side of that many keys and the
  *     keymap holds the whole map; or

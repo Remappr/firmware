@@ -201,6 +201,8 @@ LIMITS_FEATURE_BITS = (
     (1 << 23, "tbl-cluster-v2"),
     # A TBL_MACRO step may CALL another macro (REMAPPR_MACRO_CALL).
     (1 << 24, "macro-call"),
+    # A config may declare any node personality, if the node can apply it.
+    (1 << 25, "any-personality"),
 )
 CMD_GET_DIAGNOSTICS = 0x50
 CMD_GET_ERROR_COUNTERS = 0x51   # §20: version|flags|u32 mic|u16 chan|u16 resync
