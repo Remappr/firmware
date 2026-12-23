@@ -2,6 +2,7 @@
 
 # The node runtime's one main(), then the function the preset picks.
 target_sources(app PRIVATE main.c)
+zephyr_linker_sources(SECTIONS node_sections.ld)
 target_include_directories(app PRIVATE .)
 # Only with a HID path (the native_sim boot-log build has nothing to bring up).
 if(CONFIG_REMAPPR_BOOT_SEQUENCE)

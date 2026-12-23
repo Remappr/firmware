@@ -62,6 +62,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include "mouse_config.h"
 #include "node_action.h"
 #include "node_bringup.h"
+#include "node_counts.h"
 #include "node_hold.h"
 #include "node_input.h"
 #if defined(CONFIG_REMAPPR_RGB_LED)
@@ -298,11 +299,12 @@ static const node_route_fn routes[] = {
 };
 
 /* Run @p physical's bound action. False when it has none, or one this mouse
- * cannot do: then the button map applies. */
-static bool bound_edge(uint8_t physical, bool pressed)
+ * cannot do. */
+static bool bound_edge(uint16_t physical, bool pressed, uint32_t time_us)
 {
-	const struct remappr_action *a = mouse_config_binding(physical);
+	const struct remappr_action *a = mouse_config_binding((uint8_t)physical);
 
+	ARG_UNUSED(time_us);
 	return a != NULL &&
 	       node_action_run(REMAPPR_PERSONALITY_MOUSE_NODE, &action_caps, routes,
 			       ARRAY_SIZE(routes), a, physical, pressed);
@@ -340,32 +342,6 @@ static void engine_mouse(void *user, enum remappr_mouse_op op, uint8_t code, boo
 	} else if (pressed) {
 		LOG_WRN("Pointer op %d on a mouse button: not supported here", (int)op);
 	}
-}
-#endif
-
-/* A physical button edge (plan §1 button contract): its direct action, else
- * the engine when the keymap binds it, else its native control. */
-void node_input_key(uint16_t physical, bool pressed, uint32_t time_us)
-{
-	ARG_UNUSED(time_us); /* no engine: only the edge counts */
-	if (bound_edge((uint8_t)physical, pressed)) {
-		return;
-	}
-#if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	if (node_engine_owns(physical)) {
-		node_engine_edge(physical, pressed, time_us);
-		return;
-	}
-#endif
-	native_edge(physical, pressed);
-}
-
-#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
-/* What no binding takes scrolls (node_input_motion()). The end of the encoder's
- * input report sends what either did. */
-bool node_input_encoder(uint8_t index, int32_t dir)
-{
-	return node_engine_encoder(index, dir);
 }
 #endif
 
@@ -432,11 +408,9 @@ static void follow_settings(void)
 
 /* ---- the input router's side (node_input.h) ---- */
 
-NODE_INPUT_DEFINE(REMAPPR_MOUSE_BUTTONS, CONFIG_REMAPPR_MOUSE_EVENT_QUEUE_DEPTH);
-
 /* Map a BTN_* code to its 0-based HID mouse button index, or -1 if unhandled.
  * Bit 0 left, 1 right, 2 middle, then back/forward/side/extra/task. */
-int node_input_position(uint16_t code)
+static int button_position(uint16_t code)
 {
 	switch (code) {
 	case INPUT_BTN_LEFT:    return 0;
@@ -547,7 +521,7 @@ static const struct remappr_boot_ops boot_ops = {
 /* One loop pass (the node runtime feeds the watchdog around it). */
 static void step(void)
 {
-	if (node_input_run(loop_wait_us(), CONFIG_REMAPPR_MOUSE_EVENT_QUEUE_DEPTH)) {
+	if (node_input_run(loop_wait_us(), NODE_INPUT_BATCH)) {
 		flush(); /* a release the full queue could not take */
 	}
 #if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
@@ -575,18 +549,24 @@ static void step(void)
 #endif
 }
 
-const struct node_function node_function = {
+REMAPPR_NODE_FN_DEFINE(mouse_node_fn,
 	.name = "mouse_node",
 	.loop_name = "mouse loop",
 	.boot = &boot_ops,
+	.position = button_position,
+	.edge = bound_edge,
+	.native = native_edge,
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+	/* What no binding takes scrolls (node_input_motion()). The end of the
+	 * encoder's input report sends what either did. */
+	.encoder = node_engine_encoder,
+#endif
 	.step = step,
-};
+);
 
 #else /* !CONFIG_REMAPPR_HID_MOUSE */
 
 /* No HID path (native_sim): the node logs its boot only. */
-const struct node_function node_function = {
-	.name = "mouse_node",
-};
+REMAPPR_NODE_FN_DEFINE(mouse_node_fn, .name = "mouse_node");
 
 #endif /* CONFIG_REMAPPR_HID_MOUSE */

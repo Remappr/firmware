@@ -20,6 +20,11 @@
 #define NODE_ENCODERS         KB_ENCODER_SPACE
 #define NODE_SLIDERS          KB_SLIDER_SPACE
 
+/* The input queue, and what one loop pass takes from it: the engine's own input
+ * ring, so a long burst still pumps between batches. */
+#define NODE_INPUT_DEPTH CONFIG_REMAPPR_KB_EVENT_QUEUE_DEPTH
+#define NODE_INPUT_BATCH REMAPPR_BEHAVIOR_EVENT_QUEUE
+
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 #define NODE_CELLS KB_CFG_CELLS_CAP
 /* At least one record per built-in cell: the seed encodes the built-in grid one

@@ -20,4 +20,8 @@
 #define NODE_ENCODERS DT_NUM_INST_STATUS_OKAY(gpio_qdec)
 #define NODE_SLIDERS  DT_NUM_INST_STATUS_OKAY(remappr_slider)
 
+/* The input queue; one loop pass takes all of it. */
+#define NODE_INPUT_DEPTH CONFIG_REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH
+#define NODE_INPUT_BATCH NODE_INPUT_DEPTH
+
 #endif /* REMAPPR_NODE_COUNTS_H_ */

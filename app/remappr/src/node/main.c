@@ -1,7 +1,7 @@
 /*
  * Remappr node runtime: the one main() of every input device image (keyboard,
  * mouse, joystick; docs/plans/universal-device-model.md §3.1, ruling Q16). The
- * preset's function (node.h) supplies the boot steps and the loop step.
+ * function the image links (node.h) supplies the boot steps and the loop step.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
@@ -18,7 +18,9 @@ LOG_MODULE_REGISTER(remappr_node_main, LOG_LEVEL_INF);
 
 int main(void)
 {
-	const struct node_function *fn = &node_function;
+	const struct remappr_node_fn *fn;
+
+	STRUCT_SECTION_GET(remappr_node_fn, 0, &fn);
 
 	LOG_INF("Remappr %s boot", fn->name);
 #if defined(CONFIG_REMAPPR_BOOT_SEQUENCE)

@@ -55,6 +55,7 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #include "joystick_app.h"
 #include "node_action.h"
 #include "node_bringup.h"
+#include "node_counts.h"
 #include "node_input.h"
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include "node_lighting.h"
@@ -64,8 +65,6 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
-
-NODE_INPUT_DEFINE(JOYSTICK_POSITIONS_MAX, CONFIG_REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH);
 
 static struct remappr_joy_state st;
 static int16_t value[REMAPPR_JOY_INPUTS_MAX];
@@ -204,32 +203,20 @@ static void native_edge(uint16_t pos, bool pressed)
 	dirty = true;
 }
 
-/* A button edge (behavior-editing plan §1 button contract): its direct action,
- * else (none, or one a joystick cannot do) the engine when the keymap binds
- * the button, else its native control. */
-void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
+/* Run button @p pos's bound action. False when it has none, or one a joystick
+ * cannot do. Whoever takes the edge, it may change the report. */
+static bool bound_edge(uint16_t pos, bool pressed, uint32_t time_us)
 {
-	ARG_UNUSED(time_us); /* no engine: only the edge counts */
-
 	const struct remappr_action *bound = joystick_binding(pos);
 
-	if (bound != NULL && emit(bound, pos, pressed)) {
-		dirty = true;
-		return;
-	}
-#if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	if (node_engine_owns(pos)) {
-		node_engine_edge(pos, pressed, time_us);
-		dirty = true;
-		return;
-	}
-#endif
-	native_edge(pos, pressed);
+	ARG_UNUSED(time_us);
+	dirty = true;
+	return bound != NULL && emit(bound, pos, pressed);
 }
 
 #if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
 /* An encoder does what the config binds, else nothing. */
-bool node_input_encoder(uint8_t index, int32_t dir)
+static bool encoder_step(uint8_t index, int32_t dir)
 {
 	(void)node_engine_encoder(index, dir);
 	dirty = true;
@@ -336,7 +323,7 @@ static void wait_events(void)
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	wait_us = node_engine_wait_us(wait_us); /* tap-hold, macro steps */
 #endif
-	(void)node_input_run(wait_us, CONFIG_REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH);
+	(void)node_input_run(wait_us, NODE_INPUT_BATCH);
 }
 
 #if !defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
@@ -432,18 +419,22 @@ static void step(void)
 	}
 }
 
-const struct node_function node_function = {
+REMAPPR_NODE_FN_DEFINE(joystick_node_fn,
 	.name = "joystick_node",
 	.loop_name = "joystick loop",
 	.boot = &boot_ops,
+	.position = joystick_key_position,
+	.edge = bound_edge,
+	.native = native_edge,
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+	.encoder = encoder_step,
+#endif
 	.step = step,
-};
+);
 
 #else /* !CONFIG_REMAPPR_HID_GAMEPAD */
 
 /* No HID path (native_sim): the node logs its boot only. */
-const struct node_function node_function = {
-	.name = "joystick_node",
-};
+REMAPPR_NODE_FN_DEFINE(joystick_node_fn, .name = "joystick_node");
 
 #endif /* CONFIG_REMAPPR_HID_GAMEPAD */

@@ -191,11 +191,9 @@ static enum remappr_slider_result kb_slider_bind(const struct remappr_slider_mov
 
 static void kb_engine_position(uint16_t pos, bool pressed, uint32_t time_us);
 
-NODE_INPUT_DEFINE(KB_NUM_POSITIONS, CONFIG_REMAPPR_KB_EVENT_QUEUE_DEPTH);
-
 /* §4a: one detent of cluster encoder @p at fires the keymap's encoder binding. An
  * image that decodes no encoder bindings has none to fire. */
-static void kb_encoder(uint8_t at, int32_t dir)
+static void __maybe_unused kb_encoder(uint8_t at, int32_t dir)
 {
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
 	(void)node_engine_encoder(at, dir);
@@ -205,8 +203,9 @@ static void kb_encoder(uint8_t at, int32_t dir)
 #endif
 }
 
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
 /* One of THIS node's encoders. A keyboard has no wheel to fall back to. */
-bool node_input_encoder(uint8_t index, int32_t dir)
+static bool kb_input_encoder(uint8_t index, int32_t dir)
 {
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	struct remappr_cluster_side_range own;
@@ -234,6 +233,7 @@ bool node_input_encoder(uint8_t index, int32_t dir)
 #endif
 	return true;
 }
+#endif
 
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 /* What a follower sent, queued by the node-bus RX (kb_node_bus.c): a §F pointer
@@ -266,8 +266,9 @@ void node_input_remote(const struct node_input_event *ev)
 }
 #endif
 
-/* One of THIS node's key edges, at its local position. */
-void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
+/* One of THIS node's key edges, at its local position. The keyboard takes them all:
+ * it has no native controls, and its keys have a place in the cluster keymap. */
+static bool kb_input_edge(uint16_t pos, bool pressed, uint32_t time_us)
 {
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	struct remappr_cluster_side_range own;
@@ -285,6 +286,7 @@ void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
 #else
 	kb_engine_position(pos, pressed, time_us);
 #endif
+	return true;
 }
 
 /* One key position edge at its engine (cluster keymap) position. Its direct action
@@ -632,22 +634,24 @@ static const struct remappr_boot_ops kb_boot_ops = {
 	.config_extra_caps = KB_BOOT_CLUSTER_ENCODERS | KB_BOOT_CLUSTER_SLIDERS,
 };
 
-const struct node_function node_function = {
+REMAPPR_NODE_FN_DEFINE(kb_node_fn,
 	.name = "keyboard_node",
 	.loop_name = "keyboard loop",
 	.boot = &kb_boot_ops,
 	.boot_state = KB_BOOT_STATE_OUT,
+	.position = kb_input_position,
+	.edge = kb_input_edge,
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+	.encoder = kb_input_encoder,
+#endif
 	.step = kb_step,
-};
-
+);
 
 #endif /* CONFIG_REMAPPR_BEHAVIOR */
 
 #else /* !CONFIG_REMAPPR_HID */
 
 /* No HID path (native_sim): the node logs its boot only. */
-const struct node_function node_function = {
-	.name = "keyboard_node",
-};
+REMAPPR_NODE_FN_DEFINE(kb_node_fn, .name = "keyboard_node");
 
 #endif /* CONFIG_REMAPPR_HID */

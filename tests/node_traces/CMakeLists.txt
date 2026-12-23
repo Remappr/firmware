@@ -33,3 +33,5 @@ target_sources(native_simulator INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/host.c
 # The node owns main(); the test runs it in a thread of its own.
 set_source_files_properties(${NODE_DIR}/main.c PROPERTIES
 	COMPILE_DEFINITIONS main=node_main)
+# The node's link-time list of functions.
+zephyr_linker_sources(SECTIONS ${NODE_DIR}/node_sections.ld)

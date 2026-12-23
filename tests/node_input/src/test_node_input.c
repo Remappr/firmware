@@ -18,11 +18,13 @@
 #include <remappr/slider.h>
 #include <remappr/slider_input.h>
 
+#include "node.h"
+#include "node_counts.h"
 #include "node_input.h"
 
 LOG_MODULE_REGISTER(remappr_devrt, LOG_LEVEL_WRN);
 
-#define DEPTH    4
+#define DEPTH    NODE_INPUT_DEPTH
 #define ENCODERS IS_ENABLED(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
 #define SLIDERS  IS_ENABLED(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
 #define POINTER  IS_ENABLED(CONFIG_REMAPPR_NODE_INPUT_POINTER)
@@ -39,7 +41,7 @@ static const struct device *const paw = DEVICE_DT_GET(DT_NODELABEL(paw));
 
 static const uint16_t codes[] = {INPUT_KEY_A, INPUT_KEY_B, INPUT_KEY_C, INPUT_KEY_D, INPUT_KEY_E};
 
-NODE_INPUT_DEFINE(ARRAY_SIZE(codes), DEPTH);
+BUILD_ASSERT(ARRAY_SIZE(codes) == NODE_POSITIONS);
 
 struct got {
 	char what; /* k key, e encoder, m motion, s sync, a axis, r remote */
@@ -57,7 +59,7 @@ static void note(char what, int32_t a, int32_t b)
 	got[got_n++] = (struct got){what, a, b};
 }
 
-int node_input_position(uint16_t code)
+static int position(uint16_t code)
 {
 	for (size_t i = 0; i < ARRAY_SIZE(codes); i++) {
 		if (codes[i] == code) {
@@ -67,16 +69,17 @@ int node_input_position(uint16_t code)
 	return -1;
 }
 
-void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
+static bool edge(uint16_t pos, bool pressed, uint32_t time_us)
 {
 	key_time = time_us;
 	note('k', pos, pressed);
+	return true;
 }
 
 /* Which detents the function leaves to the pointer stream: from this one on. */
 static int leave_from = INT_MAX;
 
-bool node_input_encoder(uint8_t index, int32_t dir)
+static bool encoder(uint8_t index, int32_t dir)
 {
 	if (leave_from <= 0) {
 		return false;
@@ -85,6 +88,8 @@ bool node_input_encoder(uint8_t index, int32_t dir)
 	note('e', index, dir);
 	return true;
 }
+
+REMAPPR_NODE_FN_DEFINE(fake_fn, .position = position, .edge = edge, .encoder = encoder);
 
 void node_input_motion(uint16_t code, int32_t value)
 {

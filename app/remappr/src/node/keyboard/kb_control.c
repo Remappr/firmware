@@ -20,7 +20,6 @@
 
 #include "kb_internal.h"
 #include "engine/node_engine.h"
-#include "node_input.h"
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR) && \
 	defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
@@ -199,7 +198,7 @@ static int input_key_geom(void *user, uint16_t pos, struct remappr_input_def *ou
 static int input_code_position(void *user, uint16_t code)
 {
 	ARG_UNUSED(user);
-	return node_input_position(code);
+	return kb_input_position(code);
 }
 
 static struct remappr_input_table kb_inputs = {
