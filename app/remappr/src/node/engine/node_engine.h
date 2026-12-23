@@ -44,7 +44,8 @@ struct node_engine_desc {
 	void (*native)(uint16_t pos, bool pressed);
 	/** &mouse sink (pointer ops); NULL = this node has no pointer route. */
 	remappr_mouse_cb mouse;
-	/** The keymap to run without a config's; NULL = the engine idles. */
+	/** The keymap to run without a config's; NULL = the engine idles
+	 *  (a keyboard must give one). */
 	const struct remappr_keymap *fallback;
 	/** Where keyboard reports go; NULL = the host link. */
 	remappr_report_cb report;
