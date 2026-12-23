@@ -373,6 +373,11 @@ image reports is derived from its function set (KBD → KEYBOARD_NODE, POINTER o
 → MOUSE_NODE, GAMEPAD → JOYSTICK_NODE), so existing clients see the same value
 they see today. `GET_DEVICE_INFO` stays frozen at 16 bytes (RUCP §7.1).
 
+The personality a config declares is a label too. A node takes a config of any
+node personality it can apply, and boots as what its image is; only the class
+still counts: a dongle takes a dongle's config and a node a node's. The rules are
+in [RUCP](../protocols/universal-request-response-protocol.md) at GET_LIMITS bit 25.
+
 ### 3.5 Migration of shipped devices
 
 The move is invisible to a device in the field (invariant 7):
@@ -766,8 +771,8 @@ Both paths, as ruled:
 Rulings (2026-11-19, D3 part 6):
 
 - **The gate is the member's.** Every member pulls the same blob; its own
-  device_config gate (personality, then every table's check) decides, as for a
-  pushed blob (`remappr_device_config_adopt()`). A blob it cannot take is
+  device_config gate (class of device, then every table's check) decides, as for
+  a pushed blob (`remappr_device_config_adopt()`). A blob it cannot take is
   latched, it keeps its own config, and NS_CLUSTER event `CONFIG_REFUSED` (0x04:
   u16 short_id, u8 9, u32 version, u32 crc, u8 reason) tells the app: another
   device, a table it cannot apply, too big
@@ -1131,6 +1136,7 @@ families). New bits:
 | 22 | CLUSTER_POWER | `cluster_power` byte in TBL_PERSONALITY (§5.8) |
 | 23 | TBL_CLUSTER_V2 | TBL_CLUSTER v2 with the side map (§5.3, §7.6) |
 | 24 | MACRO_CALL | a TBL_MACRO CALL step (behavior redesign phase 6) |
+| 25 | ANY_PERSONALITY | a config that declares another node personality than the device's (§3.4) |
 
 Each bit is set only by an image that applies the field, as for bits 6–11.
 
