@@ -1,6 +1,6 @@
 /*
  * Store gates (audit 2026-11 E #27, #30) on native_sim: the keyboard accepts
- * only a keyboard config with a keymap, and every image checks the shared
+ * only a config with a keymap, and every image checks the shared
  * tables (TBL_RADIO, TBL_MOUSE, TBL_ACTION_BINDING) by the same rules at its
  * own pool sizes.
  *
@@ -40,7 +40,8 @@ static int keyboard_check(void)
 	return remappr_config_check_keyboard(b.buf, b.len);
 }
 
-ZTEST(config_check, test_keyboard_accepts_its_own_and_legacy)
+/* Whose config it is, is device_config's question (tests/device_config). */
+ZTEST(config_check, test_keyboard_accepts_a_keymap)
 {
 	keymap_blob(REMAPPR_PERSONALITY_KEYBOARD_NODE);
 	zassert_equal(keyboard_check(), REMAPPR_CONFIG_OK, "declared keyboard");
@@ -49,23 +50,8 @@ ZTEST(config_check, test_keyboard_accepts_its_own_and_legacy)
 	zassert_equal(keyboard_check(), REMAPPR_CONFIG_OK,
 		      "no TBL_PERSONALITY: a legacy or seeded keyboard config");
 
-	keymap_blob(REMAPPR_PERSONALITY_UNKNOWN);
-	zassert_equal(keyboard_check(), REMAPPR_CONFIG_OK, "explicit unknown");
-}
-
-ZTEST(config_check, test_keyboard_refuses_other_devices)
-{
-	const uint8_t others[] = {
-		REMAPPR_PERSONALITY_MOUSE_NODE, REMAPPR_PERSONALITY_DONGLE,
-		REMAPPR_PERSONALITY_JOYSTICK_NODE, REMAPPR_PERSONALITY_RECOVERY,
-		15, /* a personality this firmware does not know */
-	};
-
-	for (size_t i = 0; i < ARRAY_SIZE(others); i++) {
-		keymap_blob(others[i]);
-		zassert_equal(keyboard_check(), REMAPPR_CONFIG_ERR_DEVICE,
-			      "personality %u refused", others[i]);
-	}
+	keymap_blob(REMAPPR_PERSONALITY_MOUSE_NODE);
+	zassert_equal(keyboard_check(), REMAPPR_CONFIG_OK, "another node's label");
 }
 
 ZTEST(config_check, test_keyboard_refuses_keymap_less)
@@ -80,16 +66,6 @@ ZTEST(config_check, test_keyboard_refuses_keymap_less)
 	bb_init(&b);
 	bb_layer(&b, 1, 1, 200, 0);
 	zassert_equal(keyboard_check(), REMAPPR_CONFIG_ERR_MISSING, "no binding");
-}
-
-ZTEST(config_check, test_keyboard_refuses_malformed_personality)
-{
-	bb_init(&b);
-	bb_table_begin(&b, REMAPPR_TBL_PERSONALITY, 9); /* unknown version */
-	bb_put8(&b, REMAPPR_PERSONALITY_KEYBOARD_NODE);
-	bb_table_end(&b);
-	bb_layer(&b, 1, 1, 200, 0);
-	zassert_equal(keyboard_check(), REMAPPR_CONFIG_ERR_TABLE_VER);
 }
 
 /* ---- shared tables ------------------------------------------------------ */

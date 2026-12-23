@@ -63,10 +63,9 @@ enum remappr_boot_phase {
  *                       resolved role.
  * - @c transports_start: start control + output transports (USB/BLE/radio),
  *                       given the resolved role.
- * - @c default_personality: the app's baseline identity, used when no valid
- *                       config declares one (a keyboard_node image knows it is a
- *                       keyboard even with no stored config). Leave 0
- *                       (REMAPPR_PERSONALITY_UNKNOWN) to require a config.
+ * - @c default_personality: what the image is, whatever its config declares.
+ *                       Leave 0 (REMAPPR_PERSONALITY_UNKNOWN) to take the
+ *                       personality a valid config declares.
  * - @c config_extra_caps: REMAPPR_CAP_* a stored config may bind although the
  *                       board itself lacks them, because the image binds them
  *                       on other cluster members (a coordinator with no

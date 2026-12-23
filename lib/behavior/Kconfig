@@ -163,8 +163,6 @@ config REMAPPR_BEHAVIOR_MACROS
 	depends on REMAPPR_BEHAVIOR_MACROS_CHOSEN
 	default y
 	select REMAPPR_BEHAVIOR_MACRO_PLAYER
-	# A host push may carry a call this image cannot play (config_check.c).
-	select REMAPPR_DEVICE_CONFIG_PUSH_CHECK if REMAPPR_DEVICE_CONFIG
 	help
 	  Keymap macros (TBL_MACRO) and the dynamic record / play slots. Off,
 	  the slots are not allocated; the macro player stays while Unicode or

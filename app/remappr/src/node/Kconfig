@@ -81,6 +81,14 @@ config REMAPPR_NODE_INPUT_REMOTE
 	bool
 	default y if REMAPPR_NODE_KEYBOARD && REMAPPR_NODE_BUS
 
+# A node takes a config of any node personality it can apply.
+config REMAPPR_DEVICE_CONFIG_PUSH_CHECK
+	default y if REMAPPR_DEVICE_CONFIG
+
+# Only a keyboard in a cluster reads TBL_CLUSTER.
+config REMAPPR_CONFIG_BLOB_SIDE_MAP
+	default n if !REMAPPR_NODE_KEYBOARD || !REMAPPR_NODE_BUS
+
 # The config's lights and its BLE host mode are config consumers of every node
 # (node_lighting.c, node_bringup.c).
 config REMAPPR_CONFIG_CONSUMERS

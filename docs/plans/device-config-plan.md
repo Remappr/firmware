@@ -68,6 +68,10 @@ refused at VALIDATE (`ERR_INVALID`) and never becomes active; at boot a refused
 slot is skipped. `REMAPPR_PERSONALITY_DONGLE = 4` took the first reserved
 value. The JSON side already has `node.personality: "dongle"`.
 
+Since then (composable nodes, phase 4) the guard is by class: a dongle still takes
+only a dongle config, but a node takes a config of any node personality it can
+apply ([universal device model](universal-device-model.md) §3.4).
+
 ### 3. New and extended tables (append-only)
 
 | Table | For | Fields |

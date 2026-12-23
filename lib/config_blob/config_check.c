@@ -1,6 +1,6 @@
 /*
  * Remappr config blob — store gates shared by the images (audit 2026-11 E #27,
- * #30). The keyboard's kind check, and one check of the tables more than one
+ * #30). The keyboard's keymap check, and one check of the tables more than one
  * image reads, so every image refuses the same malformed table at VALIDATE
  * instead of one refusing it and another applying its defaults in silence.
  * Pure C over the decoders, unit-tested on native_sim.
@@ -20,20 +20,10 @@
 
 int remappr_config_check_keyboard(const uint8_t *buf, size_t len)
 {
-	enum remappr_personality p = REMAPPR_PERSONALITY_UNKNOWN;
-	int rc = remappr_config_decode_personality(buf, len, &p);
 	const uint8_t *data;
 	uint32_t dlen;
 	uint16_t ver;
 
-	if (rc != REMAPPR_CONFIG_OK) {
-		return rc;
-	}
-	/* UNKNOWN (absent or 0) is a keyboard config from before TBL_PERSONALITY,
-	 * or the built-in keymap the keyboard seeds itself. */
-	if (p != REMAPPR_PERSONALITY_UNKNOWN && p != REMAPPR_PERSONALITY_KEYBOARD_NODE) {
-		return REMAPPR_CONFIG_ERR_DEVICE;
-	}
 	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_LAYER, &ver, &data, &dlen) ||
 	    !remappr_blob_find_table(buf, len, REMAPPR_TBL_BINDING, &ver, &data, &dlen)) {
 		return REMAPPR_CONFIG_ERR_MISSING;
@@ -65,6 +55,9 @@ int remappr_config_check_geometry(const uint8_t *buf, size_t len, uint16_t posit
 
 	if (keymap == positions) {
 		return REMAPPR_CONFIG_OK;
+	}
+	if (!IS_ENABLED(CONFIG_REMAPPR_CONFIG_BLOB_SIDE_MAP)) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
 	if (remappr_config_decode_cluster_sides(buf, len, sides, ARRAY_SIZE(sides), &count) !=
 	    REMAPPR_CONFIG_OK) {

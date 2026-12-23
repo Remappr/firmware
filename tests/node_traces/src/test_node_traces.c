@@ -1791,6 +1791,24 @@ static void cfg_other(struct bb *b)
 	put_light(b, 85U);
 }
 
+/* The label of a mouse, and only tables this keyboard applies. */
+static void cfg_mouse_label(struct bb *b)
+{
+	bb_personality(b, REMAPPR_PERSONALITY_MOUSE_NODE);
+	cfg_other(b);
+}
+
+TRACE(config_labelled_mouse, cfg_mouse_label)
+{
+	show_leds();
+	tap(0, 30);
+	down(16);
+	wait(20);
+	tap(0, 30);
+	up(16);
+	wait(50);
+}
+
 /* A combo on a behavior that is not there. */
 static void cfg_broken(struct bb *b)
 {

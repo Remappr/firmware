@@ -1,6 +1,6 @@
 /*
  * Remappr device config service (see remappr/device_config.h): the flash config
- * store, gated on the image's personality, plus a control core whose COMMIT
+ * store, gated on what the image can apply, plus a control core whose COMMIT
  * applies the new config through the image's apply().
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
@@ -18,6 +18,7 @@
 #include <remappr/config_consumer.h>
 #endif
 #include <remappr/byte_order.h>
+#include <remappr/capabilities.h>
 #include <remappr/config_blob.h>
 #include <remappr/config_store.h>
 #include <remappr/control_contributor.h>
@@ -147,40 +148,80 @@ static int diag_fill(void *user, struct remappr_diagnostics *out)
 }
 #endif
 
-/* The config names this image, or (accept_missing_personality) no device. */
-static int check_device(const uint8_t *blob, size_t len)
+/* The class guard: the config declares this image's personality, none
+ * (accept_missing_personality), or on a node another node's: @p other, for
+ * check_other(). */
+static int check_device(const uint8_t *blob, size_t len, bool *other)
 {
 	enum remappr_personality p;
-	int rc;
+	int rc = remappr_config_decode_personality(blob, len, &p); /* absent: UNKNOWN */
 
-	if (!desc->accept_missing_personality) {
-		return remappr_config_check_personality(blob, len, desc->personality);
-	}
-	rc = remappr_config_decode_personality(blob, len, &p); /* absent: UNKNOWN */
-	if (rc != REMAPPR_CONFIG_OK) {
+	*other = false;
+	if (rc != REMAPPR_CONFIG_OK || p == desc->personality) {
 		return rc;
 	}
-	return (p == REMAPPR_PERSONALITY_UNKNOWN || p == desc->personality)
-		       ? REMAPPR_CONFIG_OK
-		       : REMAPPR_CONFIG_ERR_DEVICE;
+	if (p == REMAPPR_PERSONALITY_UNKNOWN) {
+		return desc->accept_missing_personality ? REMAPPR_CONFIG_OK
+							: REMAPPR_CONFIG_ERR_MISSING;
+	}
+	/* DONGLE is not a known one: it is no node's. */
+	*other = IS_ENABLED(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK) &&
+		 remappr_personality_is_known(p) && p != REMAPPR_PERSONALITY_RECOVERY &&
+		 desc->personality != REMAPPR_PERSONALITY_DONGLE;
+	return *other ? REMAPPR_CONFIG_OK : REMAPPR_CONFIG_ERR_DEVICE;
 }
 
 #if defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
 /* A cluster coordinator's config is being adopted: it loads like a stored one. */
 static bool adopting;
 
-/* A host's new config must also pass the image's push check. */
-static int check_push(const uint8_t *blob, size_t len, bool staged)
+/* A config made for another node personality: its keymap must be for this node's
+ * keys, and a host's new one may hold only what this image applies. (In one of
+ * its own, a table the image lacks does nothing.) */
+static int check_other(const uint8_t *blob, size_t len, bool staged)
 {
-	if (!staged || adopting || desc->check_push == NULL) {
+	/* Bindings are the image's own check's: a coordinator binds its members'. */
+	const struct remappr_capabilities caps = {
+		.bits = desc->info.hw_caps | REMAPPR_CAP_ENCODERS | REMAPPR_CAP_SLIDERS,
+	};
+	struct remappr_blob_iter it;
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t id;
+	uint16_t ver;
+
+	const int rc = remappr_config_check_geometry(blob, len, desc->positions, 0U);
+
+	/* No keymap: the image's own check says whether it needs one. */
+	if ((rc != REMAPPR_CONFIG_OK && rc != REMAPPR_CONFIG_ERR_MISSING) || !staged) {
+		return (rc == REMAPPR_CONFIG_ERR_MISSING) ? REMAPPR_CONFIG_OK : rc;
+	}
+	remappr_blob_iter_init(&it, blob, len);
+	while (remappr_blob_iter_next(&it, &id, &ver, &data, &dlen)) {
+		if (id >= 64U || (desc->tables & BIT64(id)) == 0U) {
+			return REMAPPR_CONFIG_ERR_CAPABILITY;
+		}
+	}
+	return remappr_caps_validate_blob(blob, len, &caps, NULL);
+}
+
+/* What a config must pass beyond its class and tables. A coordinator's config
+ * passes: the image's check judged its geometry, with the parent's. */
+static int check_fit(const uint8_t *blob, size_t len, bool other, bool staged)
+{
+	if (adopting) {
 		return 0;
 	}
-	return desc->check_push(blob, len);
+	const int rc = other ? check_other(blob, len, staged) : REMAPPR_CONFIG_OK;
+
+	return (rc != 0 || !staged || desc->check_push == NULL) ? rc
+								 : desc->check_push(blob, len);
 }
 #define SET_ADOPTING(on) (adopting = (on))
 #else
-static inline int check_push(const uint8_t *blob, size_t len, bool staged)
+static inline int check_fit(const uint8_t *blob, size_t len, bool other, bool staged)
 {
+	ARG_UNUSED(other);
 	ARG_UNUSED(blob);
 	ARG_UNUSED(len);
 	ARG_UNUSED(staged);
@@ -189,13 +230,14 @@ static inline int check_push(const uint8_t *blob, size_t len, bool staged)
 #define SET_ADOPTING(on) ((void)0)
 #endif
 
-/* Store gate: keep only a config that declares this image's personality and
- * whose tables the image can apply (a host's new config: and its push check). */
+/* Store gate: keep only a config of this image's class whose tables the image
+ * can apply (a host's new config: and its push check). */
 static int accept_for_this_device(void *user, const uint8_t *blob, size_t len, bool staged)
 {
 	ARG_UNUSED(user);
 
-	int rc = check_device(blob, len);
+	bool other;
+	int rc = check_device(blob, len, &other);
 
 	if (rc != REMAPPR_CONFIG_OK) {
 		LOG_WRN("Config v%u refused: not for this device (%d)",
@@ -203,7 +245,7 @@ static int accept_for_this_device(void *user, const uint8_t *blob, size_t len, b
 		return rc;
 	}
 	rc = check_all(blob, len);
-	rc = (rc != 0) ? rc : check_push(blob, len, staged);
+	rc = (rc != 0) ? rc : check_fit(blob, len, other, staged);
 	if (rc != 0) {
 		LOG_WRN("Config v%u refused: bad table (%d)", rd_u32(&blob[8]), rc);
 	}
@@ -332,7 +374,9 @@ int remappr_device_config_adopt(const uint8_t *blob, size_t len)
 	if (padded > remappr_config_store_capacity(&store)) {
 		return -EFBIG;
 	}
-	if (check_device(blob, len) != REMAPPR_CONFIG_OK) {
+	bool other;
+
+	if (check_device(blob, len, &other) != REMAPPR_CONFIG_OK) {
 		return -ENODEV;
 	}
 	if (check_all(blob, len) != 0) {

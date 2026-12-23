@@ -1,10 +1,7 @@
 /*
- * Dongle settings (TBL_DONGLE) and the device-type check
- * (remappr_config_check_personality) on native_sim: an absent table sets
- * nothing, a set field decodes, a clear field reads zero whatever its bytes,
- * out-of-range values and a roster horizon shorter than the failsafe are
- * refused, and a config for another device is told apart from one that names
- * none.
+ * Dongle settings (TBL_DONGLE) on native_sim: an absent table sets nothing, a set field decodes, a clear field reads zero whatever its bytes,
+ * and out-of-range values and a roster horizon shorter than the failsafe are
+ * refused.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
@@ -144,26 +141,6 @@ ZTEST(dongle_decode, test_short_frame_and_version)
 	bb_finalize(&b, 1, 1, 1);
 	zassert_equal(remappr_config_decode_dongle(b.buf, b.len, &out),
 		      REMAPPR_CONFIG_ERR_TABLE_VER);
-}
-
-static int check(int personality)
-{
-	bb_init(&b);
-	if (personality >= 0) {
-		bb_personality(&b, (uint8_t)personality);
-	}
-	bb_finalize(&b, 1, 1, 1);
-	return remappr_config_check_personality(b.buf, b.len,
-						REMAPPR_PERSONALITY_DONGLE);
-}
-
-ZTEST(dongle_decode, test_check_personality)
-{
-	zassert_equal(check(REMAPPR_PERSONALITY_DONGLE), REMAPPR_CONFIG_OK);
-	zassert_equal(check(REMAPPR_PERSONALITY_KEYBOARD_NODE),
-		      REMAPPR_CONFIG_ERR_DEVICE, "a keyboard config is refused");
-	zassert_equal(check(-1), REMAPPR_CONFIG_ERR_MISSING,
-		      "a config that names no device is refused");
 }
 
 ZTEST_SUITE(dongle_decode, NULL, NULL, NULL, NULL, NULL);

@@ -9,8 +9,8 @@ config REMAPPR_DEVICE_CONFIG
 	select REMAPPR_CONFIG_STORE_FLASH
 	help
 	  Lets an image (the keyboard, the mouse, the joystick, the dongle) be
-	  configured by a pushed config: the flash config store, gated on the
-	  image's personality, plus the
+	  configured by a pushed config: the flash config store, gated on what
+	  the image can apply, plus the
 	  control core that answers the config verbs and applies a committed
 	  config through the image's apply() (subsys/remappr/device_config/include/remappr/device_config.h).
 	  Also answers GET_DIAGNOSTICS when REMAPPR_DIAGNOSTICS_SVC is on (the
@@ -21,11 +21,14 @@ if REMAPPR_DEVICE_CONFIG
 config REMAPPR_DEVICE_CONFIG_PUSH_CHECK
 	bool "Refuse a host's config that uses what this image lacks"
 	select REMAPPR_CONFIG_STORE_GATE_STAGED
+	select REMAPPR_CAPABILITIES
 	help
-	  The image's check_push hook runs on a host's new config at VALIDATE
-	  and COMMIT. A stored config and one a cluster coordinator syncs skip
-	  it and still load. Selected by an image that can lack something a
-	  config uses (a keyboard with a behavior family built out).
+	  The gate of a node image. A config may declare any node personality
+	  (GET_LIMITS bit ANY_PERSONALITY): a host's new one is refused at
+	  VALIDATE and COMMIT when it holds a table this image does not apply,
+	  and the image's check_push hook runs on every new one. A stored
+	  config and one a cluster coordinator syncs skip both and still load.
+	  Off (the dongle), a config must declare the image's own personality.
 
 config REMAPPR_DEVICE_CONFIG_MAX_BYTES
 	int "Largest config accepted (bytes)"

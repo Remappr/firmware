@@ -84,6 +84,25 @@ ZTEST(boot_no_modules, test_boot_resolves_the_role)
 	zassert_equal(seen.personality, REMAPPR_PERSONALITY_MOUSE_NODE);
 }
 
+/* The image is what it is: a config that declares another node's personality
+ * (the store gate took it) does not change the role it boots with. */
+ZTEST(boot_no_modules, test_config_label_does_not_change_the_image)
+{
+	const struct remappr_boot_ops ops = {
+		.board_caps = caps_fn,
+		.config_load = cfg_load,
+		.pipelines_start = pipe_fn,
+		.default_personality = REMAPPR_PERSONALITY_MOUSE_NODE,
+	};
+	struct remappr_boot_state st;
+
+	build_personality(REMAPPR_PERSONALITY_JOYSTICK_NODE); /* this board cannot be one */
+	zassert_ok(remappr_boot_run(&ops, &st));
+	zassert_true(st.config_valid);
+	zassert_equal(st.role.personality, REMAPPR_PERSONALITY_MOUSE_NODE);
+	zassert_false(st.role.fallback);
+}
+
 /* A personality the board cannot run still falls back to the safe default. */
 ZTEST(boot_no_modules, test_unsupported_personality_falls_back)
 {
