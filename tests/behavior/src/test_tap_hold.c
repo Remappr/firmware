@@ -391,4 +391,63 @@ ZTEST(tap_hold, test_release_after_the_term_is_a_hold)
 	zassert_false(cap_key_ever(U_A), "no tap");
 }
 
+/* ---- keys that were down before the tap-hold ------------------------------- */
+
+ZTEST(tap_hold, test_earlier_key_goes_up_while_undecided)
+{
+	build(REMAPPR_TH_BALANCED, 0, 0, 0);
+	press(1, MS(0));
+	press(0, MS(10));
+	release(1, MS(20));
+	zassert_equal(cap_count(), 2U, "B down, B up");
+	zassert_false(cap_has_key(1, U_B), "up at its release");
+	press(1, MS(30)); /* again, now behind the decision */
+	zassert_equal(cap_count(), 2U, "captured");
+	release(0, MS(40));
+	zassert_true(cap_has_key(2, U_A), "the tap comes first");
+	zassert_true(cap_has_key(cap_count() - 1, U_B), "then B");
+	release(1, MS(50));
+	zassert_false(cap_has_key(cap_count() - 1, U_B), "B up");
+}
+
+ZTEST(tap_hold, test_earlier_shift_still_covers_the_tap)
+{
+	build(REMAPPR_TH_BALANCED, 0, 0, 0);
+	cells[1].tap = U_LSHIFT;
+	press(1, MS(0));
+	press(0, MS(10));
+	release(1, MS(20));
+	release(0, MS(30));
+	for (uint16_t i = 0; i < cap_count(); i++) {
+		zassert_true(!cap_has_key(i, U_A) || cap_mods(i) == REMAPPR_MOD_LSHIFT,
+			     "a capital");
+	}
+	zassert_true(cap_key_ever(U_A));
+	zassert_equal(cap_last()[0], 0, "Shift up after it");
+}
+
+ZTEST(tap_hold, test_earlier_layer_still_covers_a_captured_key)
+{
+	static struct remappr_behavior two_layers[6];
+
+	build(REMAPPR_TH_BALANCED, 0, 0, 0);
+	cells[1] = (struct remappr_behavior){.type = REMAPPR_BH_MOMENTARY, .hold = 1};
+	memcpy(two_layers, cells, sizeof(cells));
+	two_layers[3] = (struct remappr_behavior){.type = REMAPPR_BH_TRANS};
+	two_layers[4] = (struct remappr_behavior){.type = REMAPPR_BH_TRANS};
+	two_layers[5] = (struct remappr_behavior){.type = REMAPPR_BH_KEY, .tap = U_D};
+	km.cells = two_layers;
+	km.num_layers = 2;
+	press(1, MS(0));
+	press(0, MS(10));
+	press(2, MS(20)); /* pressed on layer 1 */
+	release(1, MS(30));
+	release(0, MS(40));
+	zassert_true(cap_key_ever(U_D), "layer 1's key");
+	zassert_false(cap_key_ever(U_C), "not layer 0's");
+	release(2, MS(50));
+	press(2, MS(60));
+	zassert_true(cap_has_key(cap_count() - 1, U_C), "the layer is gone after it");
+}
+
 ZTEST_SUITE(tap_hold, NULL, NULL, NULL, NULL, NULL);

@@ -52,9 +52,9 @@
    2860  keys mods 00 : p
    2890  > key 4 down
    2930  > key 15 up
+   2935  keys mods 00
    2950  > key 4 up
-   2955  keys mods 00 : e p
-   2955  keys mods 00 : p
+   2955  keys mods 00 : e
    2955  keys mods 00
    3250  # tap, then hold at once
    3250  > key 4 down

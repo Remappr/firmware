@@ -569,6 +569,16 @@ void eng_on_release(struct remappr_engine *e,
 }
 
 #if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
+/* Does the release of @p ps wait for the open decision? Only a position that is
+ * down has a release that was not captured behind its own press. That one can go
+ * out at once, unless the position owns a layer or only modifiers: the undecided
+ * key and the captured ones were pressed under those. */
+static bool release_waits(const struct remappr_pos_state *ps)
+{
+	return !ps->down || !ps->has_output || ps->pushed_layer >= 0 ||
+	       (ps->out_mods != 0U && ps->out_usage == 0U);
+}
+
 /* Handle an event while a tap-hold decision is pending (capture/resolve). */
 static void handle_pending(struct remappr_engine *e,
 			   const struct remappr_key_event *ev)
@@ -630,6 +640,10 @@ static void handle_pending(struct remappr_engine *e,
 	    ev->position == p->interrupt_pos) {
 		eng_resolve_as_hold(e);
 		eng_process_event(e, ev);
+		return;
+	}
+	if (!release_waits(&e->pos[ev->position])) {
+		eng_on_release(e, ev);
 		return;
 	}
 	eng_capture_event(e, ev);
