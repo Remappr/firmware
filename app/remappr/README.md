@@ -19,11 +19,26 @@ and options. Sysbuild names the image `remappr`, so image-scoped arguments are
 | `sim` | [cluster simulator node](src/sim/README.md) | `src/sim/` | test harness for `tools/cluster_sim`; role fragments `main_sim.conf`, `election_sim.conf`, `config_sync_sim.conf`; demo services `rgb_sim.conf`, `haptic_sim.conf`, `oled_sim.conf` |
 
 The keyboard, mouse and joystick are functions of one node runtime,
-`src/node/`. Its `main.c` is the only `main()` of these images: it boots the
-function through `remappr_boot_run()` and runs its loop. Each preset picks one
-function (`CONFIG_REMAPPR_IMAGE_NODE` plus `CONFIG_REMAPPR_NODE_KEYBOARD`,
-`_MOUSE` or `_JOYSTICK`), whose `node_function` (`src/node/node.h`) supplies the
-boot steps and one loop step.
+`src/node/`. Its `main.c` is the only `main()` of these images: it boots through
+`remappr_boot_run()` and runs the one loop. A function is an entry of a link-time
+list (`REMAPPR_NODE_FN_DEFINE`, `src/node/node.h`): its boot steps, where a key or
+an encoder detent goes, and its part of each loop pass. Each preset builds one
+function today (`CONFIG_REMAPPR_IMAGE_NODE` plus `CONFIG_REMAPPR_NODE_KEYBOARD`,
+`_MOUSE` or `_JOYSTICK`).
+
+A pass of the loop, in order: sleep until there is work, take the queued input,
+poll the sliders, run the engine, send the reports still owed, retry a cluster
+member's forwards, the function's own tick, serve the control plane, then follow
+what a request changed (lights, settings, screen). What differs between the
+functions, and is kept:
+
+- The keyboard queues a whole burst of edges and the engine replays them by their
+  capture times. A mouse or joystick runs the engine at each edge.
+- The keyboard polls its sliders last, after the control plane.
+- A mouse sends at the sync of an input report, paced to its report rate. A
+  joystick sends once a pass, when the queue is empty.
+- A keyboard re-sends its held keys as soon as the cluster uplink comes or goes; a
+  mouse with its next report.
 
 ```sh
 west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=coproc \

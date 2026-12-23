@@ -1,5 +1,5 @@
 /*
- * Remappr Firmware — mouse_node: the node runtime's mouse function (src/node/main.c boots it and runs its step).
+ * Remappr Firmware — mouse_node: the node runtime's mouse function (src/node/main.c boots it and runs the loop).
  *
  * Zephyr input events (relative motion, wheel, buttons) are gathered per input
  * report (the sync flag marks its end), passed through the motion transform the
@@ -32,7 +32,6 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 
-#include <remappr/watchdog.h>
 #include <remappr/action.h>
 #include <remappr/app_loop.h>
 #include <remappr/board_caps.h>
@@ -62,13 +61,11 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include "mouse_config.h"
 #include "node_action.h"
 #include "node_bringup.h"
-#include "node_counts.h"
 #include "node_hold.h"
 #include "node_input.h"
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include "node_lighting.h"
 #endif
-#include "node_safe_mode.h"
 #include "node_sinks.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
@@ -228,18 +225,12 @@ static uint32_t report_period_us(void)
 /* How long the loop may sleep: until a held-back report's slot, else until an
  * input event or a control request wakes it (audit 2026-11 #1). A cluster
  * member with records still owed, or an uplink still settling after a join or
- * a loss, wakes one report period later. A boot not yet marked good wakes once
- * for that. */
-static uint32_t loop_wait_us(void)
+ * a loss, wakes one report period later. */
+static uint32_t mouse_wait_us(uint32_t wait)
 {
-	uint32_t wait = held_back ? pace_wait_us(now_us()) : REMAPPR_APP_LOOP_FOREVER_US;
-
-	wait = MIN(wait, node_mark_good_wait_us());
-
-#if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	wait = node_engine_wait_us(wait); /* tap-hold, macro steps */
-#endif
-
+	if (held_back) {
+		wait = MIN(wait, pace_wait_us(now_us()));
+	}
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	if (remappr_cluster_fwd_pending() || remappr_cluster_uplink_settling()) {
 		wait = MIN(wait, report_period_us());
@@ -346,18 +337,20 @@ static void engine_mouse(void *user, enum remappr_mouse_op op, uint8_t code, boo
 #endif
 
 #if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
-#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
 static enum remappr_slider_result slider_bind(const struct remappr_slider_move *mv,
 					      struct remappr_slider_level *level)
 {
+#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
 	const enum remappr_slider_result r = node_engine_slider(mv, level);
 
 	flush(); /* a step may have clicked */
 	return r;
-}
 #else
-#define slider_bind NULL /* its devicetree function only */
+	ARG_UNUSED(mv);
+	ARG_UNUSED(level);
+	return REMAPPR_SLIDER_UNBOUND; /* its devicetree function only */
 #endif
+}
 #endif
 
 /* End of an input report: transform its deltas, accumulate, send. */
@@ -518,40 +511,20 @@ static const struct remappr_boot_ops boot_ops = {
 	.default_personality = REMAPPR_PERSONALITY_MOUSE_NODE,
 };
 
-/* One loop pass (the node runtime feeds the watchdog around it). */
-static void step(void)
+/* shortcut: a link switch (NODE_UPLINK_SWITCHED) takes effect on the next report,
+ * not at once, so a button held across it is released on the old link only then;
+ * re-drive the report here if HIL shows that matters. */
+static void mouse_run(enum node_phase phase)
 {
-	if (node_input_run(loop_wait_us(), NODE_INPUT_BATCH)) {
-		flush(); /* a release the full queue could not take */
-	}
-#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
-	remappr_slider_poll(slider_bind);
-#endif
-#if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	if (node_engine_poll()) {
-		flush(); /* a decision or macro step that fell due */
-	}
-#endif
-	if (held_back) {
+	if (phase == NODE_CHANGED || (phase == NODE_LINKS && held_back)) {
 		flush();
+	} else if (phase == NODE_FOLLOW) {
+		follow_settings();
 	}
-#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
-	/* shortcut: a link switch takes effect on the next report, not at once, so a
-	 * button held across it is released on the old link only then; re-drive the
-	 * report here if HIL shows that matters. */
-	(void)remappr_cluster_uplink_poll();
-	remappr_cluster_fwd_retry(); /* leftover motion, refused edges */
-#endif
-	remappr_device_runtime_control_poll();
-	follow_settings();
-#if defined(CONFIG_REMAPPR_RGB_LED) && defined(CONFIG_REMAPPR_NODE_ENGINE)
-	node_lighting_follow(node_engine_layer());
-#endif
 }
 
 REMAPPR_NODE_FN_DEFINE(mouse_node_fn,
 	.name = "mouse_node",
-	.loop_name = "mouse loop",
 	.boot = &boot_ops,
 	.position = button_position,
 	.edge = bound_edge,
@@ -561,7 +534,11 @@ REMAPPR_NODE_FN_DEFINE(mouse_node_fn,
 	 * encoder's input report sends what either did. */
 	.encoder = node_engine_encoder,
 #endif
-	.step = step,
+	.wait_us = mouse_wait_us,
+#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
+	.slider = slider_bind,
+#endif
+	.run = mouse_run,
 );
 
 #else /* !CONFIG_REMAPPR_HID_MOUSE */

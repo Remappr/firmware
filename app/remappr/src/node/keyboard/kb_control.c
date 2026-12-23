@@ -304,13 +304,13 @@ static int kb_cluster_diag_fill(void *user,
 	return 0;
 }
 
-/* Set by the role observer (node_bus thread), consumed by control_poll() on the
- * dispatch thread, which owns the control core (event sequence, subscriptions)
+/* Set by the role observer (node_bus thread), consumed by kb_control_events() on
+ * the dispatch thread, which owns the control core (event sequence, subscriptions)
  * and the transports' TX — so the event is encoded where they are. */
 static atomic_t kb_role_event_pending;
 
 /* Role-transition observer (§N4b-3). Runs on the node_bus thread: latches the
- * host EVENT for control_poll(). Dormant until a runtime role change fires
+ * host EVENT for kb_control_events(). Dormant until a runtime role change fires
  * (config-blob role is boot-only; live flips arrive with the §6 election, N5).
  * The radio link and the forwarding caches observe the role themselves
  * (radio_link_role.c, kb_node_bus.c). */
@@ -318,7 +318,7 @@ static void kb_role_event_cb(uint8_t role)
 {
 	ARG_UNUSED(role); /* the event reads the role when it is emitted */
 	atomic_set(&kb_role_event_pending, 1);
-	remappr_app_loop_wake(); /* control_poll() emits it on the run loop */
+	remappr_app_loop_wake(); /* the run loop emits it */
 }
 
 REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE(kb_role_event, kb_role_event_cb);
@@ -422,15 +422,14 @@ void control_setup(void)
 	/* The runtime serves the control transports into this core and carries
 	 * control auth (§19) on them. The §19 rebind window opens if the safe-boot
 	 * button is held at power-on: read here (shared by both boot paths, before
-	 * the first control_poll()) rather than in the boot-sequence-only HAL hook.
+	 * the first control poll) rather than in the boot-sequence-only HAL hook.
 	 * A board without the safe-mode glue has no presence source, so rebind is
 	 * disabled there (a factory-fresh device still TOFU-binds the first host). */
 	remappr_device_runtime_control_attach(c, node_presence());
 }
 
-/* Service the pending control requests of every transport (non-blocking): the
- * role event this node owes its hosts first, then the runtime's dispatch. */
-void control_poll(void)
+/* Before the loop serves the control requests of this pass. */
+void kb_control_events(void)
 {
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	if (atomic_cas(&kb_role_event_pending, 1, 0)) {
@@ -440,7 +439,6 @@ void control_poll(void)
 #if defined(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
 	kb_cluster_events_emit();
 #endif
-	remappr_device_runtime_control_poll();
 }
 
 #if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)

@@ -9,7 +9,7 @@ choice REMAPPR_NODE_FUNCTION
 	  Set by the preset's conf (prj_keyboard.conf, prj_mouse.conf,
 	  prj_joystick.conf). It picks the function's sources (src/node/<fn>/)
 	  and options; the node runtime (src/node/main.c) boots it and runs
-	  its loop.
+	  the loop.
 
 config REMAPPR_NODE_KEYBOARD
 	bool "Keyboard (also a cluster member: a split half or a module)"

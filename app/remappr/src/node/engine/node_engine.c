@@ -429,22 +429,6 @@ void node_engine_consumer(uint16_t pos, uint16_t usage)
 }
 #endif
 
-bool node_engine_poll(void)
-{
-	uint32_t now;
-	uint32_t due;
-
-	if (!active()) {
-		return false;
-	}
-	now = clock_us();
-	if (!remappr_engine_next_deadline(&eng, now, &due) || (int32_t)(due - now) > 0) {
-		return false;
-	}
-	remappr_engine_pump(&eng, now);
-	return true;
-}
-
 uint32_t node_engine_wait_us(uint32_t wait_us)
 {
 	uint32_t now;
@@ -461,6 +445,16 @@ uint32_t node_engine_wait_us(uint32_t wait_us)
 	const int32_t left = (int32_t)(due - now);
 
 	return MIN(wait_us, (left > 0) ? (uint32_t)left : 0U);
+}
+
+bool node_engine_poll(void)
+{
+	/* A posted edge is due at once. */
+	if (node_engine_wait_us(1U) != 0U) {
+		return false;
+	}
+	node_engine_run();
+	return true;
 }
 
 void node_engine_pointer_active(uint16_t idle_ms)

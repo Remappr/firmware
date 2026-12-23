@@ -222,6 +222,7 @@ static void edge(uint16_t pos, bool pressed, uint32_t time_us)
 			return;
 		}
 	}
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) /* a keyboard took it */
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	if (node_engine_owns(pos)) {
 		node_engine_edge(pos, pressed, time_us);
@@ -229,10 +230,9 @@ static void edge(uint16_t pos, bool pressed, uint32_t time_us)
 	}
 #endif
 	STRUCT_SECTION_FOREACH(remappr_node_fn, fn) {
-		if (fn->native != NULL) {
-			fn->native(pos, pressed);
-		}
+		fn->native(pos, pressed);
 	}
+#endif
 }
 
 static void deliver(const struct node_input_event *ev)

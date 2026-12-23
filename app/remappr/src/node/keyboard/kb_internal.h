@@ -521,7 +521,8 @@ extern struct remappr_boot_state kb_boot_state;
 #endif
 #if defined(REMAPPR_HAVE_CONTROL)
 void control_setup(void);
-void control_poll(void);
+/* The events this node owes its hosts. */
+void kb_control_events(void);
 #endif
 #if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
 void control_emit_input(uint16_t position, bool pressed);

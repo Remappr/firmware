@@ -1,5 +1,5 @@
 /*
- * Remappr Firmware — joystick_node: the node runtime's joystick function (input-layout plan §4; src/node/main.c boots it and runs its step).
+ * Remappr Firmware — joystick_node: the node runtime's joystick function (input-layout plan §4; src/node/main.c boots it and runs the loop).
  *
  * Zephyr input events — gpio-keys buttons and analog-axis samples — feed the
  * joystick model (lib/joystick). A button runs its bound action
@@ -34,7 +34,6 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 
 #include <string.h>
 
-#include <remappr/watchdog.h>
 #include <remappr/app_loop.h>
 #include <remappr/board_caps.h>
 #include <remappr/boot.h>
@@ -55,12 +54,10 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #include "joystick_app.h"
 #include "node_action.h"
 #include "node_bringup.h"
-#include "node_counts.h"
 #include "node_input.h"
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include "node_lighting.h"
 #endif
-#include "node_safe_mode.h"
 #include "node_sinks.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
@@ -225,16 +222,18 @@ static bool encoder_step(uint8_t index, int32_t dir)
 #endif
 
 #if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
-#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
 static enum remappr_slider_result slider_bind(const struct remappr_slider_move *mv,
 					      struct remappr_slider_level *level)
 {
+#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
 	dirty = true;
 	return node_engine_slider(mv, level);
-}
 #else
-#define slider_bind NULL /* its devicetree function only */
+	ARG_UNUSED(mv);
+	ARG_UNUSED(level);
+	return REMAPPR_SLIDER_UNBOUND; /* its devicetree function only */
 #endif
+}
 #endif
 
 /* ---- the report ------------------------------------------------------------- */
@@ -308,22 +307,14 @@ static bool awake(void)
 #endif
 }
 
-/* Sleep until an event, a wake (control request) or, while something is
- * pending (a report the host has not taken, while awake; a calibration
- * capture), the next busy tick; then apply everything queued (bounded) and any
- * owed release. Asleep with nothing captured it waits for an event only (and,
- * once, until the boot is due to be marked good). */
-static void wait_events(void)
+/* While something is pending (a report the host has not taken, while awake; a
+ * calibration capture), the next busy tick. Asleep with nothing captured it waits
+ * for an event only. */
+static uint32_t joystick_wait_us(uint32_t wait)
 {
 	const bool busy = (dirty && awake()) || remappr_axes_calibrating();
-	uint32_t wait_us = busy ? CONFIG_REMAPPR_JOYSTICK_BUSY_TICK_MS * 1000U
-				: REMAPPR_APP_LOOP_FOREVER_US;
 
-	wait_us = MIN(wait_us, node_mark_good_wait_us());
-#if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	wait_us = node_engine_wait_us(wait_us); /* tap-hold, macro steps */
-#endif
-	(void)node_input_run(wait_us, NODE_INPUT_BATCH);
+	return busy ? MIN(wait, CONFIG_REMAPPR_JOYSTICK_BUSY_TICK_MS * 1000U) : wait;
 }
 
 #if !defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
@@ -396,32 +387,29 @@ static const struct remappr_boot_ops boot_ops = {
 	.default_personality = REMAPPR_PERSONALITY_JOYSTICK_NODE,
 };
 
-/* One loop pass (the node runtime feeds the watchdog around it). */
-static void step(void)
+static void joystick_run(enum node_phase phase)
 {
-	wait_events();
-#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
-	remappr_slider_poll(slider_bind);
-#endif
-#if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	if (node_engine_poll()) {
-		dirty = true; /* a decision or macro step that fell due */
-	}
-#endif
-	remappr_axes_tick();
-	remappr_device_runtime_control_poll();
-	follow_settings();
-#if defined(CONFIG_REMAPPR_RGB_LED) && defined(CONFIG_REMAPPR_NODE_ENGINE)
-	node_lighting_follow(node_engine_layer());
-#endif
-	if (k_msgq_num_used_get(&node_input_msgq) == 0U) {
-		flush();
+	switch (phase) {
+	case NODE_CHANGED:
+		dirty = true;
+		break;
+	case NODE_TICK:
+		remappr_axes_tick();
+		break;
+	case NODE_FOLLOW:
+		follow_settings();
+		/* Once the queue is empty: one report for a whole burst. */
+		if (k_msgq_num_used_get(&node_input_msgq) == 0U) {
+			flush();
+		}
+		break;
+	default:
+		break;
 	}
 }
 
 REMAPPR_NODE_FN_DEFINE(joystick_node_fn,
 	.name = "joystick_node",
-	.loop_name = "joystick loop",
 	.boot = &boot_ops,
 	.position = joystick_key_position,
 	.edge = bound_edge,
@@ -429,7 +417,11 @@ REMAPPR_NODE_FN_DEFINE(joystick_node_fn,
 #if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
 	.encoder = encoder_step,
 #endif
-	.step = step,
+	.wait_us = joystick_wait_us,
+#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
+	.slider = slider_bind,
+#endif
+	.run = joystick_run,
 );
 
 #else /* !CONFIG_REMAPPR_HID_GAMEPAD */

@@ -79,7 +79,7 @@ static bool edge(uint16_t pos, bool pressed, uint32_t time_us)
 /* Which detents the function leaves to the pointer stream: from this one on. */
 static int leave_from = INT_MAX;
 
-static bool encoder(uint8_t index, int32_t dir)
+static bool __maybe_unused encoder(uint8_t index, int32_t dir)
 {
 	if (leave_from <= 0) {
 		return false;
@@ -89,7 +89,13 @@ static bool encoder(uint8_t index, int32_t dir)
 	return true;
 }
 
-REMAPPR_NODE_FN_DEFINE(fake_fn, .position = position, .edge = edge, .encoder = encoder);
+REMAPPR_NODE_FN_DEFINE(fake_fn,
+	.position = position,
+	.edge = edge,
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+	.encoder = encoder,
+#endif
+);
 
 void node_input_motion(uint16_t code, int32_t value)
 {
