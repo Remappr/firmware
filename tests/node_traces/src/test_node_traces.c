@@ -1763,7 +1763,6 @@ TRACE(key_colors, cfg_key_colors)
 	up(0);
 	wait(100);
 	note("the app's base layer");
-	coarse_time(100, "the LEDs follow it at the loop's next pass, up to 50 ms later");
 	set_layer(1);
 	wait(100);
 	set_layer(0);

@@ -397,6 +397,13 @@ static void kb_step(void)
 	 * not per press. No-op while nothing pointer-ish is held. */
 	kb_pointer_tick();
 
+#if defined(REMAPPR_HAVE_CONTROL)
+	/* Service any app control request between events (same thread as
+	 * the engine, so a COMMIT can activate a keymap safely). Before what
+	 * follows the layer, which a request may change. */
+	control_poll();
+#endif
+
 #if defined(CONFIG_REMAPPR_SCREEN) && defined(CONFIG_REMAPPR_BEHAVIOR)
 	kb_screen_follow(); /* a page may show the active layer */
 #endif
@@ -435,13 +442,6 @@ static void kb_step(void)
 	 * (engine) thread: TBL_SLIDER through the engine, a brightness
 	 * change serialized with engine lighting. No-op without sliders. */
 	remappr_slider_poll(kb_slider_bind);
-
-#if defined(REMAPPR_HAVE_CONTROL)
-	/* Service any app control request between events (same thread as
-	 * the engine, so a COMMIT can activate a keymap safely). */
-	control_poll();
-#endif
-
 
 #if defined(CONFIG_REMAPPR_BEHAVIOR_PROFILE)
 	/* §G3: every ~2 s, report the engine hot-path cost so a real

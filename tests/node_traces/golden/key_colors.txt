@@ -19,9 +19,8 @@
     500  leds 002800 003200 003c00 004600
     505  leds 280000 320000 3c0000 460000
     600  # the app's base layer
-    600  # times from here round up to 100 ms: the LEDs follow it at the loop's next pass, up to 50 ms later
     600  > set base layer 1
-    700  leds 002800 003200 003c00 004600
-    800  > set base layer 0
-    900  leds 280000 320000 3c0000 460000
-   1900  end
+    600  leds 002800 003200 003c00 004600
+    751  > set base layer 0
+    751  leds 280000 320000 3c0000 460000
+   1802  end
