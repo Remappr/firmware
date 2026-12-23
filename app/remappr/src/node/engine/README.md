@@ -4,9 +4,12 @@
 The input runtime of every node function (behavior-editing plan §1): the one
 behavior engine over the node's positions, its keymap from the active config, and
 the output routes it drives. The function keeps its hardware dispatch (matrix,
-motion, axes, reports, cluster) and calls `node_engine.h` for keys and buttons.
+motion, axes, reports, cluster); the node's input router (`../node_input.c`) and
+loop (`../main.c`) call `node_engine.h` for keys and buttons.
 
 ## Button contract
+
+The router applies 1 and 2 to every edge of a mouse or joystick button.
 
 1. A direct action (`TBL_ACTION_BINDING`) wins, explicit disable included, and
    never enters the engine. A combo naming such a button is refused at the
@@ -32,7 +35,8 @@ motion, axes, reports, cluster) and calls `node_engine.h` for keys and buttons.
 
 A config without a keymap leaves every button native, as 0.1.0 did.
 
-A keyboard follows the same contract with these differences: it has no native
+A keyboard follows the same contract with these differences: it takes its edges
+itself, to give each key its place in the cluster keymap; it has no native
 controls, so it gives a fallback keymap (its built-in one, from the devicetree)
 that runs whenever the config's does not; its own sinks (`kb_engine_sinks()`)
 merge with followers or forward upstream; direct actions exist only with
@@ -43,16 +47,17 @@ not refused, it just cannot complete.
 
 Each function has a `node_counts.h` with what its node has, from the devicetree
 or its own constants: `NODE_POSITIONS`, `NODE_ENCODERS` and `NODE_SLIDERS`. They
-size the keymap, the engine state and the binding pools (one entry per encoder
+size the input queue, the keymap, the engine state and the binding pools (one entry per encoder
 or slider and layer, plus an any-layer one), so they are also the limits a config
 is checked against. A keyboard also gives its layers, cells and engine positions
 there, since a cluster coordinator runs the whole cluster's keymap; its other
 capacities are its `CONFIG_REMAPPR_KB_CFG_*` options.
 
 - A mouse or joystick with a `gpio-qdec` in its devicetree has
-  `CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS` and calls `node_engine_encoder()` per
-  detent. One with a `remappr,slider` has `CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS` and
-  hands `node_engine_slider()` to `remappr_slider_poll()` each loop pass. Without
+  `CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS` and its `encoder` hook calls
+  `node_engine_encoder()` per detent. One with a `remappr,slider` has
+  `CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS`, and the loop polls the sliders into its
+  `slider` hook, which calls `node_engine_slider()`. Without
   the hardware the code is not built and a config that binds one is refused.
 - Every encoder can be bound, a mouse's wheels too. An entry (`TBL_ENCODER`) owns
   its encoder on its layer: a direction it leaves empty does nothing, and `&pass`

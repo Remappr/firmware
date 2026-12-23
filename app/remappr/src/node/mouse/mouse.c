@@ -1,5 +1,5 @@
 /*
- * Remappr Firmware — mouse_node: the node runtime's mouse function (src/node/main.c boots it and runs its step).
+ * Remappr Firmware — mouse_node: the node runtime's mouse function (src/node/main.c boots it and runs the loop).
  *
  * Zephyr input events (relative motion, wheel, buttons) are gathered per input
  * report (the sync flag marks its end), passed through the motion transform the
@@ -32,12 +32,8 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 
-#include <remappr/watchdog.h>
 #include <remappr/action.h>
-#include <remappr/app_loop.h>
-#include <remappr/board_caps.h>
 #include <remappr/boot.h>
-#include <remappr/device_runtime.h>
 #include <remappr/function.h>
 #include <remappr/hid_mouse.h>
 #include <remappr/mouse.h>
@@ -67,7 +63,6 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include "node_lighting.h"
 #endif
-#include "node_safe_mode.h"
 #include "node_sinks.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
@@ -227,18 +222,12 @@ static uint32_t report_period_us(void)
 /* How long the loop may sleep: until a held-back report's slot, else until an
  * input event or a control request wakes it (audit 2026-11 #1). A cluster
  * member with records still owed, or an uplink still settling after a join or
- * a loss, wakes one report period later. A boot not yet marked good wakes once
- * for that. */
-static uint32_t loop_wait_us(void)
+ * a loss, wakes one report period later. */
+static uint32_t mouse_wait_us(uint32_t wait)
 {
-	uint32_t wait = held_back ? pace_wait_us(now_us()) : REMAPPR_APP_LOOP_FOREVER_US;
-
-	wait = MIN(wait, node_mark_good_wait_us());
-
-#if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	wait = node_engine_wait_us(wait); /* tap-hold, macro steps */
-#endif
-
+	if (held_back) {
+		wait = MIN(wait, pace_wait_us(now_us()));
+	}
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	if (remappr_cluster_fwd_pending() || remappr_cluster_uplink_settling()) {
 		wait = MIN(wait, report_period_us());
@@ -298,11 +287,12 @@ static const node_route_fn routes[] = {
 };
 
 /* Run @p physical's bound action. False when it has none, or one this mouse
- * cannot do: then the button map applies. */
-static bool bound_edge(uint8_t physical, bool pressed)
+ * cannot do. */
+static bool bound_edge(uint16_t physical, bool pressed, uint32_t time_us)
 {
-	const struct remappr_action *a = mouse_config_binding(physical);
+	const struct remappr_action *a = mouse_config_binding((uint8_t)physical);
 
+	ARG_UNUSED(time_us);
 	return a != NULL &&
 	       node_action_run(REMAPPR_PERSONALITY_MOUSE_NODE, &action_caps, routes,
 			       ARRAY_SIZE(routes), a, physical, pressed);
@@ -343,45 +333,21 @@ static void engine_mouse(void *user, enum remappr_mouse_op op, uint8_t code, boo
 }
 #endif
 
-/* A physical button edge (plan §1 button contract): its direct action, else
- * the engine when the keymap binds it, else its native control. */
-void node_input_key(uint16_t physical, bool pressed, uint32_t time_us)
-{
-	ARG_UNUSED(time_us); /* no engine: only the edge counts */
-	if (bound_edge((uint8_t)physical, pressed)) {
-		return;
-	}
-#if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	if (node_engine_owns(physical)) {
-		node_engine_edge(physical, pressed, time_us);
-		return;
-	}
-#endif
-	native_edge(physical, pressed);
-}
-
-#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
-/* What no binding takes scrolls (node_input_motion()). The end of the encoder's
- * input report sends what either did. */
-bool node_input_encoder(uint8_t index, int32_t dir)
-{
-	return node_engine_encoder(index, dir);
-}
-#endif
-
 #if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
-#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
 static enum remappr_slider_result slider_bind(const struct remappr_slider_move *mv,
 					      struct remappr_slider_level *level)
 {
+#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
 	const enum remappr_slider_result r = node_engine_slider(mv, level);
 
 	flush(); /* a step may have clicked */
 	return r;
-}
 #else
-#define slider_bind NULL /* its devicetree function only */
+	ARG_UNUSED(mv);
+	ARG_UNUSED(level);
+	return REMAPPR_SLIDER_UNBOUND; /* its devicetree function only */
 #endif
+}
 #endif
 
 /* End of an input report: transform its deltas, accumulate, send. */
@@ -432,11 +398,9 @@ static void follow_settings(void)
 
 /* ---- the input router's side (node_input.h) ---- */
 
-NODE_INPUT_DEFINE(REMAPPR_MOUSE_BUTTONS, CONFIG_REMAPPR_MOUSE_EVENT_QUEUE_DEPTH);
-
 /* Map a BTN_* code to its 0-based HID mouse button index, or -1 if unhandled.
  * Bit 0 left, 1 right, 2 middle, then back/forward/side/extra/task. */
-int node_input_position(uint16_t code)
+static int button_position(uint16_t code)
 {
 	switch (code) {
 	case INPUT_BTN_LEFT:    return 0;
@@ -472,28 +436,14 @@ void node_input_motion(uint16_t code, int32_t value)
 static int boot_hal(void)
 {
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	/* Before config_load: the store gate checks a stored keymap against the
-	 * engine's positions and pools, and drops a config it cannot place. */
-	node_engine_init(&(const struct node_engine_desc){
+	return node_boot_hal(&(const struct node_engine_desc){
 		.positions = REMAPPR_MOUSE_BUTTONS,
 		.native = native_edge,
 		.mouse = engine_mouse,
 	});
+#else
+	return node_boot_hal(NULL);
 #endif
-	int err = node_usb_start();
-
-	if (err) {
-		LOG_ERR("HID mouse init failed (%d)", err);
-	}
-	return err;
-}
-
-static const struct remappr_capabilities *boot_caps(void)
-{
-	static struct remappr_capabilities caps;
-
-	caps.bits = remappr_caps_runtime();
-	return &caps;
 }
 
 static int boot_pipelines(const struct remappr_role_output *role)
@@ -537,56 +487,46 @@ static int boot_transports(const struct remappr_role_output *role)
 
 static const struct remappr_boot_ops boot_ops = {
 	.hal_init = boot_hal,
-	.board_caps = boot_caps,
+	.board_caps = node_boot_caps,
 	.config_load = mouse_config_boot_load,
 	.pipelines_start = boot_pipelines,
 	.transports_start = boot_transports,
 	.default_personality = REMAPPR_PERSONALITY_MOUSE_NODE,
 };
 
-/* One loop pass (the node runtime feeds the watchdog around it). */
-static void step(void)
+/* shortcut: a link switch (NODE_UPLINK_SWITCHED) takes effect on the next report,
+ * not at once, so a button held across it is released on the old link only then;
+ * re-drive the report here if HIL shows that matters. */
+static void mouse_run(enum node_phase phase)
 {
-	if (node_input_run(loop_wait_us(), CONFIG_REMAPPR_MOUSE_EVENT_QUEUE_DEPTH)) {
-		flush(); /* a release the full queue could not take */
-	}
-#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
-	remappr_slider_poll(slider_bind);
-#endif
-#if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	if (node_engine_poll()) {
-		flush(); /* a decision or macro step that fell due */
-	}
-#endif
-	if (held_back) {
+	if (phase == NODE_CHANGED || (phase == NODE_LINKS && held_back)) {
 		flush();
+	} else if (phase == NODE_FOLLOW) {
+		follow_settings();
 	}
-#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
-	/* shortcut: a link switch takes effect on the next report, not at once, so a
-	 * button held across it is released on the old link only then; re-drive the
-	 * report here if HIL shows that matters. */
-	(void)remappr_cluster_uplink_poll();
-	remappr_cluster_fwd_retry(); /* leftover motion, refused edges */
-#endif
-	remappr_device_runtime_control_poll();
-	follow_settings();
-#if defined(CONFIG_REMAPPR_RGB_LED) && defined(CONFIG_REMAPPR_NODE_ENGINE)
-	node_lighting_follow(node_engine_layer());
-#endif
 }
 
-const struct node_function node_function = {
+REMAPPR_NODE_FN_DEFINE(mouse_node_fn,
 	.name = "mouse_node",
-	.loop_name = "mouse loop",
 	.boot = &boot_ops,
-	.step = step,
-};
+	.position = button_position,
+	.edge = bound_edge,
+	.native = native_edge,
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+	/* What no binding takes scrolls (node_input_motion()). The end of the
+	 * encoder's input report sends what either did. */
+	.encoder = node_engine_encoder,
+#endif
+	.wait_us = mouse_wait_us,
+#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
+	.slider = slider_bind,
+#endif
+	.run = mouse_run,
+);
 
 #else /* !CONFIG_REMAPPR_HID_MOUSE */
 
 /* No HID path (native_sim): the node logs its boot only. */
-const struct node_function node_function = {
-	.name = "mouse_node",
-};
+REMAPPR_NODE_FN_DEFINE(mouse_node_fn, .name = "mouse_node");
 
 #endif /* CONFIG_REMAPPR_HID_MOUSE */

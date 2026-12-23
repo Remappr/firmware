@@ -72,7 +72,7 @@ CONFIG_REMAPPR_MOUSE               ^remappr_mouse_
 CONFIG_REMAPPR_JOYSTICK            ^remappr_joy_
 CONFIG_REMAPPR_PAW3395             ^paw3395_
 CONFIG_REMAPPR_REPORT_RATE         ^remappr_report_rate_
-CONFIG_REMAPPR_NODE_INPUT_ENCODER  ^node_input_encoder$
+CONFIG_REMAPPR_NODE_INPUT_ENCODER  ^(kb_input_encoder|encoder_step|deliver_encoder)$
 CONFIG_REMAPPR_NODE_INPUT_SLIDER   ^remappr_slider_feed$
 CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS ^((node|remappr)_engine_encoder|kmd_decode_encoders)$
 CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS ^((node|remappr)_engine_slider|kmd_decode_sliders)$

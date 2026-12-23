@@ -279,8 +279,8 @@ the three moved to `src/node/{keyboard,mouse,joystick}/`, and `src/node/main.c`
 is their one `main()`. It boots the function the preset picks
 (`REMAPPR_NODE_KEYBOARD` / `_MOUSE` / `_JOYSTICK`, a choice under
 `REMAPPR_IMAGE_NODE`) through `remappr_boot_run()`, wires the safe-mode backend
-for any node that builds it, and runs the loop: the watchdog, then the
-function's `step()`. A node runs one function for now; one image with several
+for any node that builds it, and runs the one loop: a function is an entry of a
+link-time list, and the loop calls its hooks. A node runs one function for now; one image with several
 (a keyboard with a trackball sensor) needs the loops' input to merge, which is
 later work.
 

@@ -32,7 +32,7 @@ LOG_MODULE_REGISTER(remappr_cluster, LOG_LEVEL_INF);
 #define KBD_SRC   6U
 
 /* Small on purpose: one entry per motion record would overrun it at once. */
-NODE_INPUT_DEFINE(1, 4);
+K_MSGQ_DEFINE(node_input_msgq, sizeof(struct node_input_event), 4, 4);
 
 /* ---- Stubbed node bus: the member's records reach the coordinator's sink ---- */
 static remappr_node_bus_input_cb coord_sink;

@@ -1,5 +1,5 @@
 /*
- * Remappr Firmware — joystick_node: the node runtime's joystick function (input-layout plan §4; src/node/main.c boots it and runs its step).
+ * Remappr Firmware — joystick_node: the node runtime's joystick function (input-layout plan §4; src/node/main.c boots it and runs the loop).
  *
  * Zephyr input events — gpio-keys buttons and analog-axis samples — feed the
  * joystick model (lib/joystick). A button runs its bound action
@@ -34,11 +34,7 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 
 #include <string.h>
 
-#include <remappr/watchdog.h>
-#include <remappr/app_loop.h>
-#include <remappr/board_caps.h>
 #include <remappr/boot.h>
-#include <remappr/device_runtime.h>
 #include <remappr/function.h>
 #include <remappr/hid_gamepad.h>
 #include <remappr/joystick.h>
@@ -59,13 +55,10 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include "node_lighting.h"
 #endif
-#include "node_safe_mode.h"
 #include "node_sinks.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
-
-NODE_INPUT_DEFINE(JOYSTICK_POSITIONS_MAX, CONFIG_REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH);
 
 static struct remappr_joy_state st;
 static int16_t value[REMAPPR_JOY_INPUTS_MAX];
@@ -204,32 +197,20 @@ static void native_edge(uint16_t pos, bool pressed)
 	dirty = true;
 }
 
-/* A button edge (behavior-editing plan §1 button contract): its direct action,
- * else (none, or one a joystick cannot do) the engine when the keymap binds
- * the button, else its native control. */
-void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
+/* Run button @p pos's bound action. False when it has none, or one a joystick
+ * cannot do. Whoever takes the edge, it may change the report. */
+static bool bound_edge(uint16_t pos, bool pressed, uint32_t time_us)
 {
-	ARG_UNUSED(time_us); /* no engine: only the edge counts */
-
 	const struct remappr_action *bound = joystick_binding(pos);
 
-	if (bound != NULL && emit(bound, pos, pressed)) {
-		dirty = true;
-		return;
-	}
-#if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	if (node_engine_owns(pos)) {
-		node_engine_edge(pos, pressed, time_us);
-		dirty = true;
-		return;
-	}
-#endif
-	native_edge(pos, pressed);
+	ARG_UNUSED(time_us);
+	dirty = true;
+	return bound != NULL && emit(bound, pos, pressed);
 }
 
 #if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
 /* An encoder does what the config binds, else nothing. */
-bool node_input_encoder(uint8_t index, int32_t dir)
+static bool encoder_step(uint8_t index, int32_t dir)
 {
 	(void)node_engine_encoder(index, dir);
 	dirty = true;
@@ -238,16 +219,18 @@ bool node_input_encoder(uint8_t index, int32_t dir)
 #endif
 
 #if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
-#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
 static enum remappr_slider_result slider_bind(const struct remappr_slider_move *mv,
 					      struct remappr_slider_level *level)
 {
+#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
 	dirty = true;
 	return node_engine_slider(mv, level);
-}
 #else
-#define slider_bind NULL /* its devicetree function only */
+	ARG_UNUSED(mv);
+	ARG_UNUSED(level);
+	return REMAPPR_SLIDER_UNBOUND; /* its devicetree function only */
 #endif
+}
 #endif
 
 /* ---- the report ------------------------------------------------------------- */
@@ -321,22 +304,14 @@ static bool awake(void)
 #endif
 }
 
-/* Sleep until an event, a wake (control request) or, while something is
- * pending (a report the host has not taken, while awake; a calibration
- * capture), the next busy tick; then apply everything queued (bounded) and any
- * owed release. Asleep with nothing captured it waits for an event only (and,
- * once, until the boot is due to be marked good). */
-static void wait_events(void)
+/* While something is pending (a report the host has not taken, while awake; a
+ * calibration capture), the next busy tick. Asleep with nothing captured it waits
+ * for an event only. */
+static uint32_t joystick_wait_us(uint32_t wait)
 {
 	const bool busy = (dirty && awake()) || remappr_axes_calibrating();
-	uint32_t wait_us = busy ? CONFIG_REMAPPR_JOYSTICK_BUSY_TICK_MS * 1000U
-				: REMAPPR_APP_LOOP_FOREVER_US;
 
-	wait_us = MIN(wait_us, node_mark_good_wait_us());
-#if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	wait_us = node_engine_wait_us(wait_us); /* tap-hold, macro steps */
-#endif
-	(void)node_input_run(wait_us, CONFIG_REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH);
+	return busy ? MIN(wait, CONFIG_REMAPPR_JOYSTICK_BUSY_TICK_MS * 1000U) : wait;
 }
 
 #if !defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
@@ -348,27 +323,13 @@ static void wait_events(void)
 static int boot_hal(void)
 {
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	/* Before config_load: the store gate checks a stored keymap against the
-	 * engine's positions and pools, and drops a config it cannot place. */
-	node_engine_init(&(const struct node_engine_desc){
+	return node_boot_hal(&(const struct node_engine_desc){
 		.positions = (uint16_t)JOYSTICK_KEY_COUNT,
 		.native = native_edge,
 	});
+#else
+	return node_boot_hal(NULL);
 #endif
-	int err = node_usb_start();
-
-	if (err) {
-		LOG_ERR("HID gamepad init failed (%d)", err);
-	}
-	return err;
-}
-
-static const struct remappr_capabilities *boot_caps(void)
-{
-	static struct remappr_capabilities caps;
-
-	caps.bits = remappr_caps_runtime();
-	return &caps;
 }
 
 static int boot_pipelines(const struct remappr_role_output *role)
@@ -402,48 +363,53 @@ static int boot_transports(const struct remappr_role_output *role)
 
 static const struct remappr_boot_ops boot_ops = {
 	.hal_init = boot_hal,
-	.board_caps = boot_caps,
+	.board_caps = node_boot_caps,
 	.config_load = joystick_config_boot_load,
 	.pipelines_start = boot_pipelines,
 	.transports_start = boot_transports,
 	.default_personality = REMAPPR_PERSONALITY_JOYSTICK_NODE,
 };
 
-/* One loop pass (the node runtime feeds the watchdog around it). */
-static void step(void)
+static void joystick_run(enum node_phase phase)
 {
-	wait_events();
-#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
-	remappr_slider_poll(slider_bind);
-#endif
-#if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	if (node_engine_poll()) {
-		dirty = true; /* a decision or macro step that fell due */
-	}
-#endif
-	remappr_axes_tick();
-	remappr_device_runtime_control_poll();
-	follow_settings();
-#if defined(CONFIG_REMAPPR_RGB_LED) && defined(CONFIG_REMAPPR_NODE_ENGINE)
-	node_lighting_follow(node_engine_layer());
-#endif
-	if (k_msgq_num_used_get(&node_input_msgq) == 0U) {
-		flush();
+	switch (phase) {
+	case NODE_CHANGED:
+		dirty = true;
+		break;
+	case NODE_TICK:
+		remappr_axes_tick();
+		break;
+	case NODE_FOLLOW:
+		follow_settings();
+		/* Once the queue is empty: one report for a whole burst. */
+		if (k_msgq_num_used_get(&node_input_msgq) == 0U) {
+			flush();
+		}
+		break;
+	default:
+		break;
 	}
 }
 
-const struct node_function node_function = {
+REMAPPR_NODE_FN_DEFINE(joystick_node_fn,
 	.name = "joystick_node",
-	.loop_name = "joystick loop",
 	.boot = &boot_ops,
-	.step = step,
-};
+	.position = joystick_key_position,
+	.edge = bound_edge,
+	.native = native_edge,
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+	.encoder = encoder_step,
+#endif
+	.wait_us = joystick_wait_us,
+#if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
+	.slider = slider_bind,
+#endif
+	.run = joystick_run,
+);
 
 #else /* !CONFIG_REMAPPR_HID_GAMEPAD */
 
 /* No HID path (native_sim): the node logs its boot only. */
-const struct node_function node_function = {
-	.name = "joystick_node",
-};
+REMAPPR_NODE_FN_DEFINE(joystick_node_fn, .name = "joystick_node");
 
 #endif /* CONFIG_REMAPPR_HID_GAMEPAD */

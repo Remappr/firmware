@@ -138,8 +138,10 @@ static const struct remappr_config_pools pools = {
 static struct remappr_keymap cfg_keymap;
 #endif
 
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) /* a keyboard gives its own fallback */
 /* No keymap: no positions, so no cell, and node_engine_owns() is false. */
 static const struct remappr_keymap idle_km = {.num_layers = 1, .default_tapping_term_ms = 200};
+#endif
 
 static struct remappr_engine eng;
 static struct remappr_pos_state eng_pos[NE_ENGINE_POSITIONS];
@@ -155,7 +157,11 @@ static uint32_t clock_us(void)
 /* The engine has a keymap: the config's, or the node's own fallback. */
 static bool active(void)
 {
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD)
+	return true;
+#else
 	return eng.km != &idle_km;
+#endif
 }
 
 /* ---- outputs -------------------------------------------------------------- */
@@ -240,9 +246,11 @@ void node_engine_init(const struct node_engine_desc *desc)
 		LOG_ERR("%u buttons, room for %u", node.positions, NODE_POSITIONS);
 		node.positions = NODE_POSITIONS;
 	}
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 	if (node.fallback == NULL) {
 		node.fallback = &idle_km;
 	}
+#endif
 	remappr_engine_set_positions(&eng, eng_pos, ARRAY_SIZE(eng_pos));
 	remappr_engine_init(&eng, node.fallback, (node.report != NULL) ? node.report : report,
 			    NULL);
@@ -421,22 +429,6 @@ void node_engine_consumer(uint16_t pos, uint16_t usage)
 }
 #endif
 
-bool node_engine_poll(void)
-{
-	uint32_t now;
-	uint32_t due;
-
-	if (!active()) {
-		return false;
-	}
-	now = clock_us();
-	if (!remappr_engine_next_deadline(&eng, now, &due) || (int32_t)(due - now) > 0) {
-		return false;
-	}
-	remappr_engine_pump(&eng, now);
-	return true;
-}
-
 uint32_t node_engine_wait_us(uint32_t wait_us)
 {
 	uint32_t now;
@@ -453,6 +445,16 @@ uint32_t node_engine_wait_us(uint32_t wait_us)
 	const int32_t left = (int32_t)(due - now);
 
 	return MIN(wait_us, (left > 0) ? (uint32_t)left : 0U);
+}
+
+bool node_engine_poll(void)
+{
+	/* A posted edge is due at once. */
+	if (node_engine_wait_us(1U) != 0U) {
+		return false;
+	}
+	node_engine_run();
+	return true;
 }
 
 void node_engine_pointer_active(uint16_t idle_ms)

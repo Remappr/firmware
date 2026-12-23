@@ -44,7 +44,8 @@ struct node_engine_desc {
 	void (*native)(uint16_t pos, bool pressed);
 	/** &mouse sink (pointer ops); NULL = this node has no pointer route. */
 	remappr_mouse_cb mouse;
-	/** The keymap to run without a config's; NULL = the engine idles. */
+	/** The keymap to run without a config's; NULL = the engine idles
+	 *  (a keyboard must give one). */
 	const struct remappr_keymap *fallback;
 	/** Where keyboard reports go; NULL = the host link. */
 	remappr_report_cb report;
@@ -90,8 +91,8 @@ bool node_engine_owns(uint16_t pos);
  *  then fires what fell due since. */
 void node_engine_edge(uint16_t pos, bool pressed, uint32_t time_us);
 
-/** The edge alone, for a function that posts a whole burst and then calls
- *  node_engine_run(): the engine replays it in the order of the times.
+/** The edge alone, for a function that posts a whole burst and leaves it to
+ *  node_engine_poll(): the engine replays it in the order of the times.
  *  @return the edge's time. */
 uint32_t node_engine_post(uint16_t pos, bool pressed, uint32_t time_us);
 
@@ -124,8 +125,9 @@ enum remappr_slider_result node_engine_slider(const struct remappr_slider_move *
 void node_engine_consumer(uint16_t pos, uint16_t usage);
 #endif
 
-/** Fire due deadlines (tap-hold, macros, ...). Call once per loop pass.
- *  @return true when it ran the engine (outputs may have changed). */
+/** Run the posted edges and the due deadlines (tap-hold, macros, ...). Once per
+ *  loop pass (main.c). @return true when there were any (outputs may have
+ *  changed). */
 bool node_engine_poll(void);
 
 /** @p wait_us shortened to the engine's next deadline. */

@@ -98,7 +98,7 @@ struct keymap_entry {
 #define KB_GEOM_ROWS ((uint8_t)DIV_ROUND_UP(KB_NUM_POSITIONS, KB_GEOM_COLS))
 
 /* Engine positions: the per-position state remappr_engine is given (main.c).
- * A node's engine only ever sees its own positions (node_input_position), plus
+ * A node's engine only ever sees its own positions (kb_input_position), plus
  * the slot an encoder tap borrows past the keymap. A mode-A build can be the
  * coordinator, whose engine runs the whole cluster's keymap with positions
  * forwarded by its followers, so it keeps room for the widest keymap the
@@ -248,12 +248,13 @@ void kb_unicode_mode_restore(struct remappr_engine *e);
 
 /* keymap[] is owned by kb_layout.c. layout_build() resolves each position's
  * physical geometry at boot; kb_key_geom() returns it (keymap-dsl §6, for
- * GET_KEY_LAYOUT). node_input_position() (node_input.h) maps a raw input code back
- * to its engine position. */
+ * GET_KEY_LAYOUT). kb_input_position() maps a raw input code back to its engine
+ * position, or -1. */
 extern const struct keymap_entry keymap[KB_NUM_POSITIONS];
 struct remappr_key_geom; /* <remappr/keymap_parse.h> */
 void layout_build(void);
 const struct remappr_key_geom *kb_key_geom(uint16_t position);
+int kb_input_position(uint16_t code);
 
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode-A: an absolute whole-cluster position the coordinator RX path
@@ -520,7 +521,8 @@ extern struct remappr_boot_state kb_boot_state;
 #endif
 #if defined(REMAPPR_HAVE_CONTROL)
 void control_setup(void);
-void control_poll(void);
+/* The events this node owes its hosts. */
+void kb_control_events(void);
 #endif
 #if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
 void control_emit_input(uint16_t position, bool pressed);

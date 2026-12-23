@@ -44,6 +44,9 @@ static inline uint8_t joystick_input_count(void)
 /** The button code at binding position @p pos (its gpio-keys code). */
 uint16_t joystick_key_code(uint16_t pos);
 
+/** The binding position of the button with code @p code, or -1. */
+int joystick_key_position(uint16_t code);
+
 /** Buttons the board declares (every gpio-keys child). */
 #define JOYSTICK_KEY_OF(child) +1
 #define JOYSTICK_KEYS_OF(node) DT_FOREACH_CHILD_STATUS_OKAY(node, JOYSTICK_KEY_OF)

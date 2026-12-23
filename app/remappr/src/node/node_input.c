@@ -19,9 +19,23 @@
 #include <remappr/slider.h>
 #endif
 
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+#include "engine/node_engine.h"
+#endif
+#include "node.h"
+#include "node_counts.h" /* the function's own: what this node has */
 #include "node_input.h"
 
 LOG_MODULE_REGISTER(remappr_node_input, LOG_LEVEL_INF);
+
+/* One owed release per position: one that finds the queue full is a stuck key
+ * unless the loop pays it later. */
+K_MSGQ_DEFINE(node_input_msgq, sizeof(struct node_input_event), NODE_INPUT_DEPTH, 4);
+static ATOMIC_DEFINE(lost, NODE_POSITIONS);
+struct remappr_device_runtime_input node_input = {
+	.msgq = &node_input_msgq,
+	.lost = lost,
+};
 
 #if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER) || defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER) ||     \
 	defined(CONFIG_REMAPPR_NODE_INPUT_AXIS)
@@ -53,9 +67,15 @@ BUILD_ASSERT(ARRAY_SIZE(sources) <= UINT8_MAX, "node_input_event.source is a u8"
  * BTN_TOUCH next to every key). */
 static void put_key(const struct input_event *evt)
 {
-	const int pos = node_input_position(evt->code);
+	int pos = -1;
 
-	if (pos < 0 || pos >= node_input_positions) {
+	STRUCT_SECTION_FOREACH(remappr_node_fn, fn) {
+		pos = fn->position(evt->code);
+		if (pos >= 0) {
+			break;
+		}
+	}
+	if (pos < 0 || pos >= NODE_POSITIONS) {
 		return;
 	}
 
@@ -159,6 +179,16 @@ static void input_cb(struct input_event *evt, void *user_data)
 INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
 
 #if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+static bool encoder(uint8_t index, int32_t dir)
+{
+	STRUCT_SECTION_FOREACH(remappr_node_fn, fn) {
+		if (fn->encoder(index, dir)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* The encoder is its rank among the ENCODER parts, not its place in the table:
  * a part of the other side has none. */
 static void deliver_encoder(const struct node_input_event *ev)
@@ -169,7 +199,7 @@ static void deliver_encoder(const struct node_input_event *ev)
 	const int32_t dir = (step > 0) ? REMAPPR_ENCODER_DIR_CW : REMAPPR_ENCODER_DIR_CCW;
 
 	for (int32_t left = ev->value; left != 0; left -= step) {
-		const bool taken = index >= 0 && node_input_encoder((uint8_t)index, dir);
+		const bool taken = index >= 0 && encoder((uint8_t)index, dir);
 
 #if defined(CONFIG_REMAPPR_NODE_INPUT_POINTER)
 		if (!taken) {
@@ -182,14 +212,37 @@ static void deliver_encoder(const struct node_input_event *ev)
 }
 #endif
 
+/* A physical edge of position @p pos (engine/README.md, button contract): its
+ * direct action, else the keymap when it binds the position, else its native
+ * control. */
+static void edge(uint16_t pos, bool pressed, uint32_t time_us)
+{
+	STRUCT_SECTION_FOREACH(remappr_node_fn, fn) {
+		if (fn->edge(pos, pressed, time_us)) {
+			return;
+		}
+	}
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) /* a keyboard took it */
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	if (node_engine_owns(pos)) {
+		node_engine_edge(pos, pressed, time_us);
+		return;
+	}
+#endif
+	STRUCT_SECTION_FOREACH(remappr_node_fn, fn) {
+		fn->native(pos, pressed);
+	}
+#endif
+}
+
 static void deliver(const struct node_input_event *ev)
 {
 	switch (ev->route) {
 	case NODE_INPUT_POSITION:
 #if defined(CONFIG_REMAPPR_NODE_KEYBOARD)
-		node_input_key(ev->code, ev->value != 0, ev->time_us);
+		edge(ev->code, ev->value != 0, ev->time_us);
 #else
-		node_input_key(ev->code, ev->value != 0, 0U);
+		edge(ev->code, ev->value != 0, 0U);
 #endif
 		break;
 #if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
@@ -232,10 +285,9 @@ bool node_input_run(uint32_t wait_us, uint32_t max)
 	for (uint32_t i = 0; i < max && k_msgq_get(&node_input_msgq, &ev, K_NO_WAIT) == 0; i++) {
 		deliver(&ev);
 	}
-	while ((pos = remappr_device_runtime_input_take_lost(&node_input, node_input_positions)) >=
-	       0) {
+	while ((pos = remappr_device_runtime_input_take_lost(&node_input, NODE_POSITIONS)) >= 0) {
 		LOG_WRN("Position %d: release recovered from a full queue", pos);
-		node_input_key((uint16_t)pos, false, 0U);
+		edge((uint16_t)pos, false, 0U);
 		owed = true;
 	}
 	return owed;

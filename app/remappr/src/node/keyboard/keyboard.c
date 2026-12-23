@@ -15,7 +15,8 @@
  * baked into this file.
  *
  * The node runtime (src/node/main.c) owns main(): it boots this function
- * through remappr_boot_run() with kb_boot_ops and runs kb_step() in its loop.
+ * through remappr_boot_run() with kb_boot_ops and calls its hooks (kb_node_fn)
+ * in the loop.
  * On boards without the HID path (e.g. native_sim, which has no USB controller
  * and no shield), the node logs its boot only — keeping the CI smoke build/run
  * green.
@@ -32,7 +33,6 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 
 #if defined(CONFIG_REMAPPR_HID)
 
-#include <remappr/watchdog.h>
 #include <remappr/device_runtime.h>
 #include <remappr/hid.h>
 #include <remappr/status_led.h> /* LINK LED follows the radio link (devicetree-declared) */
@@ -64,7 +64,6 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include "node_lighting.h"
 #endif
-#include "node_safe_mode.h"
 #include "kb_internal.h"                  /* keymap[], DT geometry macros */
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
@@ -86,11 +85,6 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
  * pulled above). */
 #include <remappr/node_bus.h>
 #include <remappr/config_blob.h> /* §5.3 own side range */
-#endif
-#if defined(CONFIG_REMAPPR_CLUSTER)
-/* §5.10 late slack: whether this coordinator has a member. */
-#include <remappr/cluster.h>
-#include <remappr/node_bus.h>
 #endif
 #if defined(CONFIG_REMAPPR_NODE_BUS) && defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 /* The boot role push to the radio (end of kb_services_start): asks the node bus
@@ -191,11 +185,9 @@ static enum remappr_slider_result kb_slider_bind(const struct remappr_slider_mov
 
 static void kb_engine_position(uint16_t pos, bool pressed, uint32_t time_us);
 
-NODE_INPUT_DEFINE(KB_NUM_POSITIONS, CONFIG_REMAPPR_KB_EVENT_QUEUE_DEPTH);
-
 /* §4a: one detent of cluster encoder @p at fires the keymap's encoder binding. An
  * image that decodes no encoder bindings has none to fire. */
-static void kb_encoder(uint8_t at, int32_t dir)
+static void __maybe_unused kb_encoder(uint8_t at, int32_t dir)
 {
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
 	(void)node_engine_encoder(at, dir);
@@ -205,8 +197,9 @@ static void kb_encoder(uint8_t at, int32_t dir)
 #endif
 }
 
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
 /* One of THIS node's encoders. A keyboard has no wheel to fall back to. */
-bool node_input_encoder(uint8_t index, int32_t dir)
+static bool kb_input_encoder(uint8_t index, int32_t dir)
 {
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	struct remappr_cluster_side_range own;
@@ -234,6 +227,7 @@ bool node_input_encoder(uint8_t index, int32_t dir)
 #endif
 	return true;
 }
+#endif
 
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 /* What a follower sent, queued by the node-bus RX (kb_node_bus.c): a §F pointer
@@ -266,8 +260,9 @@ void node_input_remote(const struct node_input_event *ev)
 }
 #endif
 
-/* One of THIS node's key edges, at its local position. */
-void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
+/* One of THIS node's key edges, at its local position. The keyboard takes them all:
+ * it has no native controls, and its keys have a place in the cluster keymap. */
+static bool kb_input_edge(uint16_t pos, bool pressed, uint32_t time_us)
 {
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	struct remappr_cluster_side_range own;
@@ -285,6 +280,7 @@ void node_input_key(uint16_t pos, bool pressed, uint32_t time_us)
 #else
 	kb_engine_position(pos, pressed, time_us);
 #endif
+	return true;
 }
 
 /* One key position edge at its engine (cluster keymap) position. Its direct action
@@ -330,14 +326,12 @@ static bool kb_loop_awake(void)
 #endif
 }
 
-/* How long the run loop may sleep (audit 2026-11 #1): to the engine's next
- * deadline exactly, a KB tick while something steps, the housekeeping poll
+/* How long the run loop may sleep (audit 2026-11 #1): @p wait (the engine's next
+ * deadline exactly), a KB tick while something steps, the housekeeping poll
  * while awake, and otherwise until an input event or a remappr_app_loop_wake()
  * (control request, slider move, role change). Asleep it does not wake at all. */
-static uint32_t kb_loop_wait_us(void)
+static uint32_t kb_wait_us(uint32_t wait)
 {
-	uint32_t wait = node_engine_wait_us(node_mark_good_wait_us());
-
 	if (kb_loop_stepping()) {
 		wait = MIN(wait, KB_TICK_MS * 1000U);
 	}
@@ -347,35 +341,8 @@ static uint32_t kb_loop_wait_us(void)
 	return wait;
 }
 
-/* The settled-event loop: pull queued key events into the engine, fire due
- * deadlines, follow the active layer for per-key RGB, and service control +
- * bench inputs. Shared verbatim by the legacy and unified-boot entry points. */
-/* One loop pass (the node runtime feeds the watchdog around it). */
-static void kb_step(void)
+static void kb_links(void)
 {
-	/* Every event already queued before pumping: a chord settling in one scan
-	 * pass (or a forwarded cluster burst) arrives together, and taking one per
-	 * iteration let the producers overrun the queue. The engine replays them
-	 * in timestamp order. Bounded by the engine's own input ring so a long
-	 * burst still pumps between batches. */
-	(void)node_input_run(kb_loop_wait_us(), REMAPPR_BEHAVIOR_EVENT_QUEUE);
-#if defined(CONFIG_REMAPPR_CLUSTER)
-	/* §5.10: hold combo / tap-hold decisions for a member's late edge, only
-	 * while this coordinator has a member (an engine reload clears it). */
-	remappr_engine_set_late_us(node_engine_get(), (remappr_node_bus_is_main() &&
-						       remappr_cluster_member_count() != 0U)
-							      ? CONFIG_REMAPPR_CLUSTER_LATE_US
-							      : 0U);
-#endif
-	/* Drain the engine queue and fire any due deadlines. */
-	node_engine_run();
-
-#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
-	/* §5.4: advance the uplink hysteresis; a change switches the link now. */
-	if (remappr_cluster_uplink_poll()) {
-		kb_report_redrive();
-	}
-#endif
 	kb_config_sync_poll(); /* §5.5: adopt a config the node bus pulled */
 	/* Re-drive a report no host took (all links down or refusing) so a
 	 * dropped release cannot stay held on the host. No-op when idle. */
@@ -386,32 +353,23 @@ static void kb_step(void)
 	 * link: solid while up, blinking while down. */
 	remappr_status_led_link(remappr_radio_ready());
 #endif
+}
 
-#if defined(CONFIG_REMAPPR_NODE_BUS)
-	/* Follower: re-send forward edges the bus refused while the upstream
-	 * link was (re)joining. No-op when nothing is pending. */
-	remappr_cluster_fwd_retry();
-#endif
-
+static void kb_tick(void)
+{
 	/* §F pointer: a held mouse-move / scroll key produces motion per tick,
 	 * not per press. No-op while nothing pointer-ish is held. */
 	kb_pointer_tick();
-
 #if defined(REMAPPR_HAVE_CONTROL)
-	/* Service any app control request between events (same thread as
-	 * the engine, so a COMMIT can activate a keymap safely). Before what
-	 * follows the layer, which a request may change. */
-	control_poll();
+	kb_control_events(); /* before the replies to this pass's requests */
 #endif
+}
 
+/* After the control plane: what follows the layer, which a request may change. */
+static void kb_follow(void)
+{
 #if defined(CONFIG_REMAPPR_SCREEN) && defined(CONFIG_REMAPPR_BEHAVIOR)
 	kb_screen_follow(); /* a page may show the active layer */
-#endif
-
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	/* Per-key colors track layer changes (momentary holds, app
-	 * SET_BASE_LAYER, etc.). */
-	node_lighting_follow(node_engine_layer());
 #endif
 
 #if defined(CONFIG_REMAPPR_HID_STATE)
@@ -440,7 +398,9 @@ static void kb_step(void)
 
 	/* Apply the sliders the board declares (`remappr,slider`) on THIS
 	 * (engine) thread: TBL_SLIDER through the engine, a brightness
-	 * change serialized with engine lighting. No-op without sliders. */
+	 * change serialized with engine lighting. No-op without sliders. Last, not
+	 * where the loop polls a mouse's: a request served in this pass counts, and
+	 * a layer a slider picks shows on the next one. */
 	remappr_slider_poll(kb_slider_bind);
 
 #if defined(CONFIG_REMAPPR_BEHAVIOR_PROFILE)
@@ -475,6 +435,28 @@ static void kb_step(void)
 		}
 	}
 #endif
+}
+
+static void kb_run(enum node_phase phase)
+{
+	switch (phase) {
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	case NODE_UPLINK_SWITCHED:
+		kb_report_redrive(); /* §5.4: switch the link now */
+		break;
+#endif
+	case NODE_LINKS:
+		kb_links();
+		break;
+	case NODE_TICK:
+		kb_tick();
+		break;
+	case NODE_FOLLOW:
+		kb_follow();
+		break;
+	default:
+		break;
+	}
 }
 
 #if defined(CONFIG_REMAPPR_HID_STATE)
@@ -632,22 +614,24 @@ static const struct remappr_boot_ops kb_boot_ops = {
 	.config_extra_caps = KB_BOOT_CLUSTER_ENCODERS | KB_BOOT_CLUSTER_SLIDERS,
 };
 
-const struct node_function node_function = {
+REMAPPR_NODE_FN_DEFINE(kb_node_fn,
 	.name = "keyboard_node",
-	.loop_name = "keyboard loop",
 	.boot = &kb_boot_ops,
 	.boot_state = KB_BOOT_STATE_OUT,
-	.step = kb_step,
-};
-
+	.position = kb_input_position,
+	.edge = kb_input_edge,
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+	.encoder = kb_input_encoder,
+#endif
+	.wait_us = kb_wait_us,
+	.run = kb_run,
+);
 
 #endif /* CONFIG_REMAPPR_BEHAVIOR */
 
 #else /* !CONFIG_REMAPPR_HID */
 
 /* No HID path (native_sim): the node logs its boot only. */
-const struct node_function node_function = {
-	.name = "keyboard_node",
-};
+REMAPPR_NODE_FN_DEFINE(kb_node_fn, .name = "keyboard_node");
 
 #endif /* CONFIG_REMAPPR_HID */
