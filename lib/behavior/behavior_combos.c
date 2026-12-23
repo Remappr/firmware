@@ -326,6 +326,12 @@ bool eng_combos_try(struct remappr_engine *e,
 		 * that waited for a longer combo fires, and this may be its key. */
 		eng_combo_flush_all(e);
 		idx = active_combo_with_member(e, ev->position);
+		if (idx < 0) {
+			/* The replayed press may have opened a decision (a
+			 * tap-hold): its release belongs to that. */
+			eng_process_event(e, ev);
+			return true;
+		}
 	}
 	if (idx >= 0) {
 		combo_output_release(e, idx);

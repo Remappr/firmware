@@ -75,6 +75,33 @@ ZTEST(combos, test_noncombo_key_aborts)
 	zassert_false(cap_key_ever(U_X), "combo did not fire");
 }
 
+/* A tap-hold key that is in a combo, tapped inside the window: its release must
+ * reach the decision its replayed press opens, or the hold comes later and stays. */
+ZTEST(combos, test_member_tap_hold_tapped_in_the_window)
+{
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
+	build();
+	cells[0] = (struct remappr_behavior){
+		.type = REMAPPR_BH_MOD_TAP, .tap = U_A, .hold = REMAPPR_MOD_LSHIFT,
+	};
+	press(0, MS(0));
+	release(0, MS(20));
+	zassert_true(cap_key_ever(U_A), "a tap");
+	zassert_false(cap_has_key(cap_count() - 1, U_A), "A up");
+	tick(MS(500));
+	zassert_false(cap_mods_ever(REMAPPR_MOD_LSHIFT), "no hold afterwards");
+
+	/* An earlier key's release ends the capture too; the tap-hold stays open. */
+	press(2, MS(600));
+	press(0, MS(610));
+	release(2, MS(620));
+	zassert_false(cap_has_key(cap_count() - 1, U_C), "C up at once");
+	tick(MS(900));
+	zassert_equal(cap_last()[0], REMAPPR_MOD_LSHIFT, "held past its term");
+	release(0, MS(910));
+	zassert_equal(cap_last()[0], 0, "released");
+}
+
 /* ---- a combo whose keys are part of a longer one --------------------------- */
 
 /* 0+1 => X (listed first), 0+1+2 => D, 3+4 => E; key i types the i-th letter. */

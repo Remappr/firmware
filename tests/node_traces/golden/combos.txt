@@ -98,4 +98,13 @@
    2635  keys mods 00 : l
    2650  > key 11 up
    2655  keys mods 00
-   3750  end
+   2750  # that key alone, tapped inside the combo's window
+   2750  > key 9 down
+   2770  > key 9 up
+   2775  keys mods 00 : j
+   2775  keys mods 00
+   3090  > key 12 down
+   3090  keys mods 00 : m
+   3110  > key 12 up
+   3115  keys mods 00
+   4130  end
