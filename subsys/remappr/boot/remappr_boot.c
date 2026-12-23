@@ -42,7 +42,7 @@ int remappr_boot_run(const struct remappr_boot_ops *ops,
 	}
 
 	memset(&st, 0, sizeof(st));
-	st.declared = REMAPPR_PERSONALITY_UNKNOWN;
+	st.declared = ops->default_personality;
 
 	/* 1. HAL bring-up (critical). */
 	st.reached = REMAPPR_BOOT_PHASE_HAL;
@@ -104,9 +104,10 @@ int remappr_boot_run(const struct remappr_boot_ops *ops,
 		}
 	}
 
-	/* 5. Resolve role/personality, then 6. enable/disable modules. The declared
-	 * personality comes from a valid config only. An image without runtime
-	 * modules (no module manager built) resolves the role and stops there. */
+	/* 5. Resolve role/personality, then 6. enable/disable modules. The image's
+	 * own personality wins: a config may declare another node's (the store gate
+	 * checked that this image can apply it). An image without runtime modules
+	 * (no module manager built) resolves the role and stops there. */
 	st.reached = REMAPPR_BOOT_PHASE_ROLE;
 #ifdef CONFIG_REMAPPR_SAFE_MODE_SVC
 	if (st.safe_mode) {
@@ -116,12 +117,8 @@ int remappr_boot_run(const struct remappr_boot_ops *ops,
 		st.declared = REMAPPR_PERSONALITY_RECOVERY;
 	} else
 #endif
-	if (st.config_valid) {
+	if (st.config_valid && st.declared == REMAPPR_PERSONALITY_UNKNOWN) {
 		(void)remappr_config_decode_personality(blob, blen, &st.declared);
-	}
-	/* Fall back to the app's baseline identity when config declares none. */
-	if (st.declared == REMAPPR_PERSONALITY_UNKNOWN) {
-		st.declared = ops->default_personality;
 	}
 	const struct remappr_role_input in = {
 		.board = st.board,
