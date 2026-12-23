@@ -1,11 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception -->
 # engine
 
-The shared input runtime of the mouse and joystick nodes
-(behavior-editing plan §1): one behavior engine over the node's button
-positions, its keymap from the active config, and the output routes it drives.
-The node keeps its hardware dispatch (motion, axes, reports) and calls
-`node_engine.h` for the buttons.
+The input runtime of every node function (behavior-editing plan §1): the one
+behavior engine over the node's positions, its keymap from the active config, and
+the output routes it drives. The function keeps its hardware dispatch (matrix,
+motion, axes, reports, cluster) and calls `node_engine.h` for keys and buttons.
 
 ## Button contract
 
@@ -33,13 +32,22 @@ The node keeps its hardware dispatch (motion, axes, reports) and calls
 
 A config without a keymap leaves every button native, as 0.1.0 did.
 
+A keyboard follows the same contract with these differences: it has no native
+controls, so it gives a fallback keymap (its built-in one, from the devicetree)
+that runs whenever the config's does not; its own sinks (`kb_engine_sinks()`)
+merge with followers or forward upstream; direct actions exist only with
+`CONFIG_REMAPPR_PERSONALITY_ADAPTER`; and a combo that names a directly bound key is
+not refused, it just cannot complete.
+
 ## Positions, encoders and sliders
 
 Each function has a `node_counts.h` with what its node has, from the devicetree
 or its own constants: `NODE_POSITIONS`, `NODE_ENCODERS` and `NODE_SLIDERS`. They
 size the keymap, the engine state and the binding pools (one entry per encoder
 or slider and layer, plus an any-layer one), so they are also the limits a config
-is checked against.
+is checked against. A keyboard also gives its layers, cells and engine positions
+there, since a cluster coordinator runs the whole cluster's keymap; its other
+capacities are its `CONFIG_REMAPPR_KB_CFG_*` options.
 
 - A mouse or joystick with a `gpio-qdec` in its devicetree has
   `CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS` and calls `node_engine_encoder()` per
@@ -57,6 +65,7 @@ is checked against.
 
 ## Presets
 
+Mouse and joystick only; a keyboard has the behaviors of its own build.
 `REMAPPR_NODE_ENGINE_PRESET`:
 
 | Preset | What it builds |

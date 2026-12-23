@@ -132,7 +132,17 @@ const struct remappr_mouse_config *kb_mouse_config(void)
 }
 
 /* kb_pointer.c tells the engine the pointer moved (&autolayer); no keymap here. */
-struct remappr_engine engine;
+struct remappr_engine *node_engine_get(void)
+{
+	static struct remappr_engine engine;
+
+	return &engine;
+}
+
+void node_engine_pointer_active(uint16_t idle_ms)
+{
+	ARG_UNUSED(idle_ms);
+}
 
 uint32_t now_us(void)
 {

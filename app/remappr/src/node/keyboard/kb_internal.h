@@ -128,6 +128,19 @@ struct keymap_entry {
 #define KB_DT_ENCODERS DT_NUM_INST_STATUS_OKAY(gpio_qdec)
 #define KB_DT_SLIDERS  DT_NUM_INST_STATUS_OKAY(remappr_slider)
 
+/* The encoders and sliders a config can name here: the board's own and, on a
+ * cluster coordinator, its followers'. */
+#if defined(CONFIG_REMAPPR_KB_CFG_CLUSTER_ENCODERS)
+#define KB_ENCODER_SPACE (KB_DT_ENCODERS + CONFIG_REMAPPR_KB_CFG_CLUSTER_ENCODERS)
+#else
+#define KB_ENCODER_SPACE KB_DT_ENCODERS
+#endif
+#if defined(CONFIG_REMAPPR_SLIDER_SVC)
+#define KB_SLIDER_SPACE (KB_DT_SLIDERS + CONFIG_REMAPPR_SLIDER_REMOTE_MAX)
+#else
+#define KB_SLIDER_SPACE 0
+#endif
+
 /* Rotary encoders this node owns: its ENCODER parts. Used to declare our own
  * geometry at join and as the floor of the cluster encoder space — a follower's
  * encoders are placed above the ones we own. */
@@ -313,14 +326,12 @@ void kb_cluster_unlock(void);
  *
  * The config store and control core are the device config service's
  * (remappr/device_config.h): load_stored_config() hands it the keyboard's
- * descriptor and returns the keymap decoded from the active app-pushed blob (or
- * the compiled-in safe blob in recovery), or NULL for the built-in fallback.
- * Under CONFIG_REMAPPR_CONFIG_STORE_FLASH the decode pools are exposed so the
- * RGB and diagnostics paths can read them; without it the function is a stub.
- * The externs use incomplete struct types on purpose — every consumer already
- * pulls the matching <remappr/config_*.h>. */
+ * descriptor, which puts the active app-pushed config (or the compiled-in safe
+ * blob in recovery) on the running engine. Without a config store the function
+ * is a stub and the built-in keymap runs. */
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
-const struct remappr_keymap *load_stored_config(void);
+struct remappr_keymap; /* <remappr/behavior.h> */
+void load_stored_config(void);
 /* The unified boot path's config_load hook: the active stored config (opens
  * the device config store), or -ENOENT. Decodes and applies nothing. */
 int kb_boot_config_load(const uint8_t **blob, size_t *len);
@@ -333,8 +344,8 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km);
 void kb_screen_follow(void);
 
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
-/* cfg_cells[] capacity, shared so the per-key RGB map sizes its color array to
- * match without seeing the file-static cfg_cells array. Never below the board's
+/* Cells a config's keymap may have (node_counts.h), also the size of the
+ * per-key RGB color map. Never below the board's
  * own built-in grid, so the §24 seed of the built-in keymap (one BEHAVIOR record
  * per cell) fits the decode pools; the seed (kb_config.c) still trial-decodes
  * itself before it is written, for the pools this does not scale. */
@@ -342,34 +353,25 @@ void kb_screen_follow(void);
 #define KB_CFG_CELLS_CAP                                                       \
 	((CONFIG_REMAPPR_KB_CFG_CELLS > KB_BUILTIN_CELLS) ? CONFIG_REMAPPR_KB_CFG_CELLS \
 							   : KB_BUILTIN_CELLS)
-extern const struct remappr_config_pools cfg_pools;
-extern struct remappr_keymap cfg_keymap;
 /* The keyboard's other tables (TBL_MOUSE, TBL_RADIO, TBL_ACTION_BINDING,
  * TBL_AUTOCORRECT, the cluster tables) are config consumers in kb_config.c
  * (kb_tbl_*): device_config applies them on the boot load and every COMMIT,
  * and NULL returns each to its defaults. */
-#if defined(CONFIG_REMAPPR_AUTOCORRECT)
-/* The same bind against whatever blob is active now. Boot calls this AFTER
- * remappr_engine_init(), which would otherwise zero the binding. */
-void kb_bind_active_autocorrect(void);
-#endif
 #endif /* CONFIG_REMAPPR_CONFIG_STORE_FLASH */
 #endif /* CONFIG_REMAPPR_BEHAVIOR */
 
-/* ---- Engine + behavior action sinks (owned by main.c / kb_sinks.c) -------
+/* ---- Behavior action sinks (owned by kb_sinks.c) --------------------------
  *
- * The one engine instance + its layer-0 cell grid (eng_cells, filled by
- * engine_setup) are defined in main.c, the composition root. engine_setup()
- * wires the action sinks via engine_register_sinks() — or, under the personality
- * adapter, routes them through adapter_route() — and registers engine_report()
- * as the engine's settled-state output callback. */
+ * The engine is the node's (../engine/node_engine.c). engine_setup() gives it the
+ * built-in keymap (eng_cells) to fall back to, engine_report() as its report
+ * callback and kb_engine_sinks(), which registers the keyboard's own action
+ * sinks, or under the personality adapter routes them through adapter_route(). */
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 #include <remappr/behavior.h> /* remappr_engine / remappr_behavior / remappr_kbd_state */
 /* adapter_route's descriptor type is defined in <remappr/personality_adapter.h>;
  * forward-declared so its pointer parameter doesn't first-declare the tag in a
  * parameter list (-Werror) on builds that don't pull that header. */
 struct remappr_output_descriptor;
-extern struct remappr_engine engine;
 extern struct remappr_behavior eng_cells[KB_MAX_LAYERS * KB_NUM_POSITIONS];
 void engine_report(void *user, const struct remappr_kbd_state *state);
 /* Re-drive the engine's current settled report once the host-link arbiter says
@@ -460,18 +462,9 @@ void kb_node_bus_forward_position(uint16_t pos, bool pressed, uint32_t time_us);
  * from a clean report. */
 void kb_coordinator_reset_remote(void);
 #endif
-/* Register the GD System Control sink. Called on BOTH sink paths: the §F action
- * model has no system-control kind, so the personality adapter does not cover
- * this behavior and would otherwise leave power/sleep/wake keys inert. */
-void kb_register_sysctrl_sink(void);
+/* The keyboard's own engine sinks (struct node_engine_desc sinks). */
+void kb_engine_sinks(struct remappr_engine *e);
 
-/* Register the &peripheral sink (§5.2-J). Called on BOTH sink paths, like the
- * system-control sink: the adapter has no peripheral action kind. */
-void kb_register_peripheral_sink(void);
-
-#if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
-void engine_register_sinks(void);
-#endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 #include <remappr/role.h> /* enum remappr_personality */
 void adapter_route(void *user, const struct remappr_output_descriptor *desc);

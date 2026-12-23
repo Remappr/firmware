@@ -90,10 +90,8 @@ if REMAPPR_NODE_KEYBOARD
 rsource "keyboard/Kconfig"
 endif
 
-# The behavior engine on a mouse or joystick (behavior-editing plan §1).
-if REMAPPR_NODE_MOUSE || REMAPPR_NODE_JOYSTICK
+# The one behavior engine of every function (behavior-editing plan §1).
 rsource "engine/Kconfig"
-endif
 
 if REMAPPR_NODE_MOUSE
 rsource "mouse/Kconfig"

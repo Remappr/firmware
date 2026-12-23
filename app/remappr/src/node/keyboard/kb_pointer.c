@@ -31,6 +31,8 @@
 #include <remappr/config_blob.h>
 #include <remappr/host_link.h>
 #include <remappr/mouse.h>
+
+#include "engine/node_engine.h"
 #if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
 #include <string.h>
 #include <zephyr/spinlock.h>
@@ -60,14 +62,17 @@ static uint16_t kb_ptr_move_rate = KB_PTR_MOVE_STEP;
 /* The config's mouse-key steps (TBL_LAYER tail v4), else the built-in ones. */
 static uint16_t kb_ptr_move_step(void)
 {
-	return (engine.km != NULL && engine.km->mouse_move_step != 0U)
-		       ? engine.km->mouse_move_step : KB_PTR_MOVE_STEP;
+	const struct remappr_keymap *km = node_engine_get()->km;
+
+	return (km != NULL && km->mouse_move_step != 0U) ? km->mouse_move_step : KB_PTR_MOVE_STEP;
 }
 
 static uint16_t kb_ptr_scroll_step(void)
 {
-	return (engine.km != NULL && engine.km->mouse_scroll_step != 0U)
-		       ? engine.km->mouse_scroll_step : KB_PTR_SCROLL_STEP;
+	const struct remappr_keymap *km = node_engine_get()->km;
+
+	return (km != NULL && km->mouse_scroll_step != 0U) ? km->mouse_scroll_step
+							   : KB_PTR_SCROLL_STEP;
 }
 static uint8_t kb_ptr_scroll_div;
 /* Uptime of the last motion step. The run loop calls kb_pointer_tick() on every
@@ -277,8 +282,7 @@ static void kb_ptr_rx_drain(void)
 	if (got.dx != 0 || got.dy != 0 || got.wheel != 0 || got.hwheel != 0) {
 		const struct remappr_mouse_config *mc = kb_mouse_config();
 
-		remappr_engine_pointer_active(&engine, now_us(),
-					      mc != NULL ? mc->auto_layer_timeout_ms : 0U);
+		node_engine_pointer_active(mc != NULL ? mc->auto_layer_timeout_ms : 0U);
 	}
 	remappr_mouse_move(&kb_ptr_acc, got.dx, got.dy);
 	remappr_mouse_wheel(&kb_ptr_acc, got.wheel, got.hwheel);

@@ -201,6 +201,66 @@ config REMAPPR_KB_CFG_CLUSTER_ENCODERS
 	  per encoder per layer plus an any-layer entry, for the board's own
 	  encoders (devicetree) and these. 0 = only this node's encoders.
 
+# The engine reads one set of names (../engine/node_engine.c); the options above
+# are the ones to set, and what the client reads and writes (build-facts.json).
+config REMAPPR_NODE_ENGINE_CFG_BEHAVIORS
+	int
+	default REMAPPR_KB_CFG_BEHAVIORS
+
+config REMAPPR_NODE_ENGINE_CFG_SUBS
+	int
+	default REMAPPR_KB_CFG_SUBS
+
+config REMAPPR_NODE_ENGINE_CFG_TRIGGER_POSITIONS
+	int
+	depends on REMAPPR_BEHAVIOR_TAP_HOLD
+	default REMAPPR_KB_CFG_TRIGGER_POSITIONS
+
+config REMAPPR_NODE_ENGINE_CFG_MACROS
+	int
+	depends on REMAPPR_BEHAVIOR_MACROS
+	default REMAPPR_KB_CFG_MACROS
+
+config REMAPPR_NODE_ENGINE_CFG_MACRO_STEPS
+	int
+	depends on REMAPPR_BEHAVIOR_MACROS
+	default REMAPPR_KB_CFG_MACRO_STEPS
+
+config REMAPPR_NODE_ENGINE_CFG_COMBOS
+	int
+	depends on REMAPPR_BEHAVIOR_COMBOS
+	default REMAPPR_KB_CFG_COMBOS
+
+config REMAPPR_NODE_ENGINE_CFG_COMBO_POSITIONS
+	int
+	depends on REMAPPR_BEHAVIOR_COMBOS
+	default REMAPPR_KB_CFG_COMBO_POSITIONS
+
+config REMAPPR_NODE_ENGINE_CFG_CONDITIONALS
+	int
+	depends on REMAPPR_BEHAVIOR_CONDITIONALS
+	default REMAPPR_KB_CFG_CONDITIONALS
+
+config REMAPPR_NODE_ENGINE_CFG_CONDITIONAL_IFS
+	int
+	depends on REMAPPR_BEHAVIOR_CONDITIONALS
+	default REMAPPR_KB_CFG_CONDITIONAL_IFS
+
+config REMAPPR_NODE_ENGINE_CFG_KEY_OVERRIDES
+	int
+	depends on REMAPPR_BEHAVIOR_KEY_OVERRIDES
+	default REMAPPR_KB_CFG_KEY_OVERRIDES
+
+config REMAPPR_NODE_ENGINE_CFG_LEADERS
+	int
+	depends on REMAPPR_BEHAVIOR_SEQUENCES
+	default REMAPPR_KB_CFG_LEADERS
+
+config REMAPPR_NODE_ENGINE_CFG_LEADER_USAGES
+	int
+	depends on REMAPPR_BEHAVIOR_SEQUENCES
+	default REMAPPR_KB_CFG_LEADER_USAGES
+
 endif # REMAPPR_CONFIG_STORE_FLASH
 
 # Encoder and slider bindings only where the image has an encoder or a

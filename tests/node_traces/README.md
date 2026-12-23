@@ -40,8 +40,8 @@ can notice.
 - A script over several power-ons (`TRACE_PARTS`) runs twice.
 - `remappr.node_traces.direct_actions` runs the same scripts with direct actions
   built in, against the same golden files. It adds `direct_and_keymap`: a
-  position with both a direct action and a keymap binding runs both today. That
-  will change on purpose, and only that file with it.
+  position with both a direct action and a keymap binding runs only the direct
+  action.
 
 ## Times
 

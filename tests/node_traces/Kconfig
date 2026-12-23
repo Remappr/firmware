@@ -9,6 +9,10 @@ DT_CONFIG_SLOTS := $(dt_nodelabel_enabled,config_a_partition)
 config PWM_TEST
 	default n
 
+# The app turns it on with the USB keyboard interface, which is stubbed here.
+config REMAPPR_NODE_ENGINE
+	default y
+
 rsource "../../app/remappr/src/node/Kconfig"
 
 source "Kconfig.zephyr"

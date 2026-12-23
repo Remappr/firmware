@@ -1,5 +1,5 @@
 /*
- * The shared input runtime of a mouse or joystick node (node_engine.h;
+ * The input runtime of every node function (node_engine.h;
  * behavior-editing plan §1).
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
@@ -25,17 +25,25 @@
 
 LOG_MODULE_REGISTER(remappr_node_engine, LOG_LEVEL_INF);
 
-#define NE_LAYERS CONFIG_REMAPPR_NODE_ENGINE_LAYERS
-#define NE_CELLS  (NE_LAYERS * NODE_POSITIONS)
+/* What node_counts.h leaves open follows from the counts it gives. */
+#if !defined(NODE_LAYERS)
+#define NODE_LAYERS CONFIG_REMAPPR_NODE_ENGINE_LAYERS
+#endif
+#if !defined(NODE_CELLS)
+#define NODE_CELLS (NODE_LAYERS * NODE_POSITIONS)
+#endif
+#if !defined(NODE_BEHAVIORS)
+#define NODE_BEHAVIORS CONFIG_REMAPPR_NODE_ENGINE_CFG_BEHAVIORS
+#endif
 
 /* One binding per encoder or slider and layer, plus an any-layer one. */
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
-#define NE_ENCODER_BINDINGS (NODE_ENCODERS * (NE_LAYERS + 1))
+#define NE_ENCODER_BINDINGS (NODE_ENCODERS * (NODE_LAYERS + 1))
 #else
 #define NE_ENCODER_BINDINGS 0
 #endif
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
-#define NE_SLIDER_BINDINGS (NODE_SLIDERS * (NE_LAYERS + 1))
+#define NE_SLIDER_BINDINGS (NODE_SLIDERS * (NODE_LAYERS + 1))
 #else
 #define NE_SLIDER_BINDINGS 0
 #endif
@@ -43,15 +51,20 @@ BUILD_ASSERT(NE_ENCODER_BINDINGS <= UINT8_MAX && NE_SLIDER_BINDINGS <= UINT8_MAX
 	     "encoder/slider binding pools are counted in a u8");
 
 /* A detent or slider step taps the slot past the keymap. */
+#if defined(NODE_ENGINE_POSITIONS)
+#define NE_ENGINE_POSITIONS NODE_ENGINE_POSITIONS
+#else
 #define NE_ENGINE_POSITIONS                                                                        \
 	(NODE_POSITIONS + ((NE_ENCODER_BINDINGS + NE_SLIDER_BINDINGS) > 0 ? 1 : 0))
+#endif
 BUILD_ASSERT(NE_ENGINE_POSITIONS <= REMAPPR_BEHAVIOR_POSITIONS_MAX,
 	     "the node has more buttons than CONFIG_REMAPPR_BEHAVIOR_POSITIONS_MAX");
 
+#if NODE_CELLS > 0 /* the node has a config store */
 /* Validation uses only capacities. Apply owns the one set of backing arrays. */
 struct ne_set {
-	struct remappr_behavior behaviors[CONFIG_REMAPPR_NODE_ENGINE_CFG_BEHAVIORS];
-	struct remappr_behavior cells[NE_CELLS];
+	struct remappr_behavior behaviors[NODE_BEHAVIORS];
+	struct remappr_behavior cells[NODE_CELLS];
 	struct remappr_behavior subs[CONFIG_REMAPPR_NODE_ENGINE_CFG_SUBS];
 #if defined(CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD)
 	uint16_t trigger_pos[CONFIG_REMAPPR_NODE_ENGINE_CFG_TRIGGER_POSITIONS];
@@ -84,9 +97,46 @@ struct ne_set {
 };
 
 static struct ne_set storage;
-static struct remappr_config_pools pools;
-static struct remappr_keymap keymap;
-static bool active;   /* a config keymap is loaded */
+static const struct remappr_config_pools pools = {
+	.behaviors = storage.behaviors, .behaviors_cap = ARRAY_SIZE(storage.behaviors),
+	.cells = storage.cells, .cells_cap = ARRAY_SIZE(storage.cells),
+	.subs = storage.subs, .subs_cap = ARRAY_SIZE(storage.subs),
+#if defined(CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD)
+	.trigger_positions = storage.trigger_pos,
+	.trigger_positions_cap = ARRAY_SIZE(storage.trigger_pos),
+#endif
+#if defined(CONFIG_REMAPPR_BEHAVIOR_MACROS)
+	.macros = storage.macros, .macros_cap = ARRAY_SIZE(storage.macros),
+	.macro_steps = storage.steps, .macro_steps_cap = ARRAY_SIZE(storage.steps),
+#endif
+#if defined(CONFIG_REMAPPR_BEHAVIOR_COMBOS)
+	.combos = storage.combos, .combos_cap = ARRAY_SIZE(storage.combos),
+	.combo_positions = storage.combo_pos,
+	.combo_positions_cap = ARRAY_SIZE(storage.combo_pos),
+#endif
+#if defined(CONFIG_REMAPPR_BEHAVIOR_CONDITIONALS)
+	.conditionals = storage.conds, .conditionals_cap = ARRAY_SIZE(storage.conds),
+	.conditional_if = storage.cond_if,
+	.conditional_if_cap = ARRAY_SIZE(storage.cond_if),
+#endif
+#if defined(CONFIG_REMAPPR_BEHAVIOR_KEY_OVERRIDES)
+	.key_overrides = storage.overrides,
+	.key_overrides_cap = ARRAY_SIZE(storage.overrides),
+#endif
+#if defined(CONFIG_REMAPPR_BEHAVIOR_SEQUENCES)
+	.leaders = storage.leaders, .leaders_cap = ARRAY_SIZE(storage.leaders),
+	.leader_usages = storage.leader_usages,
+	.leader_usages_cap = ARRAY_SIZE(storage.leader_usages),
+#endif
+#if NE_ENCODER_BINDINGS > 0
+	.encoders = storage.encoders, .encoders_cap = ARRAY_SIZE(storage.encoders),
+#endif
+#if NE_SLIDER_BINDINGS > 0
+	.sliders = storage.sliders, .sliders_cap = ARRAY_SIZE(storage.sliders),
+#endif
+};
+static struct remappr_keymap cfg_keymap;
+#endif
 
 /* No keymap: no positions, so no cell, and node_engine_owns() is false. */
 static const struct remappr_keymap idle_km = {.num_layers = 1, .default_tapping_term_ms = 200};
@@ -94,55 +144,18 @@ static const struct remappr_keymap idle_km = {.num_layers = 1, .default_tapping_
 static struct remappr_engine eng;
 static struct remappr_pos_state eng_pos[NE_ENGINE_POSITIONS];
 static struct node_engine_desc node;
-static bool tap_passed; /* the detent's binding was &pass */
+static bool __maybe_unused tap_passed; /* the detent's binding was &pass */
 
-static uint32_t now_us(void)
+static uint32_t clock_us(void)
 {
-	return k_ticks_to_us_floor32(k_uptime_ticks());
+	/* The clock of node_input_event.time_us: a modular u32 at any uptime. */
+	return (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
 }
 
-static void pools_bind(void)
+/* The engine has a keymap: the config's, or the node's own fallback. */
+static bool active(void)
 {
-	struct ne_set *s = &storage;
-
-	pools = (struct remappr_config_pools){
-		.behaviors = s->behaviors, .behaviors_cap = ARRAY_SIZE(s->behaviors),
-		.cells = s->cells, .cells_cap = ARRAY_SIZE(s->cells),
-		.subs = s->subs, .subs_cap = ARRAY_SIZE(s->subs),
-#if defined(CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD)
-		.trigger_positions = s->trigger_pos,
-		.trigger_positions_cap = ARRAY_SIZE(s->trigger_pos),
-#endif
-#if defined(CONFIG_REMAPPR_BEHAVIOR_MACROS)
-		.macros = s->macros, .macros_cap = ARRAY_SIZE(s->macros),
-		.macro_steps = s->steps, .macro_steps_cap = ARRAY_SIZE(s->steps),
-#endif
-#if defined(CONFIG_REMAPPR_BEHAVIOR_COMBOS)
-		.combos = s->combos, .combos_cap = ARRAY_SIZE(s->combos),
-		.combo_positions = s->combo_pos,
-		.combo_positions_cap = ARRAY_SIZE(s->combo_pos),
-#endif
-#if defined(CONFIG_REMAPPR_BEHAVIOR_CONDITIONALS)
-		.conditionals = s->conds, .conditionals_cap = ARRAY_SIZE(s->conds),
-		.conditional_if = s->cond_if,
-		.conditional_if_cap = ARRAY_SIZE(s->cond_if),
-#endif
-#if defined(CONFIG_REMAPPR_BEHAVIOR_KEY_OVERRIDES)
-		.key_overrides = s->overrides,
-		.key_overrides_cap = ARRAY_SIZE(s->overrides),
-#endif
-#if defined(CONFIG_REMAPPR_BEHAVIOR_SEQUENCES)
-		.leaders = s->leaders, .leaders_cap = ARRAY_SIZE(s->leaders),
-		.leader_usages = s->leader_usages,
-		.leader_usages_cap = ARRAY_SIZE(s->leader_usages),
-#endif
-#if NE_ENCODER_BINDINGS > 0
-		.encoders = s->encoders, .encoders_cap = ARRAY_SIZE(s->encoders),
-#endif
-#if NE_SLIDER_BINDINGS > 0
-		.sliders = s->sliders, .sliders_cap = ARRAY_SIZE(s->sliders),
-#endif
-	};
+	return eng.km != &idle_km;
 }
 
 /* ---- outputs -------------------------------------------------------------- */
@@ -176,6 +189,7 @@ static void sysctrl(void *user, uint16_t usage)
 }
 #endif
 
+#if defined(CONFIG_REMAPPR_BEHAVIOR_NATIVE_FALLBACK)
 static void native(void *user, uint16_t pos, bool pressed)
 {
 	ARG_UNUSED(user);
@@ -185,11 +199,14 @@ static void native(void *user, uint16_t pos, bool pressed)
 	}
 	node.native(pos, pressed);
 }
+#endif
 
 /* remappr_engine_init() clears every sink: register them after each init. */
 static void sinks_register(void)
 {
+#if defined(CONFIG_REMAPPR_BEHAVIOR_NATIVE_FALLBACK)
 	remappr_engine_set_native_cb(&eng, native, NULL);
+#endif
 	if (node.mouse != NULL) {
 		remappr_engine_set_mouse_cb(&eng, node.mouse, NULL);
 	}
@@ -211,6 +228,9 @@ static void sinks_register(void)
 #if REMAPPR_BH_BUILT_PERIPHERAL && defined(CONFIG_REMAPPR_HAPTIC_SVC)
 	remappr_engine_set_peripheral_cb(&eng, node_peripheral_action, NULL);
 #endif
+	if (node.sinks != NULL) {
+		node.sinks(&eng);
+	}
 }
 
 void node_engine_init(const struct node_engine_desc *desc)
@@ -220,14 +240,23 @@ void node_engine_init(const struct node_engine_desc *desc)
 		LOG_ERR("%u buttons, room for %u", node.positions, NODE_POSITIONS);
 		node.positions = NODE_POSITIONS;
 	}
-	pools_bind();
-	active = false;
+	if (node.fallback == NULL) {
+		node.fallback = &idle_km;
+	}
 	remappr_engine_set_positions(&eng, eng_pos, ARRAY_SIZE(eng_pos));
-	remappr_engine_init(&eng, &idle_km, report, NULL);
+	remappr_engine_init(&eng, node.fallback, (node.report != NULL) ? node.report : report,
+			    NULL);
 	sinks_register();
 }
 
+struct remappr_engine *node_engine_get(void)
+{
+	return &eng;
+}
+
 /* ---- config --------------------------------------------------------------- */
+
+#if NODE_CELLS > 0
 
 static bool has_keymap(const uint8_t *blob, size_t len)
 {
@@ -251,7 +280,7 @@ int node_engine_check(const uint8_t *blob, size_t len,
 	bool excluded[NODE_POSITIONS] = {false};
 	const struct remappr_input_bounds bounds = {
 		.max_positions = node.positions,
-		.max_layers = NE_LAYERS,
+		.max_layers = NODE_LAYERS,
 		.direct = excluded,
 	};
 
@@ -303,43 +332,63 @@ int node_engine_check_push(const uint8_t *blob, size_t len)
 
 int node_engine_apply(const uint8_t *blob, size_t len)
 {
-	/* The store gate checked the candidate without touching the old map.
-	 * Release its outputs before overwriting storage on the node loop. */
-	remappr_engine_quiesce(&eng);
-	remappr_engine_set_keymap(&eng, &idle_km);
-	active = false;
-	if (!has_keymap(blob, len)) {
-		return REMAPPR_CONFIG_OK;
-	}
-	int rc = remappr_config_decode_keymap(blob, len, &pools, &keymap);
+	const struct remappr_keymap *km = node.fallback;
+	int rc = REMAPPR_CONFIG_OK;
 
-	if (rc == REMAPPR_CONFIG_OK) {
-		active = true;
-		remappr_engine_set_keymap(&eng, &keymap);
-		LOG_INF("Keymap: %u layers x %u buttons", keymap.num_layers,
-			keymap.num_positions);
-		return REMAPPR_CONFIG_OK;
+	/* Resolve what is held or in flight while the pools still hold what it
+	 * points into: the decode overwrites them, and may stop halfway. */
+	remappr_engine_quiesce(&eng);
+	if (has_keymap(blob, len)) {
+		rc = remappr_config_decode_keymap(blob, len, &pools, &cfg_keymap);
+		if (rc == REMAPPR_CONFIG_OK) {
+			km = &cfg_keymap;
+			LOG_INF("Keymap: %u layers x %u positions", cfg_keymap.num_layers,
+				cfg_keymap.num_positions);
+		} else {
+			LOG_ERR("Keymap failed to decode (%d); not used", rc);
+		}
 	}
-	LOG_ERR("Keymap failed to decode (%d); buttons native", rc);
+	remappr_engine_set_keymap(&eng, km);
 	return rc;
 }
+
+const struct remappr_keymap *node_engine_config_keymap(void)
+{
+	return (eng.km == &cfg_keymap) ? &cfg_keymap : NULL;
+}
+
+const struct remappr_config_pools *node_engine_pools(void)
+{
+	return &pools;
+}
+#endif /* NODE_CELLS > 0 */
 
 /* ---- events --------------------------------------------------------------- */
 
 bool node_engine_owns(uint16_t pos)
 {
-	return active && pos < keymap.num_positions;
+	return pos < eng.km->num_positions;
+}
+
+uint32_t node_engine_post(uint16_t pos, bool pressed, uint32_t time_us)
+{
+	const struct remappr_key_event ev = {
+		.position = pos, .pressed = pressed,
+		.time_us = (time_us != 0U) ? time_us : clock_us(),
+	};
+
+	(void)remappr_engine_post(&eng, &ev);
+	return ev.time_us;
 }
 
 void node_engine_edge(uint16_t pos, bool pressed, uint32_t time_us)
 {
-	const struct remappr_key_event ev = {
-		.position = pos, .pressed = pressed,
-		.time_us = (time_us != 0U) ? time_us : now_us(),
-	};
+	remappr_engine_pump(&eng, node_engine_post(pos, pressed, time_us));
+}
 
-	(void)remappr_engine_post(&eng, &ev);
-	remappr_engine_pump(&eng, ev.time_us);
+void node_engine_run(void)
+{
+	remappr_engine_pump(&eng, clock_us());
 }
 
 /* The binding is the active layer's, so a hold that fell due before the turn
@@ -347,10 +396,10 @@ void node_engine_edge(uint16_t pos, bool pressed, uint32_t time_us)
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
 bool node_engine_encoder(uint8_t index, int32_t dir)
 {
-	if (!active || keymap.num_encoders == 0U) {
+	if (eng.km->num_encoders == 0U) {
 		return false;
 	}
-	remappr_engine_pump(&eng, now_us());
+	node_engine_run();
 	tap_passed = false;
 	return remappr_engine_encoder(&eng, index, (enum remappr_encoder_dir)dir) && !tap_passed;
 }
@@ -360,7 +409,7 @@ bool node_engine_encoder(uint8_t index, int32_t dir)
 enum remappr_slider_result node_engine_slider(const struct remappr_slider_move *mv,
 					      struct remappr_slider_level *level)
 {
-	remappr_engine_pump(&eng, now_us());
+	node_engine_run();
 	return remappr_engine_slider(&eng, mv, level);
 }
 #endif
@@ -377,10 +426,10 @@ bool node_engine_poll(void)
 	uint32_t now;
 	uint32_t due;
 
-	if (!active) {
+	if (!active()) {
 		return false;
 	}
-	now = now_us();
+	now = clock_us();
 	if (!remappr_engine_next_deadline(&eng, now, &due) || (int32_t)(due - now) > 0) {
 		return false;
 	}
@@ -393,10 +442,10 @@ uint32_t node_engine_wait_us(uint32_t wait_us)
 	uint32_t now;
 	uint32_t due;
 
-	if (!active) {
+	if (!active()) {
 		return wait_us;
 	}
-	now = now_us();
+	now = clock_us();
 	if (!remappr_engine_next_deadline(&eng, now, &due)) {
 		return wait_us;
 	}
@@ -408,8 +457,8 @@ uint32_t node_engine_wait_us(uint32_t wait_us)
 
 void node_engine_pointer_active(uint16_t idle_ms)
 {
-	if (active) {
-		remappr_engine_pointer_active(&eng, now_us(), idle_ms);
+	if (active()) {
+		remappr_engine_pointer_active(&eng, clock_us(), idle_ms);
 	}
 }
 
@@ -421,11 +470,6 @@ uint8_t node_engine_layer(void)
 void node_engine_quiesce(void)
 {
 	remappr_engine_quiesce(&eng);
-}
-
-const struct remappr_config_pools *node_engine_pools(void)
-{
-	return &pools;
 }
 
 /* ---- KEYBOARD-namespace verbs (plan §2) ------------------------------------ */
@@ -470,27 +514,29 @@ static void keymap_bounds(void *user, uint8_t *max_layers, uint8_t *active_layer
 			  uint16_t *num_positions)
 {
 	ARG_UNUSED(user);
-	*max_layers = (uint8_t)NE_LAYERS;
-	*active_layers = active ? keymap.num_layers : 1U;
+	*max_layers = (uint8_t)NODE_LAYERS;
+	*active_layers = eng.km->num_layers;
 	*num_positions = node.positions;
 }
 
-static int behaviors(void *user, uint8_t start, uint8_t *buf, size_t cap)
+int node_engine_behaviors(void *user, uint8_t start, uint8_t *buf, size_t cap)
 {
 	struct remappr_behavior_usage u;
 
 	ARG_UNUSED(user);
-	remappr_behavior_usage_scan(active ? &keymap : NULL, &u);
+	remappr_behavior_usage_scan(active() ? eng.km : NULL, &u);
 	return remappr_behavior_list(&u, start, buf, cap);
 }
 
-static int table_limits(void *user, uint16_t start, uint8_t *buf, size_t cap)
+#if NODE_CELLS > 0
+int node_engine_table_limits(void *user, uint16_t start, uint8_t *buf, size_t cap)
 {
 	ARG_UNUSED(user);
-	return remappr_table_limits_page(node_engine_pools(), start, buf, cap);
+	return remappr_table_limits_page(&pools, start, buf, cap);
 }
+#endif
 
-static int op_support(void *user, uint16_t start, uint8_t *buf, size_t cap)
+int node_engine_op_support(void *user, uint16_t start, uint8_t *buf, size_t cap)
 {
 	ARG_UNUSED(user);
 	return remappr_op_support_page(NODE_PERIPHERAL_KINDS, start, buf, cap);
@@ -500,9 +546,11 @@ static const struct remappr_control_keymap_ops keymap_ops = {
 	.count = keymap_count,
 	.get = keymap_get,
 	.bounds = keymap_bounds,
-	.behaviors = behaviors,
-	.table_limits = table_limits,
-	.op_support = op_support,
+	.behaviors = node_engine_behaviors,
+#if NODE_CELLS > 0
+	.table_limits = node_engine_table_limits,
+#endif
+	.op_support = node_engine_op_support,
 };
 
 void node_engine_control_wire(struct remappr_control *c)

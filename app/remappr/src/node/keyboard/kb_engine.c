@@ -6,10 +6,9 @@
  * the &multitap_/&modswap_/&macro_/&type composites (keymap-dsl §5.2/§5.5) into
  * the engine cell grid + sub/macro pools via the pure lib/keymap_parse, prefers
  * the app-pushed stored blob over the built-in fallback (so the board always
- * types, §24), then registers the action sinks. The compile-time BUILD_ASSERTs
- * pin the DT vocabulary (RBH_, RO_, ...) to the engine enums. The engine instance
- * + its cell grid (engine, eng_cells) are defined in main.c and reached through
- * the internal header; this file fills them.
+ * types, §24). The compile-time BUILD_ASSERTs pin the DT vocabulary (RBH_, RO_,
+ * ...) to the engine enums. The engine itself is the node's
+ * (../engine/node_engine.c); eng_cells is keyboard.c's, filled here.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
@@ -18,7 +17,6 @@
 #include <zephyr/logging/log.h>
 
 #include "kb_internal.h"
-#include "node_sinks.h" /* what the actions can do */
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
 
@@ -28,10 +26,8 @@
 #include <dt-bindings/remappr/actions.h>  /* RO_/RMS_/RL_/RMAC_ value mirrors */
 #include <remappr/keymap_parse.h>         /* act/comp tokens, map_action, build_composites */
 #include <remappr/behavior.h>
-#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
-#include <remappr/function.h>
-#include <remappr/personality_adapter.h>
-#endif
+
+#include "engine/node_engine.h"
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
@@ -208,25 +204,6 @@ void kb_unicode_mode_restore(struct remappr_engine *e)
 #define KB_MACROS_CAP (KB_NUM_MACROS + 1)
 
 static struct remappr_keymap eng_keymap;
-#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
-/* Personality the output adapter resolves actions for. The boot path sets it
- * from the resolved role before engine_setup() so recovery labels the adapter
- * RECOVERY (not the app default) and the safe blob's verbs route correctly
- * through remappr_personality_can_emit(). */
-enum remappr_personality kb_adapter_personality =
-	REMAPPR_PERSONALITY_KEYBOARD_NODE;
-
-/* What adapter_route() has a sink for. Not REMAPPR_FN_KBD: keys go out in the
- * engine's report only. A follower forwards pointer edges to its coordinator,
- * so it needs no pointer interface of its own. */
-static const struct remappr_action_caps kb_action_caps = {
-	.functions = (REMAPPR_FUNCTION_BITS & ~REMAPPR_FN_KBD) |
-		     (IS_ENABLED(CONFIG_REMAPPR_NODE_BUS) ? REMAPPR_FN_POINTER : 0U),
-	.services = NODE_ACTION_SERVICES,
-	.verbs = BIT_MASK(REMAPPR_SYS_ACTION_LAST + 1), /* a key is never native: all */
-};
-#endif
-
 /* ---- Keymap layers from `actions` (keymap-dsl §5.2/§5.4) ------------------
  *
  * Each layer_* child of the keymap node carries an `actions` phandle-array — one
@@ -397,11 +374,6 @@ static struct remappr_name_entry eng_names[KB_NUM_COMPOSITES];
 
 #endif /* KB_NUM_LAYER_NODES > 0 */
 
-/* Per-position engine state for the positions this image can see. */
-static struct remappr_pos_state eng_pos[KB_ENGINE_POSITIONS];
-BUILD_ASSERT(KB_ENGINE_POSITIONS <= REMAPPR_BEHAVIOR_POSITIONS_MAX,
-	     "the board has more positions than CONFIG_REMAPPR_BEHAVIOR_POSITIONS_MAX");
-
 void engine_setup(void)
 {
 	/* Resolve the physical layout (keymap-dsl §6) from the `placement` token
@@ -498,55 +470,19 @@ void engine_setup(void)
 	eng_keymap.num_names = ARRAY_SIZE(kb_comp_defs);
 #endif
 
-	/* Prefer the app-pushed config in flash; fall back to the built-in
-	 * keymap so the keyboard always types (§24). */
-	const struct remappr_keymap *stored = load_stored_config();
+	/* The engine starts on the built-in keymap, so the keyboard always types
+	 * (§24); the stored config, if any, then replaces it as a COMMIT would. */
+	node_engine_init(&(const struct node_engine_desc){
+		.positions = KB_NUM_POSITIONS,
+		.fallback = &eng_keymap,
+		.report = engine_report,
+		.sinks = kb_engine_sinks,
+	});
+	load_stored_config();
 
-	remappr_engine_set_positions(&engine, eng_pos, ARRAY_SIZE(eng_pos));
-
-	if (stored != NULL) {
-		LOG_INF("Loaded stored config (keymap from flash)");
-		remappr_engine_init(&engine, stored, engine_report, NULL);
-#if defined(CONFIG_REMAPPR_AUTOCORRECT)
-		/* §5.2-E: AFTER the init, which memsets the engine. Binding during
-		 * the config load (where every other table is decoded) left the
-		 * dictionary pointer and the enable flag zeroed a moment later, so a
-		 * stored dictionary silently never reached the matcher. */
-		kb_bind_active_autocorrect();
-#endif
-	} else {
-		/* A fresh store already holds the built-in keymap as config v1
-		 * (§24, the device config seed), so the app can read it back. */
-		LOG_INF("No stored config; using built-in keymap");
-		remappr_engine_init(&engine, &eng_keymap, engine_report, NULL);
-	}
-
-#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
-	/* §F opt-in: the adapter registers the discrete sinks (system/mouse/output/
-	 * lighting), routing each through the action resolver + capability gate.
-	 * It REPLACES engine_register_sinks() so exactly one path registers — no
-	 * double-emit. The keyboard bitmap path (engine_report) is unchanged. */
-	remappr_personality_adapter_init(&engine, kb_adapter_personality,
-					 &kb_action_caps, adapter_route, NULL);
-#else
-	engine_register_sinks();
-#endif
-	/* Registered on BOTH paths for the same reason as the base-layer sink below:
-	 * system control is not one of the discrete ACTION sinks the adapter
-	 * replaces (there is no system-control action kind), so without this a
-	 * &syscontrol key is silently inert on an adapter build. */
-	kb_register_sysctrl_sink();
-	kb_register_peripheral_sink(); /* &haptic; same reason as the sysctrl sink */
-
-	/* §5.2-B base-layer persistence. Registered on BOTH paths: the personality
-	 * adapter replaces the discrete ACTION sinks, and this is not one of them —
-	 * &setbasesaved is a layer operation the engine applies itself, and this sink
-	 * only records the result. Without it the behavior silently degrades to a
-	 * plain &setbase: the layer switches and the choice is gone on the next boot.
-	 * Restore runs before this, so the stored layer is the engine's start state. */
-	kb_base_layer_restore(&engine);
-	kb_unicode_mode_restore(&engine);
-	remappr_engine_set_base_persist_cb(&engine, kb_base_layer_persist, NULL);
+	/* The user's own choices, over the keymap's. */
+	kb_base_layer_restore(node_engine_get());
+	kb_unicode_mode_restore(node_engine_get());
 }
 
 const struct remappr_keymap *kb_builtin_keymap(void)

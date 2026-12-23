@@ -12,13 +12,13 @@
 
 #if defined(CONFIG_REMAPPR_SCREEN) && defined(CONFIG_REMAPPR_BEHAVIOR)
 
-#include <remappr/behavior.h>
+#include "engine/node_engine.h"
 #include <remappr/screen_svc.h>
 
 static int layer_read(uint8_t id, struct remappr_screen_value *v)
 {
 	ARG_UNUSED(id);
-	v->num = remappr_engine_active_layer(&engine);
+	v->num = node_engine_layer();
 	return 0;
 }
 
@@ -28,7 +28,7 @@ REMAPPR_SCREEN_SOURCE_DEFINE(kb_layer_screen, REMAPPR_SCREEN_SRC_ACTIVE_LAYER,
 void kb_screen_follow(void)
 {
 	static uint8_t last = 0xFFU;
-	const uint8_t al = remappr_engine_active_layer(&engine);
+	const uint8_t al = node_engine_layer();
 
 	if (al != last) {
 		last = al;

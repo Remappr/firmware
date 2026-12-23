@@ -8,6 +8,9 @@ target_sources(app PRIVATE keyboard.c kb_layout.c kb_config.c
 		       kb_node_bus.c
 		       kb_pointer.c kb_screen.c)
 
+# node_counts.h, for the engine.
+target_include_directories(app PRIVATE .)
+
 # Under CONFIG_REMAPPR_CONTROL_AUTH, keyboard.c includes control_auth.h which pulls
 # in <psa/crypto.h> — take the include paths from the mbedTLS interface lib on
 # PSA-via-mbedTLS builds (no-op otherwise, so legacy builds are unaffected).

@@ -1,7 +1,10 @@
-# The behavior engine on a mouse or joystick node (behavior-editing plan §1),
-# sourced by ../Kconfig before the function's own options.
+# The behavior engine of a node (behavior-editing plan §1), sourced by ../Kconfig.
+# A keyboard always has it, with its own behavior defaults and capacities
+# (../keyboard/Kconfig); a mouse or joystick picks a preset.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+
+if !REMAPPR_NODE_KEYBOARD
 
 choice REMAPPR_NODE_ENGINE_PRESET
 	prompt "Behavior preset for the node's buttons"
@@ -36,22 +39,29 @@ config REMAPPR_NODE_ENGINE_ALL
 
 endchoice
 
+endif # !REMAPPR_NODE_KEYBOARD
+
 config REMAPPR_NODE_ENGINE
 	bool
+	default y if REMAPPR_NODE_KEYBOARD && REMAPPR_HID
 	# The config slots, not REMAPPR_DEVICE_CONFIG: the keyboard's default for
 	# that one reads REMAPPR_BEHAVIOR, which this selects.
-	default y if !REMAPPR_NODE_ENGINE_MINIMAL && $(DT_CONFIG_SLOTS) && \
+	default y if !REMAPPR_NODE_KEYBOARD && !REMAPPR_NODE_ENGINE_MINIMAL && $(DT_CONFIG_SLOTS) && \
 		     (REMAPPR_HID_MOUSE || REMAPPR_HID_GAMEPAD)
 	select REMAPPR_BEHAVIOR
-	select REMAPPR_BEHAVIOR_NATIVE_FALLBACK
+	select REMAPPR_BEHAVIOR_NATIVE_FALLBACK if !REMAPPR_NODE_KEYBOARD
 	select REMAPPR_BEHAVIOR_FOR_MOUSE if REMAPPR_NODE_MOUSE
 	select REMAPPR_BEHAVIOR_FOR_JOYSTICK if REMAPPR_NODE_JOYSTICK
 	help
-	  The shared input runtime (src/node/engine): the behavior engine runs
-	  the buttons a config's keymap binds; a transparent cell at the base,
-	  or no keymap, keeps the native control.
+	  The input runtime (src/node/engine): the behavior engine runs the
+	  keys and buttons a config's keymap binds. On a mouse or joystick a
+	  transparent cell at the base, or no keymap, keeps the native control.
 
 if REMAPPR_NODE_ENGINE
+
+# A keyboard's layers come from its devicetree and its capacities from its
+# REMAPPR_KB_CFG_* options (../keyboard/Kconfig).
+if !REMAPPR_NODE_KEYBOARD
 
 config REMAPPR_NODE_ENGINE_LAYERS
 	int "Layers a config keymap may have"
@@ -168,6 +178,8 @@ config REMAPPR_BEHAVIOR_OUTPUT_SYSCTRL
 config REMAPPR_BEHAVIOR_OUTPUT_POINTER
 	default y if REMAPPR_NODE_MOUSE
 	default n
+
+endif # !REMAPPR_NODE_KEYBOARD
 
 endif # REMAPPR_NODE_ENGINE
 

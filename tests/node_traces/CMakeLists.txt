@@ -17,7 +17,7 @@ set(RUN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../node_safe_mode/src)
 file(GLOB function_sources CONFIGURE_DEPENDS ${NODE_DIR}/keyboard/*.c)
 target_sources(app PRIVATE src/trace.c src/test_node_traces.c ${RUN_DIR}/node_run.c
 	${NODE_DIR}/main.c ${NODE_DIR}/node_bringup.c ${NODE_DIR}/node_safe_mode.c
-	${NODE_DIR}/node_input.c ${NODE_DIR}/node_sinks.c ${NODE_DIR}/node_lighting.c ${function_sources}
+	${NODE_DIR}/node_input.c ${NODE_DIR}/node_sinks.c ${NODE_DIR}/node_lighting.c ${NODE_DIR}/engine/node_engine.c ${function_sources}
 	${DEVRT_DIR}/device_runtime_control.c ${DEVRT_DIR}/device_runtime_input.c
 	${DEVRT_DIR}/device_runtime_system.c
 	${LINK_DIR}/host_link.c ${LINK_DIR}/host_link_sinks.c)
