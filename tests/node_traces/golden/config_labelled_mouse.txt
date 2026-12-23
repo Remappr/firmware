@@ -1,0 +1,13 @@
+      0  leds 018000 018000 018000 018000
+      0  leds 018000 018000 018000 018000
+      0  > key 0 down
+      0  keys mods 00 : 1
+     30  > key 0 up
+     35  keys mods 00
+     60  > key 16 down
+     80  > key 0 down
+     80  keys mods 00 : 6
+    110  > key 0 up
+    115  keys mods 00
+    140  > key 16 up
+   1190  end

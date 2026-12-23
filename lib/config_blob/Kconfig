@@ -58,4 +58,12 @@ config REMAPPR_CONFIG_BLOB_SLIDERS
 	  and the slider decoder is not linked. An image with no slider
 	  turns it off.
 
+config REMAPPR_CONFIG_BLOB_SIDE_MAP
+	bool "Judge a keymap's geometry by the cluster side map (TBL_CLUSTER v2)"
+	default y
+	help
+	  remappr_config_check_geometry() also takes a keymap larger than the
+	  node when the config's side map covers both. An image that never
+	  reads TBL_CLUSTER turns it off: the count must match.
+
 endif # REMAPPR_CONFIG_BLOB

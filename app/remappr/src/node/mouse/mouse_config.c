@@ -38,6 +38,7 @@
 #include "mouse_config.h"
 #include "mouse_sensor.h"
 #include "node_safe_mode.h"
+#include "node_tables.h"
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
@@ -542,7 +543,9 @@ static struct remappr_device_config_desc desc = {
 	},
 	.personality = REMAPPR_PERSONALITY_MOUSE_NODE,
 	.check = check,
-#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
+	.tables = NODE_TABLES,
+	.positions = REMAPPR_MOUSE_BUTTONS,
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	.check_push = node_engine_check_push,
 #endif
 	.apply = apply,

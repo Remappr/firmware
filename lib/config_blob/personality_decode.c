@@ -97,24 +97,3 @@ int remappr_config_decode_cluster_power(const uint8_t *buf, size_t len,
 	*cluster_power_out = 0U; /* absent or pre-part-7 blob: AUTO */
 	return decode_byte(buf, len, REMAPPR_PERSONALITY_CLUSTER_POWER_OFF, cluster_power_out);
 }
-
-int remappr_config_check_personality(const uint8_t *buf, size_t len,
-				     enum remappr_personality want)
-{
-	const uint8_t *data;
-	uint32_t dlen;
-	uint16_t ver;
-
-	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_PERSONALITY, &ver,
-				     &data, &dlen)) {
-		return REMAPPR_CONFIG_ERR_MISSING;
-	}
-	if (ver != TBL_VERSION_SUPPORTED) {
-		return REMAPPR_CONFIG_ERR_TABLE_VER;
-	}
-	if (dlen < REMAPPR_PERSONALITY_TBL_MIN_LEN) {
-		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
-	}
-	return (data[0] == (uint8_t)want) ? REMAPPR_CONFIG_OK
-					  : REMAPPR_CONFIG_ERR_DEVICE;
-}

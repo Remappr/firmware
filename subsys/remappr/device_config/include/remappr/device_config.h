@@ -3,18 +3,19 @@
  * configured by a pushed config (JSON compiled to an RMBC blob): the keyboard,
  * the mouse, the joystick and the dongle.
  *
- * The image describes itself once: its identity, the personality every config
- * for it must declare (TBL_PERSONALITY; an image may take a config without the
- * table as its own), and one apply() that reads the tables it understands. The
- * service then:
- *   - at init, loads the newest stored config that names this device and
- *     applies it, or applies the image defaults (apply(NULL, 0)) when none;
+ * The image describes itself once: its identity, its personality, the tables it
+ * applies, and one apply() that reads them. The service then:
+ *   - at init, loads the newest stored config the image accepts and applies it, or applies the image defaults (apply(NULL, 0)) when none;
  *   - answers the COMMON config verbs (WRITE/VALIDATE/COMMIT/ROLLBACK,
  *     READ_CONFIG_CHUNK, …) handed to it as universal 0xE2 frames, and applies
  *     a committed config right away.
- * A config that names another device (or none), or that check() refuses, is
- * refused at VALIDATE and COMMIT and never becomes active, so a keyboard config
- * pushed to a dongle cannot be half-applied.
+ * A config is refused at VALIDATE and COMMIT, and never becomes active, when
+ * check() refuses it or its declared personality (TBL_PERSONALITY) is of another
+ * class: a node config on a dongle, a dongle config on a node, or RECOVERY. A
+ * node takes a config that declares another NODE personality when its keymap is
+ * for this node's keys and, for a host's new one, this image applies every
+ * table in it. One that declares no personality is the image's own or refused
+ * (accept_missing_personality).
  *
  * Needs the config_a / config_b flash partitions (or Partition Manager
  * partitions of those names). Not thread-safe: call everything from the thread
@@ -56,13 +57,13 @@ typedef int (*remappr_device_config_check_fn)(const uint8_t *blob, size_t len);
 struct remappr_device_config_desc {
 	/** Identity reported by the control core (schema/fw/role/personality). */
 	struct remappr_device_info info;
-	/** Every config for this image must declare this personality. */
+	/** What the image is. A config that declares it is this image's own. */
 	enum remappr_personality personality;
 	/** Take a config that names no device (no TBL_PERSONALITY, or one that
 	 *  declares UNKNOWN, as a role-only table does) as this image's own. For
 	 *  an image whose shipped devices hold configs from before the table
-	 *  existed (the keyboard). A config that declares ANOTHER personality
-	 *  is still refused. Leave false and a config must name the image. */
+	 *  existed (the keyboard). Leave false and such a config is refused:
+	 *  nothing says it is not a dongle's. */
 	bool accept_missing_personality;
 	/** The image boots in recovery: remappr_device_config_init() applies the
 	 *  defaults (apply(NULL)), never the stored config, which is the suspect,
@@ -70,9 +71,14 @@ struct remappr_device_config_desc {
 	 *  config. Read by remappr_device_config_init() only. */
 	bool recovery;
 	/** Refuses a config whose tables are malformed or out of range (may be
-	 *  NULL: then only the personality is checked). */
+	 *  NULL: then only the class is checked). */
 	remappr_device_config_check_fn check;
 #if defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
+	/** The tables this image applies (bit = enum remappr_table_id), and the
+	 *  keymap positions it has: what a config that declares another node
+	 *  personality is held to. */
+	uint64_t tables;
+	uint16_t positions;
 	/** Also refuses a new config from a host (VALIDATE and COMMIT) that uses
 	 *  something this image lacks, after check passed. A stored config and
 	 *  one a cluster coordinator syncs skip it: they still load, and what
@@ -144,7 +150,7 @@ struct remappr_control *remappr_device_config_control(void);
  * Adopt a config that did not come through the control verbs (a cluster
  * member's CONFIG_SYNC pull, §5.5): the same gate as COMMIT, then stored,
  * persisted and applied. Owner thread only. @return 0, -EFBIG (larger than the
- * store), -ENODEV (another personality), -EBADMSG (a table this image refuses,
+ * store), -ENODEV (another class of device, or none), -EBADMSG (a table this image refuses,
  * or cannot apply), or -EIO (not stored: an older version, or flash). On an error
  * the previous config stays, or is put back and applied again.
  */
