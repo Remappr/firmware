@@ -248,12 +248,13 @@ static inline uint32_t eng_combo_deadline(const struct remappr_engine *e)
 	return e->combo_deadline_us;
 }
 
-/* The formation window lapsed: replay the candidates as ordinary keys. */
+/* The formation window lapsed: the capture ends. */
 static inline bool eng_combo_tick(struct remappr_engine *e, uint32_t now)
 {
 	if (!e->combo_capturing || !eng_due(now, e->combo_deadline_us)) {
 		return false;
 	}
+	e->now_us = e->combo_deadline_us;
 	eng_combo_flush_all(e);
 	return true;
 }
