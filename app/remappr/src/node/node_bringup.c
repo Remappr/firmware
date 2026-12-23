@@ -46,6 +46,11 @@
 #include <remappr/power_svc.h>
 #endif
 
+#include <remappr/board_caps.h>
+
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+#include "engine/node_engine.h"
+#endif
 #include "node_bringup.h"
 #include "node_sinks.h"
 
@@ -85,6 +90,29 @@ int node_usb_start(void)
 	err = remappr_usbd_start();
 #endif
 	return err;
+}
+
+int node_boot_hal(const struct node_engine_desc *engine)
+{
+#if defined(CONFIG_REMAPPR_NODE_ENGINE)
+	node_engine_init(engine);
+#else
+	ARG_UNUSED(engine);
+#endif
+	int err = node_usb_start();
+
+	if (err) {
+		LOG_ERR("USB HID init failed (%d)", err);
+	}
+	return err;
+}
+
+const struct remappr_capabilities *node_boot_caps(void)
+{
+	static struct remappr_capabilities caps;
+
+	caps.bits = remappr_caps_runtime();
+	return &caps;
 }
 
 #if defined(CONFIG_REMAPPR_BLE) && defined(CONFIG_REMAPPR_DEVICE_CONFIG)

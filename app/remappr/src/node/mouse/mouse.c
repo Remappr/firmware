@@ -33,10 +33,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 
 #include <remappr/action.h>
-#include <remappr/app_loop.h>
-#include <remappr/board_caps.h>
 #include <remappr/boot.h>
-#include <remappr/device_runtime.h>
 #include <remappr/function.h>
 #include <remappr/hid_mouse.h>
 #include <remappr/mouse.h>
@@ -439,28 +436,14 @@ void node_input_motion(uint16_t code, int32_t value)
 static int boot_hal(void)
 {
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
-	/* Before config_load: the store gate checks a stored keymap against the
-	 * engine's positions and pools, and drops a config it cannot place. */
-	node_engine_init(&(const struct node_engine_desc){
+	return node_boot_hal(&(const struct node_engine_desc){
 		.positions = REMAPPR_MOUSE_BUTTONS,
 		.native = native_edge,
 		.mouse = engine_mouse,
 	});
+#else
+	return node_boot_hal(NULL);
 #endif
-	int err = node_usb_start();
-
-	if (err) {
-		LOG_ERR("HID mouse init failed (%d)", err);
-	}
-	return err;
-}
-
-static const struct remappr_capabilities *boot_caps(void)
-{
-	static struct remappr_capabilities caps;
-
-	caps.bits = remappr_caps_runtime();
-	return &caps;
 }
 
 static int boot_pipelines(const struct remappr_role_output *role)
@@ -504,7 +487,7 @@ static int boot_transports(const struct remappr_role_output *role)
 
 static const struct remappr_boot_ops boot_ops = {
 	.hal_init = boot_hal,
-	.board_caps = boot_caps,
+	.board_caps = node_boot_caps,
 	.config_load = mouse_config_boot_load,
 	.pipelines_start = boot_pipelines,
 	.transports_start = boot_transports,
