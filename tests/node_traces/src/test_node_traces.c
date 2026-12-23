@@ -793,6 +793,10 @@ TRACE(combos, cfg_combos)
 	note("a combo with a tap-hold key");
 	pair(9, 10, 10);
 	pair(9, 11, 10);
+	note("that key alone, tapped inside the combo's window");
+	tap(9, 20);
+	wait(300);
+	tap(12, 20);
 }
 
 static void cfg_tap_dance(struct bb *b)
