@@ -28,6 +28,7 @@
 #include <remappr/behavior.h>
 
 #include "engine/node_engine.h"
+#include "node_sinks.h"
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
@@ -115,6 +116,19 @@ void kb_base_layer_persist(void *user, uint8_t base_layer)
 	}
 }
 
+int kb_base_layer_forget(void)
+{
+	int rc = 0;
+
+	if (kb_saved_base_layer != 0xFFU) {
+		rc = settings_delete(KB_BASE_LAYER_KEY);
+		if (rc == 0) {
+			kb_saved_base_layer = 0xFFU;
+		}
+	}
+	return rc;
+}
+
 void kb_unicode_mode_persist(uint8_t mode)
 {
 	int rc = settings_save_one(KB_UNICODE_MODE_KEY, &mode, sizeof(mode));
@@ -157,6 +171,11 @@ void kb_base_layer_persist(void *user, uint8_t base_layer)
 {
 	ARG_UNUSED(user);
 	ARG_UNUSED(base_layer);
+}
+
+int kb_base_layer_forget(void)
+{
+	return 0;
 }
 
 void kb_base_layer_restore(struct remappr_engine *e)

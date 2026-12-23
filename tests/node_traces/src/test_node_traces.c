@@ -2005,12 +2005,13 @@ static void kept_after_reset(void)
 static void kept_after_clear(void)
 {
 	boot();
-	note("the built-in keymap, on the base layer the cleared config kept");
+	note("the built-in keymap, on its own base layer: the kept one went with the config");
 	tap(8, 20);
 	tap(0, 20);
 	push(cfg_kept);
 	tap(8, 20);
-	note("factory reset, by key");
+	note("keep a base layer again, then factory reset, by key");
+	tap(0, 20);
 	tap(6, 20);
 }
 

@@ -122,26 +122,28 @@
     105  keys mods 00
    1120  end
 == power-on 4 ==
-      0  # the built-in keymap, on the base layer the cleared config kept
+      0  # the built-in keymap, on its own base layer: the kept one went with the config
       0  > key 8 down
+      0  keys mods 00 : i
      20  > key 8 up
+     20  keys mods 00
      40  > key 0 down
-     40  keys mods 00 : h
-     40  keys mods 00
-     40  keys mods 00 : i
-     40  keys mods 00
+     40  keys mods 00 : a
      60  > key 0 up
+     60  keys mods 00
      80  > push a config
    1530  keys mods 00
    1530  keys mods 00
    3000  > config answered 0
    3000  > key 8 down
-   3000  keys mods 00 : 1
+   3000  keys mods 00 : i
    3020  > key 8 up
    3025  keys mods 00
-   3040  # factory reset, by key
-   3040  > key 6 down
-   3040  reboot
+   3040  # keep a base layer again, then factory reset, by key
+   3040  > key 0 down
+   3060  > key 0 up
+   3080  > key 6 down
+   3080  reboot
 == power-on 5 ==
       0  > key 8 down
       0  keys mods 00 : i
