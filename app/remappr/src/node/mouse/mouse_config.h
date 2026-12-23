@@ -18,12 +18,16 @@
 
 #include <remappr/mouse.h>
 
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) /* else the keyboard's */
 /** The boot path's config-load hook (remappr/boot.h): open the store (the
  *  live overrides first) and hand back the active config, or -ENOENT. */
 int mouse_config_boot_load(const uint8_t **blob, size_t *len);
+#endif
 
 /** Load the stored config (or the defaults) and wire the MOUSE verbs. Call
- *  after the USB control interface is registered and before the loop starts. */
+ *  after the USB control interface is registered and before the loop starts.
+ *  In a node that is a keyboard too: only the live overrides, to call before the
+ *  keyboard loads the config, which reaches the pointer as a config consumer. */
 int mouse_config_init(void);
 
 /** The motion settings in force: config values with any live override on top. */
@@ -41,9 +45,11 @@ uint32_t mouse_config_applied(void);
 
 struct remappr_action;
 
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 /** The action the config binds to physical @p button (TBL_ACTION_BINDING), or
  *  NULL: the button map applies. */
 const struct remappr_action *mouse_config_binding(uint8_t button);
+#endif
 
 /** One edge of a DEVICE action (DPI stages, sniper; input-layout plan §3). */
 void mouse_config_device_action(uint8_t action, uint16_t value, bool pressed);

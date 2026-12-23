@@ -6,8 +6,9 @@
  * below. A function never blocks and owns no loop. One that is not built leaves
  * nothing behind.
  *
- * An image has one function today (Kconfig REMAPPR_NODE_FUNCTION), and it gives
- * the boot steps.
+ * An image has one function or several (Kconfig REMAPPR_NODE_*). The first in the
+ * list gives the boot steps and the config: a keyboard, else a pointer, else a
+ * gamepad. That is the order of the entries' names, which the linker sorts by.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
@@ -22,6 +23,11 @@
 
 #include <remappr/boot.h>
 #include <remappr/slider.h>
+
+/* Some position has a native control: a mouse or joystick button. */
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) || defined(CONFIG_REMAPPR_NODE_MOUSE)
+#define NODE_HAS_NATIVE 1
+#endif
 
 /** The function's parts of a loop pass, in their order (main.c). */
 enum node_phase {
@@ -43,21 +49,24 @@ enum node_phase {
 struct remappr_node_fn {
 	/** Named in the boot log ("Remappr <name> boot"). */
 	const char *name;
-	/** The boot steps; NULL on a board without the function's HID path (the
-	 *  native_sim boot-log build), where the node only logs its boot. */
+	/** The boot steps, read from the first function only; NULL on a board without
+	 *  its HID path (the native_sim boot-log build), where the node only logs its
+	 *  boot. */
 	const struct remappr_boot_ops *boot;
 	/** Where the boot verdict goes (GET_DIAGNOSTICS), or NULL. */
 	struct remappr_boot_state *boot_state;
 
-	/** The position of key code @p code, or -1. Runs in the reporting
-	 *  driver's context, possibly an ISR. */
+	/** The position of key code @p code in the node's one numbering
+	 *  (node_counts.h), or -1. Runs in the reporting driver's context, possibly
+	 *  an ISR. */
 	int (*position)(uint16_t code);
 	/** Position @p pos went down or up at @p time_us (0 = now): run its direct
 	 *  action. @return false to leave the edge to the keymap, else to the
 	 *  position's native control. */
 	bool (*edge)(uint16_t pos, bool pressed, uint32_t time_us);
-#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) /* a keyboard's edge() takes them all */
-	/** The position's native control. */
+#if defined(NODE_HAS_NATIVE)
+	/** The position's native control, if it is one of the function's. NULL on a
+	 *  keyboard: a key has none. */
 	void (*native)(uint16_t pos, bool pressed);
 #endif
 #if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
@@ -67,7 +76,8 @@ struct remappr_node_fn {
 	bool (*encoder)(uint8_t index, int32_t dir);
 #endif
 #if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
-	/** Where the sliders' moves go; NULL when it polls them itself. */
+	/** Where the sliders' moves go; NULL when it polls them itself, or another
+	 *  function takes them. */
 	remappr_slider_bind_fn slider;
 #endif
 	/** @p limit, shortened to when the function next has work. */

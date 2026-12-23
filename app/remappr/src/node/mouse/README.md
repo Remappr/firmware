@@ -8,6 +8,10 @@ snippet. Like every image it routes through the host-link arbiter (USB first,
 then the dongle, then BLE). Over BLE it sends at most one report per connection
 interval (133 Hz) and adds up the motion in between.
 
+The same code is the trackball of a keyboard
+([how the two share a node](../../../README.md#a-keyboard-with-a-trackball)); the rest
+of this page is about the mouse.
+
 It is configured by a pushed config (a `remappr.device` document with
 `personality: "mouse"`, compiled to `TBL_PERSONALITY` + `TBL_MOUSE` +
 `TBL_RADIO`): DPI, the acceleration curve, axis inverts and swap, the scroll

@@ -23,7 +23,7 @@
 #include "engine/node_engine.h"
 #endif
 #include "node.h"
-#include "node_counts.h" /* the function's own: what this node has */
+#include "node_counts.h" /* what this node has */
 #include "node_input.h"
 
 LOG_MODULE_REGISTER(remappr_node_input, LOG_LEVEL_INF);
@@ -63,18 +63,25 @@ static const struct {
 BUILD_ASSERT(ARRAY_SIZE(sources) <= UINT8_MAX, "node_input_event.source is a u8");
 #endif
 
-/* A key code the function does not map takes no slot (a matrix reports its own
- * BTN_TOUCH next to every key). */
-static void put_key(const struct input_event *evt)
+int node_input_position(uint16_t code)
 {
 	int pos = -1;
 
 	STRUCT_SECTION_FOREACH(remappr_node_fn, fn) {
-		pos = fn->position(evt->code);
+		pos = fn->position(code);
 		if (pos >= 0) {
 			break;
 		}
 	}
+	return pos;
+}
+
+/* A key code no function maps takes no slot (a matrix reports its own BTN_TOUCH next
+ * to every key). */
+static void put_key(const struct input_event *evt)
+{
+	const int pos = node_input_position(evt->code);
+
 	if (pos < 0 || pos >= NODE_POSITIONS) {
 		return;
 	}
@@ -212,6 +219,17 @@ static void deliver_encoder(const struct node_input_event *ev)
 }
 #endif
 
+#if defined(NODE_HAS_NATIVE)
+void node_input_native(uint16_t pos, bool pressed)
+{
+	STRUCT_SECTION_FOREACH(remappr_node_fn, fn) {
+		if (!IS_ENABLED(CONFIG_REMAPPR_NODE_KEYBOARD) || fn->native != NULL) {
+			fn->native(pos, pressed);
+		}
+	}
+}
+#endif
+
 /* A physical edge of position @p pos (engine/README.md, button contract): its
  * direct action, else the keymap when it binds the position, else its native
  * control. */
@@ -222,16 +240,14 @@ static void edge(uint16_t pos, bool pressed, uint32_t time_us)
 			return;
 		}
 	}
-#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) /* a keyboard took it */
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) /* a keyboard took it (keyboard.c) */
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	if (node_engine_owns(pos)) {
 		node_engine_edge(pos, pressed, time_us);
 		return;
 	}
 #endif
-	STRUCT_SECTION_FOREACH(remappr_node_fn, fn) {
-		fn->native(pos, pressed);
-	}
+	node_input_native(pos, pressed);
 #endif
 }
 

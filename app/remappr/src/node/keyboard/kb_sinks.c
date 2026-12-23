@@ -37,6 +37,9 @@
 
 #include "engine/node_engine.h"
 #include "node_sinks.h" /* system, output, lighting, peripheral */
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+#include "mouse/mouse_config.h"
+#endif
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
@@ -65,7 +68,8 @@ enum remappr_personality kb_adapter_personality =
 static const struct remappr_action_caps kb_action_caps = {
 	.functions = (REMAPPR_FUNCTION_BITS & ~REMAPPR_FN_KBD) |
 		     (IS_ENABLED(CONFIG_REMAPPR_NODE_BUS) ? REMAPPR_FN_POINTER : 0U),
-	.services = NODE_ACTION_SERVICES,
+	.services = NODE_ACTION_SERVICES |
+		    (IS_ENABLED(CONFIG_REMAPPR_NODE_MOUSE) ? BIT(REMAPPR_ACT_DEVICE) : 0U),
 	.verbs = BIT_MASK(REMAPPR_SYS_ACTION_LAST + 1), /* a key is never native: all */
 };
 #else
@@ -456,6 +460,12 @@ void adapter_route(void *user,
 		kb_pointer_action(desc->u.pointer.op, desc->u.pointer.code,
 				  desc->pressed, desc->u.pointer.magnitude);
 		break;
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+	case REMAPPR_ACT_DEVICE: /* the pointer's DPI stages, sniper */
+		mouse_config_device_action(desc->u.device.action, desc->u.device.value,
+					   desc->pressed);
+		break;
+#endif
 	default: /* system, output, lighting: on press */
 		(void)node_local_route(0U, desc);
 		break;

@@ -719,3 +719,4 @@ ZTEST(node_inputs, test_the_app_sees_them)
 }
 
 ZTEST_SUITE(node_inputs, NULL, first_boot, before, after, NULL);
+ZTEST_SUITE(node_positions, NULL, NULL, NULL, NULL, NULL); /* ../node_traces/src/test_positions.c */

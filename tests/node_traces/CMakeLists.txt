@@ -15,7 +15,15 @@ set(DEVRT_DIR ${FW_DIR}/subsys/remappr/device_runtime)
 set(LINK_DIR ${FW_DIR}/subsys/remappr/host_link)
 set(RUN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../node_safe_mode/src)
 file(GLOB function_sources CONFIGURE_DEPENDS ${NODE_DIR}/keyboard/*.c)
-target_sources(app PRIVATE src/trace.c src/test_node_traces.c ${RUN_DIR}/node_run.c
+set(golden ${CMAKE_CURRENT_SOURCE_DIR}/golden)
+if(CONFIG_REMAPPR_NODE_MOUSE) # a trackball: scripts and golden files of its own
+	file(GLOB mouse_sources CONFIGURE_DEPENDS ${NODE_DIR}/mouse/*.c)
+	list(APPEND function_sources ${mouse_sources} src/test_composite.c)
+	string(APPEND golden /composite)
+else()
+	list(APPEND function_sources src/test_node_traces.c)
+endif()
+target_sources(app PRIVATE src/trace.c src/test_positions.c ${RUN_DIR}/node_run.c
 	${NODE_DIR}/main.c ${NODE_DIR}/node_bringup.c ${NODE_DIR}/node_safe_mode.c
 	${NODE_DIR}/node_input.c ${NODE_DIR}/node_sinks.c ${NODE_DIR}/node_lighting.c ${NODE_DIR}/engine/node_engine.c ${function_sources}
 	${DEVRT_DIR}/device_runtime_control.c ${DEVRT_DIR}/device_runtime_input.c
@@ -28,7 +36,13 @@ target_compile_definitions(app PRIVATE CONFIG_REMAPPR_CONTROL_USB=1
 	CONFIG_REMAPPR_HID=1 CONFIG_REMAPPR_HID_MOUSE=1 CONFIG_REMAPPR_BLE=1
 	CONFIG_REMAPPR_HOST_LINK=1 CONFIG_REMAPPR_HOST_LINK_REPLAY_MS=20
 	CONFIG_REMAPPR_HOST_LINK_LOG_LEVEL=2
-	TRACE_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
+	TRACE_GOLDEN_DIR="${golden}")
+if(CONFIG_REMAPPR_NODE_MOUSE)
+	# The stubbed BLE link's shortest interval, which the pointer reads; and a
+	# coordinator's merge of its members' pointers, whose bus the scripts play.
+	target_compile_definitions(app PRIVATE CONFIG_BT_PERIPHERAL_PREF_MIN_INT=6
+		CONFIG_REMAPPR_CLUSTER_MOTION=1)
+endif()
 target_sources(native_simulator INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/host.c)
 # The node owns main(); the test runs it in a thread of its own.
 set_source_files_properties(${NODE_DIR}/main.c PROPERTIES

@@ -1,0 +1,97 @@
+/*
+ * A trackball for the keyboard shield remappr_bench14 on the Nucleo U5A5: a PAW3395
+ * on the Arduino header, at the same places as on the DK (tests/rigs/mouse), and three
+ * buttons to GND.
+ *
+ *   D13 / D12 / D11 / D10   SCLK, MISO, MOSI, NCS (spi1)
+ *   D8  (PF12)              MOTION
+ *   D9  (PD15)              NRESET
+ *   D14 (PB9)               left button
+ *   D15 (PB8)               right button
+ *   A4  (PC1)               middle button
+ *
+ * No pin is used by the matrix or the LED strip, and no two share an EXTI line.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <dt-bindings/remappr/input_layout.h>
+
+/ {
+	/* The DPI range the config and SET_DPI may pick; the sensor takes it itself. */
+	mouse_sensor: mouse_sensor {
+		compatible = "remappr,mouse";
+		native-cpi = <1600>;
+		cpi-min = <50>;
+		cpi-max = <26000>;
+		cpi-step = <50>;
+	};
+
+	ball_buttons: ball_buttons {
+		compatible = "gpio-keys";
+
+		ball_left: ball_left {
+			gpios = <&gpiob 9 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_BTN_LEFT>;
+		};
+
+		ball_right: ball_right {
+			gpios = <&gpiob 8 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_BTN_RIGHT>;
+		};
+
+		ball_middle: ball_middle {
+			gpios = <&gpioc 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_BTN_MIDDLE>;
+		};
+	};
+
+	/* Right of the keys. */
+	input_layout {
+		compatible = "remappr,input-layout";
+
+		left {
+			class = <INPUT_CLASS_BUTTON>;
+			rect = <450 0 100 100>;
+			press = <&ball_left>;
+			label = "Left button";
+		};
+
+		right {
+			class = <INPUT_CLASS_BUTTON>;
+			rect = <650 0 100 100>;
+			press = <&ball_right>;
+			label = "Right button";
+		};
+
+		middle {
+			class = <INPUT_CLASS_BUTTON>;
+			rect = <550 0 100 100>;
+			press = <&ball_middle>;
+			label = "Middle button";
+		};
+
+		sensor {
+			class = <INPUT_CLASS_SENSOR>;
+			shape = <INPUT_SHAPE_SENSOR>;
+			rect = <500 100 200 200>;
+			label = "Ball";
+		};
+	};
+};
+
+&arduino_spi {
+	status = "okay";
+
+	paw3395: paw3395@0 {
+		compatible = "pixart,paw3395";
+		reg = <0>;
+		spi-max-frequency = <8000000>;
+		motion-gpios = <&gpiof 12 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		reset-gpios = <&gpiod 15 GPIO_ACTIVE_LOW>;
+		zephyr,axis-x = <INPUT_REL_X>;
+		zephyr,axis-y = <INPUT_REL_Y>;
+		res-cpi = <1600>;
+	};
+};

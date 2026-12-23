@@ -1,8 +1,11 @@
-# Mouse image options (preset `mouse`), sourced by app/remappr/Kconfig.
+# Pointer options (preset `mouse`, or a keyboard with a trackball), sourced by
+# app/remappr/Kconfig.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
-# Its own USB identity (the shared usbd core defaults to the keyboard's).
+# What it shows up as, unless it is a keyboard too: then it is a keyboard. Its own
+# USB identity (the shared usbd core defaults to the keyboard's).
+if !REMAPPR_NODE_KEYBOARD
 if REMAPPR_USBD
 config REMAPPR_USBD_PRODUCT
 	default "Remappr Mouse"
@@ -14,6 +17,13 @@ endif
 # Over BLE it shows up as a mouse (0x03C2), not as the default keyboard.
 config BT_DEVICE_APPEARANCE
 	default 962 if REMAPPR_BLE
+
+# A radio build pairs with the dongle as a mouse (the radio service defaults to
+# keyboard). Sourced before Kconfig.zephyr so this default wins.
+choice REMAPPR_RADIO_DEVICE_TYPE
+	default REMAPPR_RADIO_DEVICE_MOUSE
+endchoice
+endif # !REMAPPR_NODE_KEYBOARD
 
 # The pointer accumulator behind the USB pointer interface.
 config REMAPPR_MOUSE
@@ -91,12 +101,6 @@ config REMAPPR_ACTION
 # remappr,input-layout node, so the app draws the mouse as built (§2).
 config REMAPPR_INPUT_LAYOUT_DT
 	default y
-
-# A radio build pairs with the dongle as a mouse (the radio service defaults to
-# keyboard). Sourced before Kconfig.zephyr so this default wins.
-choice REMAPPR_RADIO_DEVICE_TYPE
-	default REMAPPR_RADIO_DEVICE_MOUSE
-endchoice
 
 # A mouse on the node bus is a cluster member: its pointer report goes
 # through the coordinator while the parent advertises cap 13 (D5,

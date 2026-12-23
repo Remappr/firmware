@@ -5,6 +5,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD)
+#include "../keyboard/node_counts.h" /* the whole node's */
+#endif
+
 #ifndef REMAPPR_NODE_COUNTS_H_
 #define REMAPPR_NODE_COUNTS_H_
 
@@ -12,7 +16,8 @@
 
 #include <remappr/mouse.h>
 
-#define NODE_POSITIONS REMAPPR_MOUSE_BUTTONS
+#define NODE_POSITIONS    REMAPPR_MOUSE_BUTTONS
+#define NODE_POINTER_BASE 0 /* button 0 */
 /* Every encoder and slider of the devicetree. Where a same-image split has some on
  * one side only (remappr,side-parts), a side may run fewer: an input's index is its
  * rank among the parts there are, so it never passes these, and a config fits

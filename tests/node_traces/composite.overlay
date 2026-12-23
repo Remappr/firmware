@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception */
+/*
+ * The keyboard of app.overlay with a trackball: a sensor whose motion the scripts
+ * report themselves, three buttons (the board has the first two and the fourth of a
+ * mouse's eight), and an extra key declared outside the keymap.
+ */
+#include <dt-bindings/remappr/input_layout.h>
+
+/ {
+	ball_sensor {
+		compatible = "remappr,mouse";
+		native-cpi = <1600>;
+		cpi-min = <100>;
+		cpi-max = <3200>;
+		cpi-step = <100>;
+	};
+
+	ball_buttons {
+		compatible = "gpio-keys";
+
+		ball_left: left {
+			gpios = <&gpio0 20 0>;
+			zephyr,code = <INPUT_BTN_LEFT>;
+		};
+
+		ball_right: right {
+			gpios = <&gpio0 21 0>;
+			zephyr,code = <INPUT_BTN_RIGHT>;
+		};
+
+		ball_back: back {
+			gpios = <&gpio0 22 0>;
+			zephyr,code = <INPUT_BTN_BACK>;
+		};
+	};
+
+	side_key {
+		compatible = "remappr,extra-input";
+		input-code = <INPUT_KEY_F14>;
+	};
+
+	input_layout {
+		compatible = "remappr,input-layout";
+
+		left {
+			class = <INPUT_CLASS_BUTTON>;
+			rect = <0 500 100 100>;
+			press = <&ball_left>;
+		};
+
+		right {
+			class = <INPUT_CLASS_BUTTON>;
+			rect = <200 500 100 100>;
+			press = <&ball_right>;
+		};
+
+		back {
+			class = <INPUT_CLASS_BUTTON>;
+			rect = <300 500 100 100>;
+			press = <&ball_back>;
+		};
+
+		ball {
+			class = <INPUT_CLASS_SENSOR>;
+			shape = <INPUT_SHAPE_SENSOR>;
+			rect = <100 500 100 100>;
+		};
+	};
+};

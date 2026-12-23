@@ -1,0 +1,31 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 0 down
+      0  mouse buttons 02
+     30  > key 0 up
+     30  mouse buttons 00
+     60  > key 17 down
+     60  media 0e9
+     90  > key 17 up
+     90  media 000
+    120  > key 20 down
+    120  mouse buttons 04
+    150  > key 20 up
+    150  mouse buttons 00
+    180  > key 18 down
+    180  mouse buttons 02
+    210  > key 18 up
+    210  mouse buttons 00
+    240  # a key sets the ball's resolution
+    240  > motion 16 16
+    240  mouse 8 8 wheel 0 0, up to 10 ms
+    260  > key 5 down
+    290  > key 5 up
+    320  > motion 16 16
+    320  mouse 32 32 wheel 0 0, up to 10 ms
+    340  > key 6 down
+    360  > motion 16 16
+    360  mouse 4 4 wheel 0 0, up to 10 ms
+    380  > key 6 up
+    400  > motion 16 16
+    400  mouse 32 32 wheel 0 0, up to 10 ms
+   1420  end

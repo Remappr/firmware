@@ -25,6 +25,7 @@
 #include <zephyr/devicetree.h>
 
 #include <remappr/app_loop.h> /* wake the run loop from another thread */
+#include <remappr/mouse.h> /* REMAPPR_MOUSE_BUTTONS */
 #if defined(CONFIG_REMAPPR_PART)
 #include <remappr/part_registry.h> /* each encoder is an ENCODER part */
 #endif
@@ -78,16 +79,26 @@ struct keymap_entry {
 #define KB_DT_POSITIONS 0
 #endif
 
+/* A pointer in the same node (a trackball): its buttons come next, one position per
+ * HID button like on a mouse, whichever the board has. So the keymap node's
+ * positions are the same with and without it. */
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+#define KB_POINTER_BUTTONS REMAPPR_MOUSE_BUTTONS
+#else
+#define KB_POINTER_BUTTONS 0
+#endif
+
 /* Extra inputs: `remappr,extra-input` nodes (dts/bindings/remappr,extra-input.yaml)
  * declare off-matrix keys outside the keymap node — a board button, a test rig —
- * without editing the keymap. They take the positions after the keymap's, in
- * instance order, and type their own label until the config binds them. */
+ * without editing the keymap. They take the last positions, in instance order, and
+ * type their own label until the config binds them. */
 #define KB_NUM_EXTRA_NODES DT_NUM_INST_STATUS_OKAY(remappr_extra_input)
+#define KB_EXTRA_BASE      (KB_DT_POSITIONS + KB_POINTER_BUTTONS)
 
-/* Total engine positions: DT positions (matrix + off-matrix) plus extra-input
- * nodes; at least one (the headless inert position). */
-#if DT_NODE_EXISTS(KB_KEYMAP_NODE) || KB_NUM_EXTRA_NODES > 0
-#define KB_NUM_POSITIONS (KB_DT_POSITIONS + KB_NUM_EXTRA_NODES)
+/* Total engine positions: DT positions (matrix + off-matrix), pointer buttons and
+ * extra-input nodes; at least one (the headless inert position). */
+#if DT_NODE_EXISTS(KB_KEYMAP_NODE) || KB_POINTER_BUTTONS > 0 || KB_NUM_EXTRA_NODES > 0
+#define KB_NUM_POSITIONS (KB_EXTRA_BASE + KB_NUM_EXTRA_NODES)
 #else
 #define KB_NUM_POSITIONS 1
 #endif
@@ -187,9 +198,10 @@ static inline uint8_t kb_num_encoders(void)
 
 /* §15 TBL_MOUSE pointer settings from the active blob (owned by kb_config.c).
  * An absent table reads as all-zero = keep the built-in ramp; NULL on a board
- * with no config store, read the same way. */
+ * with no config store, read the same way. With a pointer in the node the table is
+ * the pointer's (../mouse/mouse_config.c). */
 struct remappr_mouse_config;
-#if defined(CONFIG_REMAPPR_HID_MOUSE)
+#if defined(CONFIG_REMAPPR_HID_MOUSE) && !defined(CONFIG_REMAPPR_NODE_MOUSE)
 const struct remappr_mouse_config *kb_mouse_config(void);
 #endif
 
@@ -255,6 +267,11 @@ struct remappr_key_geom; /* <remappr/keymap_parse.h> */
 void layout_build(void);
 const struct remappr_key_geom *kb_key_geom(uint16_t position);
 int kb_input_position(uint16_t code);
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+/* The native control of cluster position @p pos: none but one of this node's own
+ * pointer buttons has one (keyboard.c). */
+void kb_native(uint16_t pos, bool pressed);
+#endif
 
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode-A: an absolute whole-cluster position the coordinator RX path
@@ -402,7 +419,10 @@ static inline void kb_config_sync_poll(void) {}
  * while coordinated (or always, without the uplink). */
 static inline bool kb_pointer_forwards(void)
 {
-#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+#if defined(CONFIG_REMAPPR_NODE_MOUSE) && defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
+	/* One pointer report, the ball's and the keys', and the uplink takes it. */
+	return false;
+#elif defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	return remappr_cluster_uplink_active();
 #elif defined(CONFIG_REMAPPR_NODE_BUS)
 	return !remappr_node_bus_is_main();

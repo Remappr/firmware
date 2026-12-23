@@ -17,19 +17,25 @@
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/reboot.h>
 
 #include <dt-bindings/remappr/layout.h>
 #include <remappr/ble.h>
 #include <remappr/control.h>
 #include <remappr/control_usb.h>
+#include <remappr/device_config.h>
 #include <remappr/hid.h>
 #include <remappr/hid_mouse.h>
+#include <remappr/input_layout.h>
 #include <remappr/node_proto.h>
 #include <remappr/safe_mode.h>
 #include <remappr/usbd.h>
 
 #include "host.h"
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+#include "kb_internal.h"
+#endif
 #include "node_run.h"
 #include "trace.h"
 
@@ -503,9 +509,60 @@ void set_unicode(uint8_t mode)
 	ask("unicode mode", REMAPPR_CMD_SET_UNICODE_MODE, mode);
 }
 
+void set_rate(uint16_t hz)
+{
+	uint8_t arg[2];
+
+	rec("> set report rate %u", hz);
+	sys_put_le16(hz, arg);
+	(void)node_control(REMAPPR_CMD_SET_REPORT_RATE, arg, sizeof(arg));
+	until(k_uptime_get() + 1);
+}
+
+/* One universal request, asked of the node's control core. @return its data. */
+static const uint8_t *ask_node(uint8_t ns, uint8_t cmd)
+{
+	static uint8_t resp[1024];
+	const uint8_t req[13] = {REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION, ns, 0, 1,
+				 0, 0, 0, 0, cmd};
+	const uint8_t *const inner = &resp[1 + REMAPPR_UCH_LEN];
+	const size_t n = remappr_control_dispatch_universal(remappr_device_config_control(), req,
+							    sizeof(req), resp, sizeof(resp));
+
+	zassert_true(n > 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN);
+	zassert_equal(inner[2], REMAPPR_CTRL_OK);
+	return &inner[REMAPPR_CONTROL_RESP_HDR_LEN];
+}
+
+void show_node(void)
+{
+	const uint8_t *d = ask_node(REMAPPR_NS_COMMON, REMAPPR_CMD_GET_PERSONALITY_MAP);
+
+	rec("personality %u", d[1]); /* its functions follow the stubbed interfaces */
+
+	d = ask_node(REMAPPR_NS_INPUT, REMAPPR_INPUT_GET_INPUT_LAYOUT);
+	zassert_equal(sys_get_le16(&d[2]), d[6], "more than one page");
+	for (size_t i = 0U; i < d[6]; i++) {
+		const uint8_t *e = &d[REMAPPR_INPUT_LAYOUT_HDR_LEN +
+				      i * REMAPPR_INPUT_LAYOUT_ENTRY_LEN];
+
+		rec("input %04x class %u position %d", sys_get_le16(&e[2]), e[0],
+		    (int16_t)sys_get_le16(&e[4]));
+	}
+}
+
+/* The keys outside the matrix, by position. */
+static const uint16_t off_matrix[] = {
+	INPUT_KEY_F13,
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+	INPUT_BTN_LEFT, INPUT_BTN_RIGHT, INPUT_BTN_MIDDLE, INPUT_BTN_BACK, INPUT_BTN_FORWARD,
+	INPUT_BTN_SIDE, INPUT_BTN_EXTRA, INPUT_BTN_TASK, INPUT_KEY_F14,
+#endif
+};
+
 static void key(uint16_t pos, bool pressed)
 {
-	const uint16_t code = (pos == 16U) ? INPUT_KEY_F13 : REMAPPR_KB_POS_BASE + pos;
+	const uint16_t code = (pos >= 16U) ? off_matrix[pos - 16U] : REMAPPR_KB_POS_BASE + pos;
 
 	rec("> key %u %s", pos, pressed ? "down" : "up");
 	(void)input_report_key(NULL, code, pressed ? 1 : 0, true, K_FOREVER);
@@ -550,6 +607,26 @@ void motion(int dx, int dy)
 	(void)input_report_rel(NULL, INPUT_REL_X, dx, false, K_FOREVER);
 	(void)input_report_rel(NULL, INPUT_REL_Y, dy, true, K_FOREVER);
 }
+
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+/* The coordinator's end of the bus (kb_node_bus.c), without a bus. */
+void member_button(uint8_t button, bool pressed)
+{
+	rec("> member button %u %s", button, pressed ? "down" : "up");
+	kb_pointer_remote_edge(5U, REMAPPR_MOUSE_KEY, button, pressed);
+}
+
+void member_motion(int8_t dx, int8_t dy)
+{
+	struct remappr_input_event ev;
+	int32_t x = dx;
+	int32_t y = dy;
+
+	zassert_ok(remappr_input_pair_pack(REMAPPR_INPUT_MOTION, &x, &y, &ev));
+	rec("> member motion %d %d", dx, dy);
+	kb_pointer_remote_motion(&ev);
+}
+#endif
 
 void host_ready(bool ready)
 {
@@ -655,3 +732,4 @@ void trace_play(const struct trace *t)
 }
 
 ZTEST_SUITE(node_traces, NULL, NULL, NULL, NULL, NULL);
+ZTEST_SUITE(node_positions, NULL, NULL, NULL, NULL, NULL); /* test_positions.c */

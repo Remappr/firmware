@@ -276,13 +276,25 @@ loops and share little with the node code, and moving them is pure churn risk.
 `src/node/` is where the merge happens: keyboard_node, mouse and joystick become
 one node runtime with function sinks selected by Kconfig. Landed in D2 so far:
 the three moved to `src/node/{keyboard,mouse,joystick}/`, and `src/node/main.c`
-is their one `main()`. It boots the function the preset picks
-(`REMAPPR_NODE_KEYBOARD` / `_MOUSE` / `_JOYSTICK`, a choice under
-`REMAPPR_IMAGE_NODE`) through `remappr_boot_run()`, wires the safe-mode backend
-for any node that builds it, and runs the one loop: a function is an entry of a
-link-time list, and the loop calls its hooks. A node runs one function for now; one image with several
-(a keyboard with a trackball sensor) needs the loops' input to merge, which is
-later work.
+is their one `main()`. It boots the node through `remappr_boot_run()`, wires the
+safe-mode backend for any node that builds it, and runs the one loop: a function is
+an entry of a link-time list, and the loop calls its hooks.
+
+The functions are independent symbols (`REMAPPR_NODE_KEYBOARD` / `_MOUSE` /
+`_JOYSTICK`): a preset sets one, a build may add another, and none is a configure
+error. A keyboard with a pointer (a trackball) is the first set that works; a
+gamepad still has a node to itself, and the build refuses it next to another
+function. With several functions:
+
+- the first (keyboard, then pointer, then gamepad) boots the node, owns the one
+  config descriptor and gives the personality; the function bits show them all;
+- the others take their tables as config consumers and add their verbs as control
+  contributors;
+- positions are one numbering: matrix keys, direct buttons, a pointer's buttons,
+  declared extra keys. A node with one input group keeps its numbers;
+- a position runs its direct action, else its keymap binding, else its native control;
+- one pointer report carries the sensor, the native buttons, mouse keys and a
+  cluster's members.
 
 ### 3.2 Presets
 

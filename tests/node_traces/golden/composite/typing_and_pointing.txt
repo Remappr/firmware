@@ -1,0 +1,103 @@
+      0  leds 800000 800000 800000 800000
+      0  personality 1
+      0  input 0000 class 0 position 0
+      0  input 0001 class 0 position 1
+      0  input 0002 class 0 position 2
+      0  input 0003 class 0 position 3
+      0  input 0004 class 0 position 4
+      0  input 0005 class 0 position 5
+      0  input 0006 class 0 position 6
+      0  input 0007 class 0 position 7
+      0  input 0008 class 0 position 8
+      0  input 0009 class 0 position 9
+      0  input 000a class 0 position 10
+      0  input 000b class 0 position 11
+      0  input 000c class 0 position 12
+      0  input 000d class 0 position 13
+      0  input 000e class 0 position 14
+      0  input 000f class 0 position 15
+      0  input 0010 class 0 position 16
+      0  input 0019 class 0 position 25
+      0  input 0100 class 1 position 17
+      0  input 0101 class 1 position 18
+      0  input 0102 class 1 position 20
+      0  input 0400 class 4 position -1
+      0  > key 0 down
+      0  keys mods 00 : a
+     30  > key 0 up
+     30  keys mods 00
+     60  > key 25 down
+     60  keys mods 00 : z
+     90  > key 25 up
+     90  keys mods 00
+    120  > motion 10 -4
+    120  mouse 5 -2 wheel 0 0, up to 10 ms
+    140  # an unbound button is a mouse button, a bound one is a key
+    140  > key 17 down
+    140  mouse buttons 01
+    170  > key 17 up
+    170  mouse buttons 00
+    200  > key 20 down
+    200  keys mods 00 : 1
+    230  > key 20 up
+    230  keys mods 00
+    260  # on the other layer the right button is a key too
+    260  > key 18 down
+    260  mouse buttons 02
+    290  > key 18 up
+    290  mouse buttons 00
+    320  > key 2 down
+    340  > key 18 down
+    340  keys mods 00 : x
+    370  > key 18 up
+    370  keys mods 00
+    400  > key 2 up
+    420  # a key holds the mouse button while the ball moves
+    420  > key 1 down
+    420  mouse buttons 01
+    440  > motion 10 -4
+    440  mouse 5 -2 wheel 0 0, up to 10 ms
+    445  > motion 10 -4
+    440~ mouse 5 -2 wheel 0 0, up to 10 ms
+    450  > motion 10 -4
+    450~ mouse 5 -2 wheel 0 0, up to 10 ms
+    455  # typing does not end the drag
+    455  > key 0 down
+    455  keys mods 00 : a
+    485  > key 0 up
+    485  keys mods 00
+    515  # the ball's own button goes down and up under it
+    515  > key 17 down
+    545  > key 17 up
+    575  > motion 10 -4
+    575  mouse 5 -2 wheel 0 0, up to 10 ms
+    580  > motion 10 -4
+    580~ mouse 5 -2 wheel 0 0, up to 10 ms
+    585  > motion 10 -4
+    580~ mouse 5 -2 wheel 0 0, up to 10 ms
+    590  > key 1 up
+    590  mouse buttons 00
+    610  # the other way round
+    610  > key 17 down
+    610  mouse buttons 01
+    630  > key 1 down
+    660  > key 1 up
+    690  > motion 10 -4
+    690  mouse 5 -2 wheel 0 0, up to 10 ms
+    695  > motion 10 -4
+    690~ mouse 5 -2 wheel 0 0, up to 10 ms
+    700  > motion 10 -4
+    700~ mouse 5 -2 wheel 0 0, up to 10 ms
+    705  > key 17 up
+    705  mouse buttons 00
+    725  # a mouse key moves the pointer under the ball
+    725  > key 3 down
+    725  mouse 8 0 wheel 0 0 every 5 ms, up to 60 ms
+    777  > motion 0 20
+    770~ mouse 0 10 wheel 0 0, up to 10 ms
+    780~ mouse 8 0 wheel 0 0 every 5 ms, up to 50 ms
+    827  > key 3 up
+    847  # an encoder no binding takes is a wheel
+    847  > encoder 0 turns 2
+    847  mouse 0 0 wheel -2 0, up to 10 ms
+   1867  end

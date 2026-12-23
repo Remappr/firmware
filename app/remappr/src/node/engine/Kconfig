@@ -49,13 +49,14 @@ config REMAPPR_NODE_ENGINE
 	default y if !REMAPPR_NODE_KEYBOARD && !REMAPPR_NODE_ENGINE_MINIMAL && $(DT_CONFIG_SLOTS) && \
 		     (REMAPPR_HID_MOUSE || REMAPPR_HID_GAMEPAD)
 	select REMAPPR_BEHAVIOR
-	select REMAPPR_BEHAVIOR_NATIVE_FALLBACK if !REMAPPR_NODE_KEYBOARD
+	select REMAPPR_BEHAVIOR_NATIVE_FALLBACK if REMAPPR_NODE_MOUSE || REMAPPR_NODE_JOYSTICK
 	select REMAPPR_BEHAVIOR_FOR_MOUSE if REMAPPR_NODE_MOUSE
 	select REMAPPR_BEHAVIOR_FOR_JOYSTICK if REMAPPR_NODE_JOYSTICK
 	help
 	  The input runtime (src/node/engine): the behavior engine runs the
-	  keys and buttons a config's keymap binds. On a mouse or joystick a
-	  transparent cell at the base, or no keymap, keeps the native control.
+	  keys and buttons a config's keymap binds. A mouse or joystick button
+	  whose cell is transparent down to the base, or that no keymap covers,
+	  keeps its native control.
 
 if REMAPPR_NODE_ENGINE
 

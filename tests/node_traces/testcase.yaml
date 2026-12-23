@@ -14,3 +14,9 @@ tests:
   remappr.node_traces.direct_actions:
     extra_configs:
       - CONFIG_REMAPPR_PERSONALITY_ADAPTER=y
+  # A keyboard with a trackball in one image: its own scripts (test_composite.c).
+  remappr.node_traces.composite:
+    tags: mouse composite
+    extra_dtc_overlay_files: [app.overlay, composite.overlay]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_MOUSE=y

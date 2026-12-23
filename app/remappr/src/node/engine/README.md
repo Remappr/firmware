@@ -35,18 +35,21 @@ The router applies 1 and 2 to every edge of a mouse or joystick button.
 
 A config without a keymap leaves every button native, as 0.1.0 did.
 
-A keyboard follows the same contract with these differences: it takes its edges
-itself, to give each key its place in the cluster keymap; it has no native
-controls, so it gives a fallback keymap (its built-in one, from the devicetree)
-that runs whenever the config's does not; its own sinks (`kb_engine_sinks()`)
-merge with followers or forward upstream; direct actions exist only with
-`CONFIG_REMAPPR_PERSONALITY_ADAPTER`; and a combo that names a directly bound key is
-not refused, it just cannot complete.
+A node with a keyboard follows the same contract with these differences: the
+keyboard takes every edge itself, to give each position its place in the cluster
+keymap; a key has no native control, so the keyboard gives a fallback keymap (its
+built-in one, from the devicetree) that runs whenever the config's does not, and only
+the buttons of a pointer in the same node have one; its own sinks
+(`kb_engine_sinks()`) merge with followers or forward upstream; direct actions exist
+only with `CONFIG_REMAPPR_PERSONALITY_ADAPTER`, which a pointer selects; and a combo
+that names a directly bound key is not refused, it just cannot complete.
 
 ## Positions, encoders and sliders
 
 Each function has a `node_counts.h` with what its node has, from the devicetree
-or its own constants: `NODE_POSITIONS`, `NODE_ENCODERS` and `NODE_SLIDERS`. They
+or its own constants: `NODE_POSITIONS`, `NODE_ENCODERS` and `NODE_SLIDERS`. On a node
+with several functions the keyboard's counts for the whole node, and
+`NODE_POINTER_BASE` is the position of a pointer's first button. They
 size the input queue, the keymap, the engine state and the binding pools (one entry per encoder
 or slider and layer, plus an any-layer one), so they are also the limits a config
 is checked against. A keyboard also gives its layers, cells and engine positions

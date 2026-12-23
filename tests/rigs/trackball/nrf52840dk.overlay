@@ -1,0 +1,47 @@
+/*
+ * A trackball for the keyboard shield remappr_proto_matrix_nrf52840dk on the nRF52840
+ * DK: the PAW3395, the DPI range and the four DK buttons of the mouse rig (their pins
+ * are free next to the matrix). The buttons are left, right, middle and back.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */
+
+#include "../mouse/nrf52840dk.overlay"
+
+/ {
+	/* Right of the keys. A button is where its code is, not at a mouse's position. */
+	input_layout {
+		form = <INPUT_FORM_PERSONALITY>;
+
+		left {
+			rect = <450 0 100 100>;
+			shape = <INPUT_SHAPE_AUTO>;
+			press = <&button0>;
+		};
+
+		right {
+			rect = <650 0 100 100>;
+			shape = <INPUT_SHAPE_AUTO>;
+			press = <&button1>;
+		};
+
+		wheel {
+			class = <INPUT_CLASS_BUTTON>;
+			rect = <550 0 100 100>;
+			shape = <INPUT_SHAPE_AUTO>;
+			press = <&button2>;
+			label = "Middle button";
+		};
+
+		back {
+			rect = <450 300 100 100>;
+			shape = <INPUT_SHAPE_AUTO>;
+			press = <&button3>;
+		};
+
+		sensor {
+			rect = <500 100 200 200>;
+			label = "Ball";
+		};
+	};
+};

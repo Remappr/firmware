@@ -71,6 +71,10 @@
   "used_ram": 34816,
   "used_rom": 114688
  },
+ "app.remappr.keyboard.nrf52840dk.trackball@nrf52840dk/nrf52840": {
+  "used_ram": 60672,
+  "used_rom": 173056
+ },
  "app.remappr.keyboard.nrf54lm20dk.ble.control_auth@nrf54lm20dk/nrf54lm20a/cpuapp": {
   "used_ram": 87040,
   "used_rom": 319488
@@ -110,6 +114,10 @@
  "app.remappr.keyboard.nucleo_u5a5.bench14.node_bus_main@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 84736,
   "used_rom": 215040
+ },
+ "app.remappr.keyboard.nucleo_u5a5.bench14.trackball@nucleo_u5a5zj_q/stm32u5a5xx": {
+  "used_ram": 64256,
+  "used_rom": 193536
  },
  "app.remappr.keyboard.nucleo_u5a5.bench14@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 59392,
