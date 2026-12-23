@@ -43,6 +43,11 @@ can notice.
   position with both a direct action and a keymap binding runs only the direct
   action.
 
+- `remappr.node_traces.composite` is the same keyboard with a trackball
+  (`composite.overlay`), one node with two functions. It has its own scripts
+  (`src/test_composite.c`) and golden files (`golden/composite/`); write them with
+  `-s remappr.node_traces.composite`.
+
 ## Times
 
 The first column is milliseconds from the start of the script. `>` is an input,

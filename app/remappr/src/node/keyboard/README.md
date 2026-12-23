@@ -32,6 +32,9 @@ device has is described in devicetree, not in this app's code:
   `remappr-radio-local` enables an on-chip 2.4 GHz radio instead;
   `remappr-esb-peer` / `remappr-ble-peer` link two halves over ESB / BLE.
 
+With `CONFIG_REMAPPR_NODE_MOUSE=y` and a motion sensor the keyboard has a trackball
+([how the two share a node](../../../README.md#a-keyboard-with-a-trackball)).
+
 Where it has run: [tested microcontrollers](../../../../README.md#tested-microcontrollers).
 
 ## Build

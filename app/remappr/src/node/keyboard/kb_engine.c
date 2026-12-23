@@ -454,7 +454,7 @@ void engine_setup(void)
 	}
 	/* Extra-input nodes sit past the layers' actions: on the base layer each
 	 * types its own label until the config binds it. */
-	for (size_t i = KB_DT_POSITIONS; i < KB_NUM_POSITIONS; i++) {
+	for (size_t i = KB_EXTRA_BASE; i < KB_NUM_POSITIONS; i++) {
 		int16_t hid = input_to_hid_code(keymap[i].input_code);
 
 		eng_cells[i].type = REMAPPR_BH_KEY;
@@ -464,6 +464,11 @@ void engine_setup(void)
 	/* No DT layers: each key types its own label so the board always types
 	 * (§24). Headless boards land here too. */
 	for (size_t i = 0; i < KB_NUM_POSITIONS; i++) {
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+		if (i >= KB_DT_POSITIONS && i < KB_EXTRA_BASE) {
+			continue; /* a pointer button: transparent, so native */
+		}
+#endif
 		int16_t hid = input_to_hid_code(keymap[i].input_code);
 
 		eng_cells[i].type = REMAPPR_BH_KEY;
@@ -493,6 +498,9 @@ void engine_setup(void)
 	 * (§24); the stored config, if any, then replaces it as a COMMIT would. */
 	node_engine_init(&(const struct node_engine_desc){
 		.positions = KB_NUM_POSITIONS,
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+		.native = kb_native,
+#endif
 		.fallback = &eng_keymap,
 		.report = engine_report,
 		.sinks = kb_engine_sinks,

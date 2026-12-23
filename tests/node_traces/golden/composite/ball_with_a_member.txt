@@ -1,0 +1,31 @@
+      0  > push a config
+    800  keys mods 00
+    800  keys mods 00
+   2000  > config answered 0
+   2000  > member button 0 down
+   2000  mouse buttons 01
+   2020  > key 17 down
+   2050  > key 17 up
+   2080  > key 1 down
+   2110  > key 1 up
+   2140  > motion 10 -4
+   2140  > member motion 3 3
+   2140  mouse 5 -2 wheel 0 0, up to 10 ms
+   2140~ mouse 3 3 wheel 0 0, up to 10 ms
+   2160  > key 17 down
+   2180  > member button 0 up
+   2200  > key 17 up
+   2200  mouse buttons 00
+   2220  > member button 1 down
+   2220  mouse buttons 02
+   2240  > key 17 down
+   2240  mouse buttons 03
+   2260  > push a config
+   3060  keys mods 00
+   3060  keys mods 00
+   3060  mouse buttons 02
+   4000  > config answered 0
+   4000  > member button 1 up
+   4000  mouse buttons 00
+   4020  > key 17 up
+   5040  end

@@ -1,5 +1,9 @@
 /*
- * Remappr Firmware — mouse_node: the node runtime's mouse function (src/node/main.c boots it and runs the loop).
+ * Remappr Firmware — mouse_node: the node runtime's pointer function
+ * (src/node/main.c boots it and runs the loop). It is a mouse, or in a node that is
+ * a keyboard too, that keyboard's trackball: the keyboard then takes the buttons'
+ * edges, boots the node and owns its config, and its mouse keys and cluster members
+ * go into the one pointer report here (mouse_pointer.h).
  *
  * Zephyr input events (relative motion, wheel, buttons) are gathered per input
  * report (the sync flag marks its end), passed through the motion transform the
@@ -56,8 +60,10 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #endif
 
 #include "mouse_config.h"
+#include "mouse_pointer.h"
 #include "node_action.h"
 #include "node_bringup.h"
+#include "node_counts.h"
 #include "node_hold.h"
 #include "node_input.h"
 #if defined(CONFIG_REMAPPR_RGB_LED)
@@ -77,7 +83,7 @@ struct raw_sample {
 	int32_t hwheel;
 };
 
-static struct remappr_mouse_acc acc;
+struct remappr_mouse_acc mouse_acc;
 static struct remappr_mouse_xform xform;
 /* Report pacing (mouse_rate_hz(); input-layout plan §1): when the last report
  * went, and whether one is waiting for its slot while the accumulator keeps
@@ -92,11 +98,19 @@ static uint8_t seen_map[REMAPPR_MOUSE_BUTTONS];
  * engine (behavior-editing plan §1 button contract 4). */
 static uint8_t held[REMAPPR_MOUSE_BUTTONS];
 
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+static uint8_t members; /* buttons the cluster's members hold */
+#define MEMBERS members
+#else
+#define MEMBERS 0U
+#endif
+
 /* An encoder or slider step is a whole tap at once, so a &mouse button it presses
- * is up again before the loop would report it down. */
-#if defined(CONFIG_REMAPPR_NODE_ENGINE) &&                                                         \
-	(defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS) ||                                           \
-	 defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS))
+ * is up again before the loop would report it down. A keyboard's macro may be too. */
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD) ||                                                       \
+	(defined(CONFIG_REMAPPR_NODE_ENGINE) &&                                                    \
+	 (defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS) ||                                          \
+	  defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)))
 #define TAPS 1
 static uint8_t sent_buttons; /* as the last report had them */
 #endif
@@ -105,15 +119,15 @@ static uint8_t sent_buttons; /* as the last report had them */
 static void hold_button(uint8_t idx, bool pressed)
 {
 	if (idx < REMAPPR_MOUSE_BUTTONS && node_hold_edge(&held[idx], pressed)) {
-		remappr_mouse_button(&acc, idx, pressed);
+		remappr_mouse_button(&mouse_acc, idx, pressed || (MEMBERS & BIT(idx)) != 0U);
 	}
 }
 
-/* Every button up and every owner forgotten (a new config). */
+/* Every button of this node up and every owner forgotten (a new config). */
 static void release_buttons(void)
 {
 	memset(held, 0, sizeof(held));
-	remappr_mouse_set_buttons(&acc, 0U);
+	remappr_mouse_set_buttons(&mouse_acc, MEMBERS);
 }
 
 /* Coalesced report sink. With the host-link arbiter compiled in, the report
@@ -142,7 +156,7 @@ static void submit_report(const struct remappr_radio_mouse *m)
 
 /* Free-running µs clock (wraps every ~71.6 min; the pacer takes modular
  * differences). Tick resolution, not the ms uptime: 1 kHz pacing needs it. */
-static uint32_t now_us(void)
+static uint32_t clock_us(void)
 {
 	return k_ticks_to_us_floor32(k_uptime_ticks());
 }
@@ -186,7 +200,7 @@ static void send(uint32_t now)
 	struct remappr_radio_mouse report;
 
 	held_back = false;
-	if (remappr_mouse_snapshot(&acc, &report)) {
+	if (remappr_mouse_snapshot(&mouse_acc, &report)) {
 		last_sent_us = now;
 #if defined(TAPS)
 		sent_buttons = report.buttons;
@@ -195,9 +209,9 @@ static void send(uint32_t now)
 	}
 }
 
-static void flush(void)
+void mouse_flush(void)
 {
-	uint32_t now = now_us();
+	uint32_t now = clock_us();
 
 	if (pace_wait_us(now) != 0U) {
 		held_back = true;
@@ -205,6 +219,36 @@ static void flush(void)
 	}
 	send(now);
 }
+
+/* One edge of a button a binding presses. */
+void mouse_binding_button(uint8_t idx, bool pressed)
+{
+#if defined(TAPS)
+	/* The button's last edge is still unreported: it goes first, at any
+	 * report rate.
+	 * shortcut: more clicks in one pass than the USB queue holds
+	 * (REMAPPR_HID_REPORT_QUEUE_DEPTH) lose some, and the host-link pays an
+	 * owed release with the next report; pace them if a bench shows it. */
+	if (idx < REMAPPR_MOUSE_BUTTONS &&
+	    ((mouse_acc.buttons ^ sent_buttons) & BIT(idx)) != 0U) {
+		send(clock_us());
+	}
+#endif
+	hold_button(idx, pressed);
+}
+
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+void mouse_members_hold(uint8_t buttons)
+{
+	members = buttons;
+	for (uint8_t i = 0U; i < REMAPPR_MOUSE_BUTTONS; i++) {
+		if (held[i] != 0U) {
+			buttons |= BIT(i);
+		}
+	}
+	remappr_mouse_set_buttons(&mouse_acc, buttons);
+}
+#endif
 
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 /* One report period: the set rate, else the pointer interface's poll period
@@ -226,7 +270,7 @@ static uint32_t report_period_us(void)
 static uint32_t mouse_wait_us(uint32_t wait)
 {
 	if (held_back) {
-		wait = MIN(wait, pace_wait_us(now_us()));
+		wait = MIN(wait, pace_wait_us(clock_us()));
 	}
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	if (remappr_cluster_fwd_pending() || remappr_cluster_uplink_settling()) {
@@ -236,6 +280,7 @@ static uint32_t mouse_wait_us(uint32_t wait)
 	return wait;
 }
 
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) /* a keyboard runs them itself (kb_sinks.c) */
 /* ---- button actions (TBL_ACTION_BINDING; input-layout plan §3) ---- */
 
 /* A mouse button reported as a button (POINTER KEY). Other pointer ops (move,
@@ -298,9 +343,18 @@ static bool bound_edge(uint16_t physical, bool pressed, uint32_t time_us)
 			       ARRAY_SIZE(routes), a, physical, pressed);
 }
 
+#endif /* !CONFIG_REMAPPR_NODE_KEYBOARD */
+
 /* The button's native control: the button the config maps it to. */
-static void native_edge(uint16_t physical, bool pressed)
+static void native_edge(uint16_t pos, bool pressed)
 {
+	const uint16_t physical = pos - NODE_POINTER_BASE;
+
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD)
+	if (pos < NODE_POINTER_BASE || physical >= REMAPPR_MOUSE_BUTTONS) {
+		return; /* a key: it has none */
+	}
+#endif
 	int to = remappr_mouse_map_button(mouse_config_motion(), (uint8_t)physical);
 
 	if (to >= 0) {
@@ -308,6 +362,7 @@ static void native_edge(uint16_t physical, bool pressed)
 	}
 }
 
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 /* &mouse from the engine: a KEY presses one of this mouse's buttons. Motion
  * and scroll keys have no repeat driver on a mouse node yet. */
@@ -315,18 +370,7 @@ static void engine_mouse(void *user, enum remappr_mouse_op op, uint8_t code, boo
 {
 	ARG_UNUSED(user);
 	if (op == REMAPPR_MOUSE_KEY) {
-#if defined(TAPS)
-		/* The button's last edge is still unreported: it goes first, at any
-		 * report rate.
-		 * shortcut: more clicks in one pass than the USB queue holds
-		 * (REMAPPR_HID_REPORT_QUEUE_DEPTH) lose some, and the host-link pays an
-		 * owed release with the next report; pace them if a bench shows it. */
-		if (code < REMAPPR_MOUSE_BUTTONS &&
-		    (held[code] != 0U) != ((sent_buttons & BIT(code)) != 0U)) {
-			send(now_us());
-		}
-#endif
-		hold_button(code, pressed);
+		mouse_binding_button(code, pressed);
 	} else if (pressed) {
 		LOG_WRN("Pointer op %d on a mouse button: not supported here", (int)op);
 	}
@@ -340,7 +384,7 @@ static enum remappr_slider_result slider_bind(const struct remappr_slider_move *
 #if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
 	const enum remappr_slider_result r = node_engine_slider(mv, level);
 
-	flush(); /* a step may have clicked */
+	mouse_flush(); /* a step may have clicked */
 	return r;
 #else
 	ARG_UNUSED(mv);
@@ -349,6 +393,7 @@ static enum remappr_slider_result slider_bind(const struct remappr_slider_move *
 #endif
 }
 #endif
+#endif /* !CONFIG_REMAPPR_NODE_KEYBOARD */
 
 /* End of an input report: transform its deltas, accumulate, send. */
 void node_input_sync(void)
@@ -363,14 +408,14 @@ void node_input_sync(void)
 #endif
 	if (raw.dx != 0 || raw.dy != 0) {
 		remappr_mouse_xform_move(&xform, m, raw.dx, raw.dy, out);
-		remappr_mouse_move(&acc, out[0], out[1]);
+		remappr_mouse_move(&mouse_acc, out[0], out[1]);
 	}
 	if (raw.wheel != 0 || raw.hwheel != 0) {
 		remappr_mouse_xform_wheel(&xform, m, raw.wheel, raw.hwheel, out);
-		remappr_mouse_wheel(&acc, out[0], out[1]);
+		remappr_mouse_wheel(&mouse_acc, out[0], out[1]);
 	}
 	raw = (struct raw_sample){0};
-	flush();
+	mouse_flush();
 }
 
 /* The settings changed (a COMMIT, a live verb or a DPI button): drop the
@@ -393,24 +438,24 @@ static void follow_settings(void)
 	memcpy(seen_map, m->button_map, sizeof(seen_map));
 	seen_applied = mouse_config_applied();
 	release_buttons();
-	flush();
+	mouse_flush();
 }
 
 /* ---- the input router's side (node_input.h) ---- */
 
-/* Map a BTN_* code to its 0-based HID mouse button index, or -1 if unhandled.
- * Bit 0 left, 1 right, 2 middle, then back/forward/side/extra/task. */
+/* The position of a BTN_* code, or -1 if unhandled: the first is HID button 0
+ * (left), then right, middle, back/forward/side/extra/task. */
 static int button_position(uint16_t code)
 {
 	switch (code) {
-	case INPUT_BTN_LEFT:    return 0;
-	case INPUT_BTN_RIGHT:   return 1;
-	case INPUT_BTN_MIDDLE:  return 2;
-	case INPUT_BTN_BACK:    return 3;
-	case INPUT_BTN_FORWARD: return 4;
-	case INPUT_BTN_SIDE:    return 5;
-	case INPUT_BTN_EXTRA:   return 6;
-	case INPUT_BTN_TASK:    return 7;
+	case INPUT_BTN_LEFT:    return NODE_POINTER_BASE + 0;
+	case INPUT_BTN_RIGHT:   return NODE_POINTER_BASE + 1;
+	case INPUT_BTN_MIDDLE:  return NODE_POINTER_BASE + 2;
+	case INPUT_BTN_BACK:    return NODE_POINTER_BASE + 3;
+	case INPUT_BTN_FORWARD: return NODE_POINTER_BASE + 4;
+	case INPUT_BTN_SIDE:    return NODE_POINTER_BASE + 5;
+	case INPUT_BTN_EXTRA:   return NODE_POINTER_BASE + 6;
+	case INPUT_BTN_TASK:    return NODE_POINTER_BASE + 7;
 	default:                return -1;
 	}
 }
@@ -431,6 +476,7 @@ void node_input_motion(uint16_t code, int32_t value)
 #error "the mouse boots through remappr_boot_run() (CONFIG_REMAPPR_BOOT_SEQUENCE)"
 #endif
 
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 /* ---- boot: remappr_boot_run() sequences these (ruling Q16) ---- */
 
 static int boot_hal(void)
@@ -460,7 +506,7 @@ static int boot_pipelines(const struct remappr_role_output *role)
 	seen_generation = mouse_config_generation();
 	seen_applied = mouse_config_applied();
 
-	remappr_mouse_reset(&acc);
+	remappr_mouse_reset(&mouse_acc);
 	remappr_mouse_xform_reset(&xform);
 	return 0;
 }
@@ -493,6 +539,15 @@ static const struct remappr_boot_ops boot_ops = {
 	.transports_start = boot_transports,
 	.default_personality = REMAPPR_PERSONALITY_MOUSE_NODE,
 };
+#elif defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+/* The keyboard has asked the keymap already: what is left scrolls. */
+static bool encoder_unbound(uint8_t index, int32_t dir)
+{
+	ARG_UNUSED(index);
+	ARG_UNUSED(dir);
+	return false;
+}
+#endif
 
 /* shortcut: a link switch (NODE_UPLINK_SWITCHED) takes effect on the next report,
  * not at once, so a button held across it is released on the old link only then;
@@ -500,7 +555,7 @@ static const struct remappr_boot_ops boot_ops = {
 static void mouse_run(enum node_phase phase)
 {
 	if (phase == NODE_CHANGED || (phase == NODE_LINKS && held_back)) {
-		flush();
+		mouse_flush();
 	} else if (phase == NODE_FOLLOW) {
 		follow_settings();
 	}
@@ -508,18 +563,25 @@ static void mouse_run(enum node_phase phase)
 
 REMAPPR_NODE_FN_DEFINE(node_fn_2_pointer,
 	.name = "mouse_node",
-	.boot = &boot_ops,
 	.position = button_position,
-	.edge = bound_edge,
 	.native = native_edge,
+	.wait_us = mouse_wait_us,
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD)
+	/* The keyboard boots the node, takes every edge and polls the sliders. */
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+	.encoder = encoder_unbound,
+#endif
+#else
+	.boot = &boot_ops,
+	.edge = bound_edge,
 #if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
 	/* What no binding takes scrolls (node_input_motion()). The end of the
 	 * encoder's input report sends what either did. */
 	.encoder = node_engine_encoder,
 #endif
-	.wait_us = mouse_wait_us,
 #if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
 	.slider = slider_bind,
+#endif
 #endif
 	.run = mouse_run,
 );

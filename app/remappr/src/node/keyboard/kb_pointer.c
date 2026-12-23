@@ -12,7 +12,8 @@
  *     tick while the key is down rather than once on press;
  *   - buttons are full-state, so a release must clear exactly its own bit.
  * Both live in one lib/mouse accumulator, submitted through the host-link
- * arbiter so the report follows the same USB/dongle/BLE election as keys.
+ * arbiter so the report follows the same USB/dongle/BLE election as keys. In a node
+ * with a pointer (a trackball) that accumulator is the pointer's (mouse_pointer.h).
  *
  * On a FOLLOWER the same edge is forwarded upstream instead (mode A or B — a
  * pointer action resolves identically on either, so it needs no position
@@ -33,6 +34,10 @@
 #include <remappr/mouse.h>
 
 #include "engine/node_engine.h"
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+#include "mouse/mouse_config.h"
+#include "mouse/mouse_pointer.h"
+#endif
 #if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
 #include <string.h>
 #include <zephyr/spinlock.h>
@@ -94,11 +99,15 @@ static uint16_t kb_ptr_held_ticks;
  * No table, or no points, means 1.0x — the built-in flat rate. */
 static uint16_t kb_ptr_accel_mult(void)
 {
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+	const struct remappr_mouse_motion *mc = mouse_config_motion();
+#else
 	const struct remappr_mouse_config *mc = kb_mouse_config();
 
 	if (mc == NULL) {
 		return 100U;
 	}
+#endif
 	return remappr_mouse_accel_mult(mc->accel, mc->accel_point_count,
 					kb_ptr_held_ticks);
 }
@@ -107,7 +116,11 @@ static uint16_t kb_ptr_accel_mult(void)
  * adapter callbacks, and a follower's forwarded edge is marshalled through the
  * input queue (REMAPPR_KB_POINTER_CODE) by the node-bus RX path, so every
  * caller reaches here on that one thread — no lock. */
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+#define kb_ptr_acc mouse_acc
+#else
 static struct remappr_mouse_acc kb_ptr_acc;
+#endif
 
 static void kb_ptr_dir_delta(uint8_t dirs, int32_t rate, int32_t *dx, int32_t *dy)
 {
@@ -130,12 +143,16 @@ static void kb_ptr_dir_delta(uint8_t dirs, int32_t rate, int32_t *dx, int32_t *d
 /* Flush whatever the accumulator holds onto the active host link. */
 static void kb_ptr_flush(void)
 {
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+	mouse_flush(); /* at the node's report rate */
+#else
 	struct remappr_radio_mouse report;
 
 	if (!remappr_mouse_snapshot(&kb_ptr_acc, &report)) {
 		return; /* nothing changed since the last report */
 	}
 	remappr_host_link_mouse(&report);
+#endif
 }
 
 #if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
@@ -149,17 +166,27 @@ struct kb_ptr_src_btn {
 	uint8_t held;
 };
 
+#if !defined(CONFIG_REMAPPR_NODE_MOUSE)
 static uint8_t kb_ptr_local_btn;
+#endif
 static struct kb_ptr_src_btn kb_ptr_src_btn[REMAPPR_ROSTER_MAX];
 
 static void kb_ptr_apply_buttons(void)
 {
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+	uint8_t all = 0U; /* this node's own are counted in mouse.c */
+#else
 	uint8_t all = kb_ptr_local_btn;
+#endif
 
 	for (size_t i = 0; i < ARRAY_SIZE(kb_ptr_src_btn); i++) {
 		all |= kb_ptr_src_btn[i].held;
 	}
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+	mouse_members_hold(all);
+#else
 	remappr_mouse_set_buttons(&kb_ptr_acc, all);
+#endif
 	kb_ptr_flush();
 }
 
@@ -280,9 +307,13 @@ static void kb_ptr_rx_drain(void)
 	k_spin_unlock(&kb_ptr_rx_lock, key);
 
 	if (got.dx != 0 || got.dy != 0 || got.wheel != 0 || got.hwheel != 0) {
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+		node_engine_pointer_active(mouse_config_auto_layer_ms());
+#else
 		const struct remappr_mouse_config *mc = kb_mouse_config();
 
 		node_engine_pointer_active(mc != NULL ? mc->auto_layer_timeout_ms : 0U);
+#endif
 	}
 	remappr_mouse_move(&kb_ptr_acc, got.dx, got.dy);
 	remappr_mouse_wheel(&kb_ptr_acc, got.wheel, got.hwheel);
@@ -294,7 +325,10 @@ void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitud
 {
 	switch (op) {
 	case REMAPPR_MOUSE_KEY:
-#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+		mouse_binding_button(code, pressed);
+		kb_ptr_flush();
+#elif defined(CONFIG_REMAPPR_CLUSTER_MOTION)
 		if (code <= REMAPPR_MOUSE_BUTTON_MAX) {
 			WRITE_BIT(kb_ptr_local_btn, code, pressed);
 		}
@@ -317,8 +351,8 @@ void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitud
 		WRITE_BIT(kb_ptr_scroll_held, code, pressed);
 		break;
 	default:
-		/* DRAGSCROLL needs a pointing device to redirect; a keyboard node
-		 * has none, so it is not something this sink can honour. */
+		/* DRAGSCROLL needs a pointing device to redirect; no pointer does
+		 * that yet, so it is not something this sink can honour. */
 		LOG_DBG("pointer op %u unsupported on a keyboard node", op);
 		break;
 	}

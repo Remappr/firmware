@@ -1,6 +1,6 @@
 /*
- * What a keyboard has for the engine to bind (engine/node_engine.c sizes its
- * pools and positions by these).
+ * What a node with a keyboard has for the engine to bind (engine/node_engine.c
+ * sizes its pools and positions by these), its other functions' positions included.
  *
  * A cluster coordinator's engine runs the whole cluster's keymap: positions,
  * encoders and sliders of its followers come after its own, at the places the
@@ -15,6 +15,7 @@
 #include "kb_internal.h"
 
 #define NODE_POSITIONS        KB_NUM_POSITIONS
+#define NODE_POINTER_BASE     KB_DT_POSITIONS /* a pointer's button 0 */
 #define NODE_ENGINE_POSITIONS KB_ENGINE_POSITIONS
 #define NODE_LAYERS           KB_MAX_LAYERS
 #define NODE_ENCODERS         KB_ENCODER_SPACE
@@ -22,7 +23,13 @@
 
 /* The input queue, and what one loop pass takes from it: the engine's own input
  * ring, so a long burst still pumps between batches. */
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+/* Room for the sensor's events next to the keys'. */
+#define NODE_INPUT_DEPTH                                                                           \
+	(CONFIG_REMAPPR_KB_EVENT_QUEUE_DEPTH + CONFIG_REMAPPR_MOUSE_EVENT_QUEUE_DEPTH)
+#else
 #define NODE_INPUT_DEPTH CONFIG_REMAPPR_KB_EVENT_QUEUE_DEPTH
+#endif
 #define NODE_INPUT_BATCH REMAPPR_BEHAVIOR_EVENT_QUEUE
 
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)

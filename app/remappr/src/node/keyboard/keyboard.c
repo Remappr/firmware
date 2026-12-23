@@ -65,6 +65,9 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #include "node_lighting.h"
 #endif
 #include "kb_internal.h"                  /* keymap[], DT geometry macros */
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+#include "mouse/mouse_config.h"
+#endif
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 #include "engine/node_engine.h"
 #endif
@@ -186,27 +189,32 @@ static enum remappr_slider_result kb_slider_bind(const struct remappr_slider_mov
 static void kb_engine_position(uint16_t pos, bool pressed, uint32_t time_us);
 
 /* §4a: one detent of cluster encoder @p at fires the keymap's encoder binding. An
- * image that decodes no encoder bindings has none to fire. */
-static void __maybe_unused kb_encoder(uint8_t at, int32_t dir)
+ * image that decodes no encoder bindings has none to fire. @return false when none
+ * took it. */
+static bool __maybe_unused kb_encoder(uint8_t at, int32_t dir)
 {
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
-	(void)node_engine_encoder(at, dir);
+	return node_engine_encoder(at, dir);
 #else
 	ARG_UNUSED(at);
 	ARG_UNUSED(dir);
+	return false;
 #endif
 }
 
 #if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
-/* One of THIS node's encoders. A keyboard has no wheel to fall back to. */
+/* One of THIS node's encoders. What no binding takes scrolls when the node has a
+ * pointer; a keyboard alone has no wheel to fall back to. */
 static bool kb_input_encoder(uint8_t index, int32_t dir)
 {
+	bool taken;
+
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	struct remappr_cluster_side_range own;
 
 	/* §5.3: our encoders sit at our side's range of the cluster space. */
 	kb_own_range(&own);
-	kb_encoder((uint8_t)(index + own.encoder_base), dir);
+	taken = kb_encoder((uint8_t)(index + own.encoder_base), dir);
 	/* Mode A: a follower ALSO forwards the raw detent upstream — the
 	 * coordinator fires the whole-cluster encoder table. Direction rides
 	 * the pressed bit (1 = CW), the only two senses a detent has; the
@@ -223,9 +231,9 @@ static bool kb_input_encoder(uint8_t index, int32_t dir)
 		(void)remappr_node_bus_submit_input(&eev);
 	}
 #else
-	kb_encoder(index, dir);
+	taken = kb_encoder(index, dir);
 #endif
-	return true;
+	return taken || !IS_ENABLED(CONFIG_REMAPPR_NODE_MOUSE);
 }
 #endif
 
@@ -251,7 +259,7 @@ void node_input_remote(const struct node_input_event *ev)
 		remappr_slider_remote((uint8_t)(ev->code - REMAPPR_KB_SLIDER_BASE),
 				      (uint8_t)ev->value, kb_slider_bind_engine);
 	} else if (ev->code >= REMAPPR_KB_CLUSTER_ENCODER_BASE) {
-		kb_encoder((uint8_t)(ev->code - REMAPPR_KB_CLUSTER_ENCODER_BASE), ev->value);
+		(void)kb_encoder((uint8_t)(ev->code - REMAPPR_KB_CLUSTER_ENCODER_BASE), ev->value);
 	} else {
 		kb_engine_position((uint16_t)(ev->code - REMAPPR_KB_CLUSTER_POS_BASE),
 				   ev->value != 0, ev->time_us);
@@ -260,8 +268,8 @@ void node_input_remote(const struct node_input_event *ev)
 }
 #endif
 
-/* One of THIS node's key edges, at its local position. The keyboard takes them all:
- * it has no native controls, and its keys have a place in the cluster keymap. */
+/* One of THIS node's edges, at its local position. The keyboard takes them all, a
+ * pointer's buttons too: they have a place in the cluster keymap. */
 static bool kb_input_edge(uint16_t pos, bool pressed, uint32_t time_us)
 {
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
@@ -283,6 +291,35 @@ static bool kb_input_edge(uint16_t pos, bool pressed, uint32_t time_us)
 	return true;
 }
 
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+void kb_native(uint16_t pos, bool pressed)
+{
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	struct remappr_cluster_side_range own;
+
+	/* A member's button is native on the member, which sends its report here. */
+	kb_own_range(&own);
+	if (pos < own.position_base) {
+		return;
+	}
+	pos -= own.position_base;
+#endif
+	node_input_native(pos, pressed);
+}
+#endif
+
+/* The engine's, when the keymap covers the position. */
+static void kb_keymap_position(uint16_t pos, bool pressed, uint32_t time_us)
+{
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+	if (!node_engine_owns(pos)) {
+		kb_native(pos, pressed); /* a keymap for the keys alone */
+		return;
+	}
+#endif
+	(void)node_engine_post(pos, pressed, time_us);
+}
+
 /* One key position edge at its engine (cluster keymap) position. Its direct action
  * (§F TBL_ACTION_BINDING) replaces what the keymap binds there (ruled 2026-12-22,
  * the button contract of engine/README.md); one this node cannot do leaves the
@@ -292,10 +329,10 @@ static void kb_engine_position(uint16_t pos, bool pressed, uint32_t time_us)
 {
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	if (!remappr_personality_adapter_key(pos, pressed)) {
-		(void)node_engine_post(pos, pressed, time_us);
+		kb_keymap_position(pos, pressed, time_us);
 	}
 #else
-	(void)node_engine_post(pos, pressed, time_us);
+	kb_keymap_position(pos, pressed, time_us);
 #endif
 #if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
 	/* Mirror the physical press to the app's live view. */
@@ -571,6 +608,9 @@ static int kb_boot_pipelines(const struct remappr_role_output *role)
 #endif
 #if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	ARG_UNUSED(role);
+#endif
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+	(void)mouse_config_init(); /* before engine_setup() applies a config to it */
 #endif
 	engine_setup();
 	return 0;

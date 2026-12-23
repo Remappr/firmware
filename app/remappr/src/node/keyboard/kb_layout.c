@@ -42,10 +42,10 @@ const struct keymap_entry keymap[KB_NUM_POSITIONS] = {
 	 * kb_input_position() can find them. */
 	DT_FOREACH_PROP_ELEM(KB_KEYMAP_NODE, extra_input_codes, KB_EXTRA_ENTRY)
 #endif
-	/* Extra-input nodes: off-matrix keys declared outside the keymap node,
-	 * after the keymap's positions in instance order. */
+	/* Extra-input nodes: off-matrix keys declared outside the keymap node, the
+	 * last positions in instance order. */
 #define KB_EXTRA_NODE_ENTRY(inst, _) \
-	[KB_DT_POSITIONS + inst] = { \
+	[KB_EXTRA_BASE + inst] = { \
 		.input_code = DT_PROP(DT_INST(inst, remappr_extra_input), input_code) },
 	LISTIFY(KB_NUM_EXTRA_NODES, KB_EXTRA_NODE_ENTRY, ())
 };
@@ -147,7 +147,7 @@ void layout_build(void)
 #endif
 #if KB_NUM_EXTRA_NODES > 0
 	for (size_t i = 0; i < ARRAY_SIZE(kb_extra_geom); i++) {
-		kb_geom[KB_DT_POSITIONS + i] = kb_extra_geom[i];
+		kb_geom[KB_EXTRA_BASE + i] = kb_extra_geom[i];
 	}
 #endif
 	/* Anything still without a size (an extra input with no rect, a headless
@@ -166,7 +166,8 @@ int kb_input_position(uint16_t code)
 		return (p < KB_NUM_MATRIX) ? (int)p : -1;
 	}
 	/* Off-matrix inputs (onboard button, bench) keep an INPUT_KEY_* code and
-	 * live after the matrix positions; find them by code. */
+	 * live after the matrix positions; find them by code. A pointer's buttons
+	 * have none here: it knows them itself. */
 	for (size_t i = KB_NUM_MATRIX; i < KB_NUM_POSITIONS; i++) {
 		if (keymap[i].input_code == code) {
 			return (int)i;

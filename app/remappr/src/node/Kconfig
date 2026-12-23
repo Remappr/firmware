@@ -13,9 +13,11 @@ config REMAPPR_NODE_KEYBOARD
 	# The keyboard is its behavior engine: keymap, layers, combos.
 	select REMAPPR_BEHAVIOR
 	select REMAPPR_BEHAVIOR_FOR_KEYBOARD
+	# With a pointer every position may have a direct action, as on a mouse.
+	select REMAPPR_PERSONALITY_ADAPTER if REMAPPR_NODE_MOUSE
 
 config REMAPPR_NODE_MOUSE
-	bool "Mouse"
+	bool "Pointer: a mouse, or a keyboard's trackball"
 
 config REMAPPR_NODE_JOYSTICK
 	bool "Joystick: gamepad or flight stick"

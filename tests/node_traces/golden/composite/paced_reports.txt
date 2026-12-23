@@ -1,0 +1,54 @@
+      0  leds 800000 800000 800000 800000
+      0  > set report rate 125
+     51  > motion 2 2
+     51  mouse 1 1 wheel 0 0, up to 10 ms
+     52  > motion 2 2
+     53  > motion 2 2
+     54  > motion 2 2
+     55  > motion 2 2
+     56  > motion 2 2
+     57  > motion 2 2
+     58  > motion 2 2
+     50~ mouse 7 7 wheel 0 0, up to 10 ms
+     59  > motion 2 2
+     60  > motion 2 2
+     61  > motion 2 2
+     61  > key 1 down
+     62  > motion 2 2
+     63  > motion 2 2
+     64  > motion 2 2
+     65  > motion 2 2
+     66  > motion 2 2
+     67  mouse buttons 01
+     60~ mouse 8 8 wheel 0 0, up to 10 ms
+     67  > motion 2 2
+     68  > motion 2 2
+     69  > motion 2 2
+     70  > motion 2 2
+     71  > motion 2 2
+     72  > motion 2 2
+     73  > motion 2 2
+     74  > motion 2 2
+     70~ mouse 8 8 wheel 0 0, up to 10 ms
+     75  > motion 2 2
+     76  > motion 2 2
+     77  > motion 2 2
+     78  > motion 2 2
+     79  > motion 2 2
+     80  > motion 2 2
+     81  > motion 2 2
+     81  > key 1 up
+     82  > motion 2 2
+     83  mouse buttons 00
+     80~ mouse 8 8 wheel 0 0, up to 10 ms
+     83  > motion 2 2
+     84  > motion 2 2
+     85  > motion 2 2
+     86  > motion 2 2
+     87  > motion 2 2
+     88  > motion 2 2
+     89  > motion 2 2
+     90  > motion 2 2
+     90~ mouse 8 8 wheel 0 0, up to 10 ms
+    111  > set report rate 8000
+   1162  end

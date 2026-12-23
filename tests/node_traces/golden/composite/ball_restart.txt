@@ -1,0 +1,96 @@
+== power-on 1 ==
+      0  # the built-in keymap: the ball's buttons are mouse buttons
+      0  > key 0 down
+      0  keys mods 00 : a
+     30  > key 0 up
+     30  keys mods 00
+     60  > key 17 down
+     60  mouse buttons 01
+     90  > key 17 up
+     90  mouse buttons 00
+    120  > key 20 down
+    120  mouse buttons 08
+    150  > key 20 up
+    150  mouse buttons 00
+    180  > motion 10 -4
+    180  mouse 10 -4 wheel 0 0, up to 10 ms
+    200  # a button held over a push lets go
+    200  > key 17 down
+    200  mouse buttons 01
+    220  > push a config
+   1020  keys mods 00
+   1020  keys mods 00
+   1020  mouse buttons 00
+   2000  > config answered 0
+   2000  > motion 10 -4
+   2000  mouse 5 -2 wheel 0 0, up to 10 ms
+   2020  > key 17 up
+   2040  > key 17 down
+   2040  mouse buttons 01
+   2070  > key 17 up
+   2070  mouse buttons 00
+   2100  > key 20 down
+   2100  keys mods 00 : 1
+   2130  > key 20 up
+   2130  keys mods 00
+   2160  # a resolution the sensor lacks, in either table, and no keymap
+   2160  > push a config
+   4000  > config answered 5
+   4000  > push a config
+   6000  > config answered 5
+   6000  > push a config
+   7000  > config answered 5
+   7000  > key 20 down
+   7000  keys mods 00 : 1
+   7030  > key 20 up
+   7030  keys mods 00
+   7060  > motion 10 -4
+   7060  mouse 5 -2 wheel 0 0, up to 10 ms
+   8080  end
+== power-on 2 ==
+      0  > key 0 down
+      0  keys mods 00 : a
+     30  > key 0 up
+     30  keys mods 00
+     60  > key 20 down
+     60  keys mods 00 : 1
+     90  > key 20 up
+     90  keys mods 00
+    120  > key 17 down
+    120  mouse buttons 01
+    150  > key 17 up
+    150  mouse buttons 00
+    180  > motion 10 -4
+    180  mouse 5 -2 wheel 0 0, up to 10 ms
+   1200  end
+== power-on 3 ==
+      0  personality 3
+      0  input 0000 class 0 position 0
+      0  input 0001 class 0 position 1
+      0  input 0002 class 0 position 2
+      0  input 0003 class 0 position 3
+      0  input 0004 class 0 position 4
+      0  input 0005 class 0 position 5
+      0  input 0006 class 0 position 6
+      0  input 0007 class 0 position 7
+      0  input 0008 class 0 position 8
+      0  input 0009 class 0 position 9
+      0  input 000a class 0 position 10
+      0  input 000b class 0 position 11
+      0  input 000c class 0 position 12
+      0  input 000d class 0 position 13
+      0  input 000e class 0 position 14
+      0  input 000f class 0 position 15
+      0  input 0010 class 0 position 16
+      0  input 0019 class 0 position 25
+      0  input 0100 class 1 position 17
+      0  input 0101 class 1 position 18
+      0  input 0102 class 1 position 20
+      0  input 0400 class 4 position -1
+      0  > motion 10 -4
+      0  mouse 10 -4 wheel 0 0, up to 10 ms
+     20  > key 17 down
+     20  mouse buttons 01
+     50  > key 17 up
+     50  mouse buttons 00
+   1080  end

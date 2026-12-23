@@ -65,6 +65,9 @@ void push(void (*config)(struct bb *b));
 void set_layer(uint8_t layer);
 void set_unicode(uint8_t mode);
 
+/* Set the report rate over the control interface. */
+void set_rate(uint16_t hz);
+
 /* Time passes. */
 void wait(uint32_t ms);
 
@@ -80,6 +83,12 @@ void slide(uint8_t percent);
 /* Motion from a device that is no encoder of the board. */
 void motion(int dx, int dy);
 
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+/* A cluster member's own mouse button and motion, as the node bus hands them over. */
+void member_button(uint8_t button, bool pressed);
+void member_motion(int8_t dx, int8_t dy);
+#endif
+
 /* The host stops, or starts again, taking reports. */
 void host_ready(bool ready);
 
@@ -88,6 +97,8 @@ void show_view(void);
 /* Also record the LEDs, from what they show now. A script on one config always
  * does. Without a lighting config they run an effect that never settles. */
 void show_leds(void);
+/* Record what the node says it is: its personality and its inputs. */
+void show_node(void);
 /* Record the switched rail's level. */
 void show_rail(void);
 /* From here, times are rounded up to @p ms: they hang on a poll's phase. */

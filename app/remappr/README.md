@@ -23,8 +23,9 @@ The keyboard, mouse and joystick are functions of one node runtime,
 `remappr_boot_run()` and runs the one loop. A function is an entry of a link-time
 list (`REMAPPR_NODE_FN_DEFINE`, `src/node/node.h`): its boot steps, where a key or
 an encoder detent goes, and its part of each loop pass. Each preset builds one
-function today (`CONFIG_REMAPPR_IMAGE_NODE` plus `CONFIG_REMAPPR_NODE_KEYBOARD`,
-`_MOUSE` or `_JOYSTICK`).
+function (`CONFIG_REMAPPR_IMAGE_NODE` plus `CONFIG_REMAPPR_NODE_KEYBOARD`, `_MOUSE`
+or `_JOYSTICK`); a build may add another. A node with no function, or with a set
+that does not work together yet, stops at configure time.
 
 A pass of the loop, in order: sleep until there is work, take the queued input,
 poll the sliders, run the engine, send the reports still owed, retry a cluster
@@ -39,6 +40,38 @@ functions, and is kept:
   joystick sends once a pass, when the queue is empty.
 - A keyboard re-sends its held keys as soon as the cluster uplink comes or goes; a
   mouse with its next report.
+
+### A keyboard with a trackball
+
+The keyboard preset plus the pointer function, on a board whose devicetree has the
+sensor and its buttons:
+
+```sh
+west build -p always -b nucleo_u5a5zj_q --sysbuild remappr-firmware/app/remappr -- \
+	-DFILE_SUFFIX=keyboard -Dremappr_CONFIG_REMAPPR_NODE_MOUSE=y \
+	-Dremappr_SHIELD=remappr_bench14 -DREMAPPR_FLASHMAP=nucleo_u5a5zj_q \
+	-Dremappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/trackball/nucleo_u5a5zj_q.overlay
+```
+
+It is one node, not two in one box:
+
+- **Identity.** Its personality, USB name, image class and radio type are the
+  keyboard's; its function bits show the pointer too.
+- **Positions.** One numbering: the matrix keys and the keymap's `extra-input-codes`,
+  then the eight buttons of a mouse (left, right, middle, back, forward, side, extra,
+  task, whichever the board has), then the `remappr,extra-input` nodes. The first
+  group keeps the numbers it has without a trackball, and so does a node with one
+  function. In `remappr,input-layout` a trackball button names its key with `press`.
+- **Buttons.** Each position runs its direct action, else what the keymap binds, else
+  its native control: a trackball button is its mouse button (through the config's
+  button map), a key has none.
+- **Config.** One stored config with a keymap, and with the pointer's `TBL_MOUSE`;
+  both are checked before it is taken. The MOUSE verbs work as on a mouse.
+- **Pointer.** The ball, the native buttons, mouse keys and a cluster's members go
+  into one report, at the set report rate. A button is up when its last holder lets go.
+  `TBL_MOUSE`'s acceleration curve applies to the ball by its speed and to mouse keys
+  by how long they are held.
+- **Encoders.** One no binding takes scrolls.
 
 ```sh
 west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=coproc \

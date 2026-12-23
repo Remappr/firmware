@@ -6,11 +6,15 @@ if(NOT CONFIG_REMAPPR_NODE_KEYBOARD AND NOT CONFIG_REMAPPR_NODE_MOUSE AND
 		"CONFIG_REMAPPR_NODE_MOUSE or CONFIG_REMAPPR_NODE_JOYSTICK (a preset does: "
 		"-DFILE_SUFFIX=keyboard, mouse or joystick).")
 endif()
-if((CONFIG_REMAPPR_NODE_JOYSTICK AND (CONFIG_REMAPPR_NODE_KEYBOARD OR CONFIG_REMAPPR_NODE_MOUSE)) OR
-   (CONFIG_REMAPPR_NODE_KEYBOARD AND CONFIG_REMAPPR_NODE_MOUSE))
-	message(FATAL_ERROR "This node has several functions, which do not work together yet: set "
-		"one of CONFIG_REMAPPR_NODE_KEYBOARD, CONFIG_REMAPPR_NODE_MOUSE and "
-		"CONFIG_REMAPPR_NODE_JOYSTICK.")
+if(CONFIG_REMAPPR_NODE_JOYSTICK AND (CONFIG_REMAPPR_NODE_KEYBOARD OR CONFIG_REMAPPR_NODE_MOUSE))
+	message(FATAL_ERROR "CONFIG_REMAPPR_NODE_JOYSTICK cannot share a node with another "
+		"function yet: its positions and its config are its own.")
+endif()
+if(CONFIG_REMAPPR_NODE_KEYBOARD AND CONFIG_REMAPPR_NODE_MOUSE AND
+   ((CONFIG_REMAPPR_HID AND NOT CONFIG_REMAPPR_HID_MOUSE) OR
+    (CONFIG_REMAPPR_HID_MOUSE AND NOT CONFIG_REMAPPR_HID)))
+	message(FATAL_ERROR "A keyboard with a pointer needs both USB interfaces, hid_kbd and "
+		"hid_mouse, in the devicetree (remappr/keyboard-hid.dtsi has them).")
 endif()
 
 # The node runtime's one main(), then the functions of this node.

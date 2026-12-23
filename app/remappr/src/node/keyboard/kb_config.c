@@ -151,12 +151,14 @@ BUILD_ASSERT(IS_ENABLED(CONFIG_REMAPPR_CONFIG_CONSUMERS),
 	     "a keyboard with a config store needs CONFIG_REMAPPR_CONFIG_CONSUMERS");
 BUILD_ASSERT(IS_ENABLED(CONFIG_REMAPPR_DEVICE_CONFIG),
 	     "a keyboard with a config store needs CONFIG_REMAPPR_DEVICE_CONFIG");
-#if defined(CONFIG_REMAPPR_HID_MOUSE)
+/* Points an acceleration curve may have: as many as the pointer function takes. */
+#define KB_ACCEL_POINTS 8
+#if defined(CONFIG_REMAPPR_HID_MOUSE) && !defined(CONFIG_REMAPPR_NODE_MOUSE)
 /* §15 TBL_MOUSE pointer settings. Decoded beside the keymap and read by the §F
  * pointer path, which had been ramping at built-in constants — the table was
  * decodable and app-writable but nothing ever consumed it. Held file-static: the
  * accel curve outlives the decode. */
-static struct remappr_mouse_accel_point cfg_mouse_accel[8];
+static struct remappr_mouse_accel_point cfg_mouse_accel[KB_ACCEL_POINTS];
 static struct remappr_mouse_config cfg_mouse;
 
 const struct remappr_mouse_config *kb_mouse_config(void)
@@ -188,7 +190,7 @@ static void kb_apply_mouse(const uint8_t *buf, size_t len)
 }
 
 REMAPPR_CONFIG_CONSUMER_DEFINE(kb_tbl_mouse, NULL, kb_apply_mouse);
-#endif /* CONFIG_REMAPPR_HID_MOUSE */
+#endif /* CONFIG_REMAPPR_HID_MOUSE && !CONFIG_REMAPPR_NODE_MOUSE */
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 /* (Re)apply TBL_RADIO on boot load and on every COMMIT (device-config plan,
@@ -987,7 +989,7 @@ static const struct remappr_config_shared_rules kb_shared_rules = {
 		  (IS_ENABLED(CONFIG_REMAPPR_PERSONALITY_ADAPTER) ? REMAPPR_SHARED_TBL_ACTIONS
 								   : 0U),
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
-	.accel_points = ARRAY_SIZE(cfg_mouse_accel),
+	.accel_points = KB_ACCEL_POINTS,
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	.action_cap = KB_CFG_ACTION_BINDINGS_CAP,
@@ -1254,7 +1256,7 @@ void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
 }
 #endif
 
-#if defined(CONFIG_REMAPPR_HID_MOUSE)
+#if defined(CONFIG_REMAPPR_HID_MOUSE) && !defined(CONFIG_REMAPPR_NODE_MOUSE)
 /* No config store on this board, so TBL_MOUSE can never arrive — but the §F
  * pointer path still asks for the settings every tick. Report "none", which it
  * reads as "keep the built-in ramp". */

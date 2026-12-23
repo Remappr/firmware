@@ -20,6 +20,7 @@
 
 #include "kb_internal.h"
 #include "engine/node_engine.h"
+#include "node_input.h" /* node_input_position() */
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR) && \
 	defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
@@ -193,12 +194,12 @@ static int input_key_geom(void *user, uint16_t pos, struct remappr_input_def *ou
 	return 0;
 }
 
-/* A declared input's `press` (an encoder's push) is the key reporting that
- * code: its engine position. */
+/* A declared input's `press` (an encoder's push, a pointer's button) is the key
+ * reporting that code: its engine position. */
 static int input_code_position(void *user, uint16_t code)
 {
 	ARG_UNUSED(user);
-	return kb_input_position(code);
+	return node_input_position(code);
 }
 
 static struct remappr_input_table kb_inputs = {
@@ -207,6 +208,32 @@ static struct remappr_input_table kb_inputs = {
 	.key_geom = input_key_geom,
 	.code_position = input_code_position,
 };
+
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+/* The table without the pointer buttons' positions: the board declares those it has
+ * as buttons, which name the same positions. */
+static uint8_t inputs_form(void *user)
+{
+	return remappr_input_table_ops.form(user);
+}
+
+static uint16_t inputs_count(void *user)
+{
+	return remappr_input_table_ops.count(user) - KB_POINTER_BUTTONS;
+}
+
+static int inputs_get(void *user, uint16_t idx, struct remappr_input_entry *out)
+{
+	return remappr_input_table_ops.get(
+		user, (idx < KB_DT_POSITIONS) ? idx : idx + KB_POINTER_BUTTONS, out);
+}
+
+static const struct remappr_input_layout_ops kb_declared_ops = {
+	.form = inputs_form,
+	.count = inputs_count,
+	.get = inputs_get,
+};
+#endif
 #endif
 
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
@@ -388,8 +415,15 @@ static void kb_control_wire(struct remappr_control *c)
 	node_engine_control_wire(c); /* the layers; its own keymap verbs replace the rest */
 	remappr_control_set_keymap_ops(c, &control_keymap_ops, NULL);
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
-	(void)remappr_input_layout_dt(&kb_inputs); /* extra inputs, if declared */
+	/* Extra inputs, if declared. */
+	const bool declared __maybe_unused = remappr_input_layout_dt(&kb_inputs);
+
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+	remappr_control_set_input_ops(c, declared ? &kb_declared_ops : &remappr_input_table_ops,
+				      &kb_inputs);
+#else
 	remappr_control_set_input_ops(c, &remappr_input_table_ops, &kb_inputs);
+#endif
 #endif
 	remappr_control_set_unicode_ops(c, &control_unicode_ops, node_engine_get());
 #if !defined(CONFIG_REMAPPR_RADIO_LINK_SVC)

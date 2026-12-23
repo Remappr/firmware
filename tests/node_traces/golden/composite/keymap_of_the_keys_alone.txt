@@ -1,0 +1,24 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 0 down
+      0  keys mods 00 : a
+     30  > key 0 up
+     30  keys mods 00
+     60  > key 17 down
+     60  mouse buttons 01
+     90  > key 17 up
+     90  mouse buttons 00
+    120  > key 20 down
+    120  mouse buttons 10
+    150  > key 20 up
+    150  mouse buttons 00
+    180  > key 1 down
+    180  > motion 10 -4
+    180  mouse 5 -2 wheel 0 0, up to 10 ms
+    180  mouse buttons 01
+    185  > motion 10 -4
+    180~ mouse 5 -2 wheel 0 0, up to 10 ms
+    190  > motion 10 -4
+    190~ mouse 5 -2 wheel 0 0, up to 10 ms
+    195  > key 1 up
+    195  mouse buttons 00
+   1215  end
