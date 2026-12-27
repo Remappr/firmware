@@ -481,4 +481,22 @@ ZTEST(cluster_mouse, test_axis_is_dropped)
 	zassert_equal(k_msgq_num_used_get(&node_input_msgq), 0U);
 }
 
+/* A re-plugged mouse has a new short-id each time: more of them than there are button
+ * slots, and never one held for good. */
+ZTEST(cluster_mouse, test_replug_frees_the_button_slot)
+{
+	send_remote(KBD_SRC, REMAPPR_INPUT_POINTER, (REMAPPR_MOUSE_KEY << 8) | 2U, true);
+	for (uint8_t id = 20U; id < 60U; id++) {
+		send_remote(id, REMAPPR_INPUT_POINTER, (REMAPPR_MOUSE_KEY << 8) | 0U, true);
+		coord_pass();
+		zassert_equal(host.buttons, BIT(0) | BIT(2));
+		send_remote(id, REMAPPR_INPUT_POINTER, (REMAPPR_MOUSE_KEY << 8) | 0U, false);
+		coord_pass();
+		zassert_equal(host.buttons, BIT(2));
+	}
+	send_remote(KBD_SRC, REMAPPR_INPUT_POINTER, (REMAPPR_MOUSE_KEY << 8) | 2U, false);
+	coord_pass();
+	zassert_equal(host.buttons, 0U);
+}
+
 ZTEST_SUITE(cluster_mouse, NULL, suite_setup, before, NULL, NULL);

@@ -1,0 +1,19 @@
+== power-on 1 ==
+      0  > member 0 key 04 down
+      0  > member 0 key e1 down
+      0  keys mods 00 : a
+      0  keys mods 02 : a
+   1030  end
+== power-on 2 ==
+      0  > member 0 is plugged in
+   1000  > member 0 says it holds 2 keys
+   1000  keys mods 00 : a
+   1000  keys mods 02 : a
+   1030  # a lost release and a lost press
+   1030  > member 0 says it holds 2 keys
+   1030  keys mods 02 : a c
+   1030  keys mods 02 : c
+   1060  > member 0 says it holds 0 keys
+   1060  keys mods 02
+   1060  keys mods 00
+   2090  end

@@ -13,6 +13,7 @@ glue and config load). Only the drivers at its edge are stand-ins:
 | input events of the matrix, the encoder push, two encoders and an unknown pointing device | keyboard, media, system control and mouse reports, at the USB interface |
 | the voltage on the slider's ADC | the BLE host choice |
 | control frames: config push, base layer, unicode mode | the pixels of the LED strip, the haptic motor, the switched power rail |
+| a cluster's members on the node bus: keys, usages, pointer, leaving | (merged into the same reports) |
 | power-on, with flash and settings kept | a reset, the rollover mode, the app's live key view |
 
 ## Run
@@ -50,6 +51,11 @@ can notice.
 
 - `remappr.node_traces.gamepad` adds a stick, a d-pad and two gamepad buttons to that
   (`gamepad.overlay`, `src/test_gamepad.c`, `golden/gamepad/`).
+
+- `remappr.node_traces.cluster` is the keyboard as the coordinator of two members
+  (`cluster.overlay`, `src/test_cluster.c`, `golden/cluster/`). The node bus is the
+  real one; `src/member.c` plays the members in the frames a follower sends. The
+  composite and the gamepad keyboard have the same bus.
 
 ## Times
 

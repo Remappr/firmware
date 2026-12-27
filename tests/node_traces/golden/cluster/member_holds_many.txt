@@ -1,0 +1,58 @@
+      0  > member 0 key 04 down
+      0  keys mods 00 : a
+      1  > member 0 key 05 down
+      1  keys mods 00 : a b
+      2  > member 0 key 06 down
+      2  keys mods 00 : a b c
+      3  > member 0 key 07 down
+      3  keys mods 00 : a b c d
+      4  > member 0 key 08 down
+      4  keys mods 00 : a b c d e
+      5  > member 0 key 09 down
+      5  keys mods 00 : a b c d e f
+      6  > member 0 key 0a down
+      6  keys mods 00 : a b c d e f g
+      7  > member 0 key 0b down
+      7  keys mods 00 : a b c d e f g h
+      8  > member 0 key 0c down
+      8  keys mods 00 : a b c d e f g h i
+      9  > member 0 key 0d down
+      9  keys mods 00 : a b c d e f g h i j
+     10  > member 0 key 0e down
+     10  keys mods 00 : a b c d e f g h i j k
+     11  > member 0 key 0f down
+     11  keys mods 00 : a b c d e f g h i j k l
+     12  > member 0 key 10 down
+     12  keys mods 00 : a b c d e f g h i j k l m
+     13  > member 0 key 11 down
+     13  keys mods 00 : a b c d e f g h i j k l m n
+     14  > member 0 key 12 down
+     14  keys mods 00 : a b c d e f g h i j k l m n o
+     15  > member 0 key 13 down
+     15  keys mods 00 : a b c d e f g h i j k l m n o p
+     16  > member 0 key 14 down
+     17  > member 0 key 15 down
+     18  > member 0 key 16 down
+     19  > member 0 key 17 down
+     20  > member 0 is unplugged
+     20  keys mods 00 : b c d e f g h i j k l m n o p
+     20  keys mods 00 : c d e f g h i j k l m n o p
+     20  keys mods 00 : d e f g h i j k l m n o p
+     20  keys mods 00 : e f g h i j k l m n o p
+     20  keys mods 00 : f g h i j k l m n o p
+     20  keys mods 00 : g h i j k l m n o p
+     20  keys mods 00 : h i j k l m n o p
+     20  keys mods 00 : i j k l m n o p
+     20  keys mods 00 : j k l m n o p
+     20  keys mods 00 : k l m n o p
+     20  keys mods 00 : l m n o p
+     20  keys mods 00 : m n o p
+     20  keys mods 00 : n o p
+     20  keys mods 00 : o p
+     20  keys mods 00 : p
+     20  keys mods 00
+    220  > key 0 down
+    220  keys mods 00 : a
+    250  > key 0 up
+    250  keys mods 00
+   1280  end

@@ -1,0 +1,19 @@
+      0  > member button 0 down
+      0  > member button 1 down
+      0  > key 18 down
+      0  mouse buttons 02
+      0  mouse buttons 03
+     20  > another coordinator takes over
+     20  mouse buttons 02
+   1000  > motion 10 -4
+   1000  mouse 10 -4 wheel 0 0, up to 10 ms
+   1020  > key 18 up
+   1020  mouse buttons 00
+   1040  > another coordinator is gone
+   2000  > member button 0 down
+   2000  > member motion 3 3
+   2000  mouse buttons 01
+   2000  mouse 3 3 wheel 0 0, up to 10 ms
+   2020  > member button 0 up
+   2020  mouse buttons 00
+   3040  end

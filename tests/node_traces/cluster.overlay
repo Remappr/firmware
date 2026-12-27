@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception */
+/* Two cluster ports; the scripts play the members at their far ends (member.c). */
+/ {
+	member_uart0: member-uart-0 {
+		compatible = "zephyr,uart-emul";
+		current-speed = <0>;
+		rx-fifo-size = <1024>;
+		tx-fifo-size = <2048>;
+	};
+
+	member_uart1: member-uart-1 {
+		compatible = "zephyr,uart-emul";
+		current-speed = <0>;
+		rx-fifo-size = <1024>;
+		tx-fifo-size = <2048>;
+	};
+
+	member-port-0 {
+		compatible = "remappr,cluster-port";
+		transport = "uart";
+		bus = <&member_uart0>;
+		direction = "downstream";
+		label = "member0";
+	};
+
+	member-port-1 {
+		compatible = "remappr,cluster-port";
+		transport = "uart";
+		bus = <&member_uart1>;
+		direction = "downstream";
+		label = "member1";
+	};
+};

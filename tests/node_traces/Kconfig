@@ -13,6 +13,13 @@ config PWM_TEST
 config REMAPPR_NODE_ENGINE
 	default y
 
+# So are what a cluster member forwards, and a member's pointer.
+config REMAPPR_CLUSTER_FWD_KBD
+	default y
+
+config REMAPPR_CLUSTER_MOTION
+	default y if REMAPPR_NODE_BUS
+
 rsource "../../app/remappr/src/node/Kconfig"
 
 source "Kconfig.zephyr"

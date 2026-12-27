@@ -208,7 +208,7 @@ TRACE(direct_action_first, cfg_direct)
 /* A cluster member's mouse shares the report too, and a config does not end its hold. */
 static void ball_and_member(void)
 {
-	boot();
+	boot_with_members(1);
 	push(cfg_ball);
 	member_button(0, true);
 	wait(20);
@@ -235,6 +235,29 @@ static void ball_and_member(void)
 }
 
 TRACE_PARTS(ball_with_a_member, ball_and_member)
+
+/* The coordinator loses its role: the member's buttons go up, the node's own stay. */
+static void ball_loses_the_role(void)
+{
+	boot_with_members(1);
+	member_button(0, true);
+	member_button(1, true);
+	down(RIGHT);
+	wait(20);
+	rival_coordinator(true);
+	motion(10, -4);
+	wait(20);
+	up(RIGHT);
+	wait(20);
+	rival_coordinator(false);
+	member_button(0, true);
+	member_motion(3, 3);
+	wait(20);
+	member_button(0, false);
+	wait(20);
+}
+
+TRACE_PARTS(ball_and_role_changes, ball_loses_the_role)
 
 /* Reports go out at the set rate, whoever moves the pointer. */
 TRACE(paced_reports, cfg_ball)

@@ -21,6 +21,7 @@
 #include <zephyr/sys/reboot.h>
 
 #include <dt-bindings/remappr/layout.h>
+#include <remappr/behavior_table.h> /* REMAPPR_MOUSE_KEY */
 #include <remappr/ble.h>
 #include <remappr/control.h>
 #include <remappr/control_usb.h>
@@ -36,11 +37,9 @@
 #include <remappr/usbd.h>
 
 #include "host.h"
-#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
-#include "kb_internal.h"
-#endif
 #include "node_run.h"
 #include "trace.h"
+#include "trace_internal.h"
 
 /* ---- the recording --------------------------------------------------------- */
 
@@ -111,7 +110,7 @@ static void run_flush(void)
 	}
 }
 
-static void rec(const char *fmt, ...)
+void trace_rec(const char *fmt, ...)
 {
 	char text[200];
 	va_list ap;
@@ -179,14 +178,14 @@ int remappr_hid_submit(void)
 			n += snprintf(&keys[n], sizeof(keys) - n, " x%02x", u);
 		}
 	}
-	rec("keys mods %02x%s%s", kbd.modifiers, (keys[0] != '\0') ? " :" : "", keys);
+	trace_rec("keys mods %02x%s%s", kbd.modifiers, (keys[0] != '\0') ? " :" : "", keys);
 	return 0;
 }
 
 void remappr_hid_set_nkro(bool enabled)
 {
 	nkro = enabled;
-	rec("nkro %d", enabled);
+	trace_rec("nkro %d", enabled);
 }
 
 bool remappr_hid_nkro_enabled(void)
@@ -196,13 +195,13 @@ bool remappr_hid_nkro_enabled(void)
 
 int remappr_hid_consumer(uint16_t usage)
 {
-	rec("media %03x", usage);
+	trace_rec("media %03x", usage);
 	return 0;
 }
 
 int remappr_hid_sysctrl(uint16_t usage)
 {
-	rec("system control %02x", usage);
+	trace_rec("system control %02x", usage);
 	return 0;
 }
 
@@ -220,7 +219,7 @@ int remappr_hid_mouse_submit(const struct remappr_radio_mouse *m)
 	}
 	if (m->buttons != buttons) {
 		buttons = m->buttons;
-		rec("mouse buttons %02x", buttons);
+		trace_rec("mouse buttons %02x", buttons);
 		if (m->dx == 0 && m->dy == 0 && m->wheel == 0 && m->hwheel == 0) {
 			return 0;
 		}
@@ -249,7 +248,7 @@ int remappr_hid_gamepad_submit(const uint8_t r[REMAPPR_JOY_REPORT_LEN])
 	if (!usb_ready) {
 		return -EAGAIN;
 	}
-	rec("gamepad buttons %x hat %u axes %d %d %d", sys_get_le32(r), r[4],
+	trace_rec("gamepad buttons %x hat %u axes %d %d %d", sys_get_le32(r), r[4],
 	    (int16_t)sys_get_le16(&r[5]), (int16_t)sys_get_le16(&r[7]),
 	    (int16_t)sys_get_le16(&r[9]));
 	return 0;
@@ -259,7 +258,7 @@ void stick(uint8_t x, uint8_t y)
 {
 	const struct device *const adc = DEVICE_DT_GET(DT_NODELABEL(adc_stick));
 
-	rec("> stick at %u %% %u %%", x, y);
+	trace_rec("> stick at %u %% %u %%", x, y);
 	(void)adc_emul_const_value_set(adc, 0, 33U * x);
 	(void)adc_emul_const_value_set(adc, 1, 33U * y);
 }
@@ -289,7 +288,7 @@ int remappr_control_usb_send_event(uint8_t event_id, const uint8_t *payload, siz
 
 	if (view && event_id == REMAPPR_CONTROL_USB_EVT_INPUT && len >= REMAPPR_INPUT_EVENT_LEN &&
 	    remappr_input_event_decode(payload, &ev) == REMAPPR_NP_OK) {
-		rec("view kind %u input %u %s", ev.kind, ev.input_id, ev.pressed ? "down" : "up");
+		trace_rec("view kind %u input %u %s", ev.kind, ev.input_id, ev.pressed ? "down" : "up");
 	}
 	return 0;
 }
@@ -297,7 +296,7 @@ int remappr_control_usb_send_event(uint8_t event_id, const uint8_t *payload, siz
 int remappr_control_usb_send_frame(const uint8_t *frame, size_t len)
 {
 	ARG_UNUSED(frame);
-	rec("control event, %u bytes", (unsigned int)len);
+	trace_rec("control event, %u bytes", (unsigned int)len);
 	return 0;
 }
 
@@ -347,25 +346,25 @@ void remappr_ble_apply_action(void *user, uint32_t action)
 
 int remappr_ble_select_profile(uint8_t idx)
 {
-	rec("ble host %u", idx);
+	trace_rec("ble host %u", idx);
 	return 0;
 }
 
 int remappr_ble_next_profile(void)
 {
-	rec("ble next host");
+	trace_rec("ble next host");
 	return 0;
 }
 
 int remappr_ble_prev_profile(void)
 {
-	rec("ble previous host");
+	trace_rec("ble previous host");
 	return 0;
 }
 
 int remappr_ble_clear_profile(uint8_t idx)
 {
-	rec("ble clear host %u", idx);
+	trace_rec("ble clear host %u", idx);
 	return 0;
 }
 
@@ -388,7 +387,7 @@ static void leds_rec(void)
 		(void)snprintf(&text[i * 7U], 8, " %02x%02x%02x", shown[i].r, shown[i].g,
 			       shown[i].b);
 	}
-	rec("leds%s", text);
+	trace_rec("leds%s", text);
 }
 
 static int strip_update(const struct device *dev, struct led_rgb *px, size_t n)
@@ -431,7 +430,7 @@ static int motor_set(const struct device *dev, uint32_t channel, uint32_t period
 	ARG_UNUSED(flags);
 	if ((pulse != 0U) != on) {
 		on = !on;
-		rec("motor %s", on ? "on" : "off");
+		trace_rec("motor %s", on ? "on" : "off");
 	}
 	return 0;
 }
@@ -458,7 +457,7 @@ DEVICE_DT_DEFINE(DT_NODELABEL(test_pwm), NULL, NULL, NULL, NULL, POST_KERNEL,
 void sys_arch_reboot(int type)
 {
 	ARG_UNUSED(type);
-	rec("reboot");
+	trace_rec("reboot");
 	posix_exit(0);
 }
 
@@ -483,15 +482,14 @@ void wait(uint32_t ms)
 	k_sleep(K_TIMEOUT_ABS_US(clock_ms * 1000 + phase * 50U));
 }
 
-/* On to a whole second, so every run meets the node's polls at one phase. */
-static void settle(void)
+void trace_settle(void)
 {
 	until(DIV_ROUND_UP(k_uptime_get() + 500, 1000) * 1000);
 }
 
 static void start(void)
 {
-	settle();
+	trace_settle();
 	origin = clock_ms;
 	started = true;
 }
@@ -527,15 +525,15 @@ void push(void (*config)(struct bb *b))
 {
 	uint8_t status;
 
-	rec("> push a config");
+	trace_rec("> push a config");
 	push_quiet(config, &status);
-	settle();
-	rec("> config answered %u", status);
+	trace_settle();
+	trace_rec("> config answered %u", status);
 }
 
 static void ask(const char *what, uint8_t cmd, uint8_t arg)
 {
-	rec("> set %s %u", what, arg);
+	trace_rec("> set %s %u", what, arg);
 	(void)node_control(cmd, &arg, 1U);
 	until(k_uptime_get() + 1);
 }
@@ -554,7 +552,7 @@ void set_rate(uint16_t hz)
 {
 	uint8_t arg[2];
 
-	rec("> set report rate %u", hz);
+	trace_rec("> set report rate %u", hz);
 	sys_put_le16(hz, arg);
 	(void)node_control(REMAPPR_CMD_SET_REPORT_RATE, arg, sizeof(arg));
 	until(k_uptime_get() + 1);
@@ -579,7 +577,7 @@ void show_node(void)
 {
 	const uint8_t *d = ask_node(REMAPPR_NS_COMMON, REMAPPR_CMD_GET_PERSONALITY_MAP);
 
-	rec("personality %u", d[1]); /* its functions follow the stubbed interfaces */
+	trace_rec("personality %u", d[1]); /* its functions follow the stubbed interfaces */
 
 	d = ask_node(REMAPPR_NS_INPUT, REMAPPR_INPUT_GET_INPUT_LAYOUT);
 	zassert_equal(sys_get_le16(&d[2]), d[6], "more than one page");
@@ -587,7 +585,7 @@ void show_node(void)
 		const uint8_t *e = &d[REMAPPR_INPUT_LAYOUT_HDR_LEN +
 				      i * REMAPPR_INPUT_LAYOUT_ENTRY_LEN];
 
-		rec("input %04x class %u position %d", sys_get_le16(&e[2]), e[0],
+		trace_rec("input %04x class %u position %d", sys_get_le16(&e[2]), e[0],
 		    (int16_t)sys_get_le16(&e[4]));
 	}
 }
@@ -609,7 +607,7 @@ static void key(uint16_t pos, bool pressed)
 {
 	const uint16_t code = (pos >= 16U) ? off_matrix[pos - 16U] : REMAPPR_KB_POS_BASE + pos;
 
-	rec("> key %u %s", pos, pressed ? "down" : "up");
+	trace_rec("> key %u %s", pos, pressed ? "down" : "up");
 	(void)input_report_key(NULL, code, pressed ? 1 : 0, true, K_FOREVER);
 }
 
@@ -636,46 +634,89 @@ void turn(unsigned int encoder, int steps)
 	const struct device *const enc[] = {DEVICE_DT_GET(DT_NODELABEL(enc_a)),
 					    DEVICE_DT_GET(DT_NODELABEL(enc_b))};
 
-	rec("> encoder %u turns %d", encoder, steps);
+	trace_rec("> encoder %u turns %d", encoder, steps);
 	(void)input_report_rel(enc[encoder], INPUT_REL_WHEEL, steps, true, K_FOREVER);
 }
 
 void slide(uint8_t percent)
 {
-	rec("> slider at %u %%", percent);
+	trace_rec("> slider at %u %%", percent);
 	(void)adc_emul_const_value_set(DEVICE_DT_GET(DT_NODELABEL(adc_slider)), 0, 33U * percent);
 }
 
 void motion(int dx, int dy)
 {
-	rec("> motion %d %d", dx, dy);
+	trace_rec("> motion %d %d", dx, dy);
 	(void)input_report_rel(NULL, INPUT_REL_X, dx, false, K_FOREVER);
 	(void)input_report_rel(NULL, INPUT_REL_Y, dy, true, K_FOREVER);
 }
 
-#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
-/* The coordinator's end of the bus (kb_node_bus.c), without a bus. */
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+void member_key(unsigned int member, uint8_t usage, bool pressed)
+{
+	trace_rec("> member %u key %02x %s", member, usage, pressed ? "down" : "up");
+	member_sends(member, REMAPPR_INPUT_KEY, usage, pressed);
+}
+
+void member_media(unsigned int member, uint16_t usage)
+{
+	trace_rec("> member %u media %03x", member, usage);
+	member_sends(member, REMAPPR_INPUT_CONSUMER, usage, usage != 0U);
+}
+
+void member_system(unsigned int member, uint16_t usage)
+{
+	trace_rec("> member %u system control %02x", member, usage);
+	member_sends(member, REMAPPR_INPUT_SYSCTRL, usage, usage != 0U);
+}
+
+void member_pointer(unsigned int member, uint8_t op, uint8_t code, bool pressed)
+{
+	trace_rec("> member %u pointer op %u code %u %s", member, op, code,
+		  pressed ? "down" : "up");
+	member_sends(member, REMAPPR_INPUT_POINTER, (uint16_t)((op << 8) | code), pressed);
+}
+
 void member_button(uint8_t button, bool pressed)
 {
-	rec("> member button %u %s", button, pressed ? "down" : "up");
-	kb_pointer_remote_edge(5U, REMAPPR_MOUSE_KEY, button, pressed);
+	trace_rec("> member button %u %s", button, pressed ? "down" : "up");
+	member_sends(0U, REMAPPR_INPUT_POINTER, (uint16_t)((REMAPPR_MOUSE_KEY << 8) | button),
+		     pressed);
+}
+
+static void member_pair(uint8_t kind, int32_t hi, int32_t lo)
+{
+	struct remappr_input_event ev;
+
+	zassert_ok(remappr_input_pair_pack(kind, &hi, &lo, &ev));
+	member_sends(0U, kind, ev.input_id, false);
 }
 
 void member_motion(int8_t dx, int8_t dy)
 {
-	struct remappr_input_event ev;
-	int32_t x = dx;
-	int32_t y = dy;
+	trace_rec("> member motion %d %d", dx, dy);
+	member_pair(REMAPPR_INPUT_MOTION, dx, dy);
+}
 
-	zassert_ok(remappr_input_pair_pack(REMAPPR_INPUT_MOTION, &x, &y, &ev));
-	rec("> member motion %d %d", dx, dy);
-	kb_pointer_remote_motion(&ev);
+void member_scroll(int8_t wheel, int8_t hwheel)
+{
+	trace_rec("> member scroll %d %d", wheel, hwheel);
+	member_pair(REMAPPR_INPUT_SCROLL, wheel, hwheel);
+}
+
+void boot_with_members(unsigned int count)
+{
+	node_boot_for(GOOD_MS);
+	for (unsigned int i = 0U; i < count; i++) {
+		member_join_quietly(i);
+	}
+	start();
 }
 #endif
 
 void host_ready(bool ready)
 {
-	rec("> host %s", ready ? "back" : "gone");
+	trace_rec("> host %s", ready ? "back" : "gone");
 	usb_ready = ready;
 }
 
@@ -694,18 +735,18 @@ void show_rail(void)
 {
 	const struct gpio_dt_spec rail = GPIO_DT_SPEC_GET(DT_NODELABEL(ext_power), gpios);
 
-	rec("rail %d", gpio_emul_output_get(rail.port, rail.pin));
+	trace_rec("rail %d", gpio_emul_output_get(rail.port, rail.pin));
 }
 
 void coarse_time(uint32_t ms, const char *why)
 {
-	rec("# times from here round up to %u ms: %s", ms, why);
+	trace_rec("# times from here round up to %u ms: %s", ms, why);
 	grain = ms;
 }
 
 void note(const char *text)
 {
-	rec("# %s", text);
+	trace_rec("# %s", text);
 }
 
 /* ---- one power-on, in its own process -------------------------------------- */
@@ -735,7 +776,7 @@ static void power_on(const struct trace *t, int part)
 	}
 	t->parts[part]();
 	wait(1000); /* what is still due */
-	rec("end");
+	trace_rec("end");
 	posix_exit(0);
 }
 

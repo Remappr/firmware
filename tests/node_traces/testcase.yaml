@@ -17,14 +17,21 @@ tests:
   # A keyboard with a trackball in one image: its own scripts (test_composite.c).
   remappr.node_traces.composite:
     tags: mouse composite
-    extra_dtc_overlay_files: [app.overlay, composite.overlay]
+    extra_dtc_overlay_files: [app.overlay, composite.overlay, cluster.overlay]
+    extra_conf_files: [prj.conf, cluster.conf]
     extra_configs:
       - CONFIG_REMAPPR_NODE_MOUSE=y
   # And with gamepad controls: all three functions (test_gamepad.c).
   remappr.node_traces.gamepad:
     tags: mouse joystick composite
-    extra_dtc_overlay_files: [app.overlay, composite.overlay, gamepad.overlay]
+    extra_dtc_overlay_files: [app.overlay, composite.overlay, gamepad.overlay, cluster.overlay]
+    extra_conf_files: [prj.conf, cluster.conf]
     extra_configs:
       - CONFIG_REMAPPR_NODE_MOUSE=y
       - CONFIG_REMAPPR_NODE_JOYSTICK=y
       - CONFIG_REMAPPR_JOYSTICK=y
+  # A keyboard that coordinates two members over the real node bus (test_cluster.c).
+  remappr.node_traces.cluster:
+    tags: cluster
+    extra_dtc_overlay_files: [app.overlay, cluster.overlay]
+    extra_conf_files: [prj.conf, cluster.conf]

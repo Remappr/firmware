@@ -1,0 +1,57 @@
+      0  # each types alone
+      0  > member 0 key 04 down
+      0  keys mods 00 : a
+     30  > member 0 key 04 up
+     30  keys mods 00
+     60  > member 1 key 05 down
+     60  keys mods 00 : b
+     90  > member 1 key 05 up
+     90  keys mods 00
+    120  > key 0 down
+    120  keys mods 00 : a
+    150  > key 0 up
+    150  keys mods 00
+    180  # all three hold one key
+    180  > member 0 key 04 down
+    180  keys mods 00 : a
+    190  > key 0 down
+    190  keys mods 00 : a
+    200  > member 1 key 04 down
+    200  keys mods 00 : a
+    210  > member 0 key 04 up
+    210  keys mods 00 : a
+    220  > key 0 up
+    220  keys mods 00 : a
+    230  > member 1 key 04 up
+    230  keys mods 00
+    240  # a member's modifier on another's key, and on the node's
+    240  > member 0 key e1 down
+    240  keys mods 02
+    250  > member 1 key e1 down
+    250  keys mods 02
+    260  > member 1 key 05 down
+    260  keys mods 02 : b
+    270  > key 0 down
+    270  keys mods 02 : a b
+    280  > key 0 up
+    280  keys mods 02 : b
+    290  > member 0 key e1 up
+    290  keys mods 02 : b
+    300  > member 1 key 05 up
+    300  keys mods 02
+    310  > member 1 key e1 up
+    310  keys mods 00
+    320  # the last media or system key pressed is the one the host has
+    320  > member 0 media 0e9
+    320  media 0e9
+    330  > member 1 media 0ea
+    330  media 0ea
+    340  > member 0 media 000
+    350  > member 1 media 000
+    350  media 000
+    360  > member 0 system control 82
+    360  system control 82
+    370  > member 1 system control 00
+    380  > member 0 system control 00
+    380  system control 00
+   1390  end

@@ -280,4 +280,42 @@ ZTEST(kb_coordinator, test_replug_frees_the_key_slot)
 	zassert_equal(host_kbd.modifiers, 0U);
 }
 
+/* The same for the usages: each comes from a member the coordinator has not seen. */
+ZTEST(kb_coordinator, test_replug_frees_the_channel)
+{
+	for (uint8_t id = NODE_A; id < NODE_A + 20U; id++) {
+		kb_coordinator_apply_remote_consumer(id, VOL_UP);
+		kb_coordinator_apply_remote_sysctrl(id, SLEEP);
+		zassert_equal(host_consumer, VOL_UP);
+		zassert_equal(host_sysctrl, SLEEP);
+		kb_coordinator_apply_remote_consumer(id, 0U);
+		kb_coordinator_apply_remote_sysctrl(id, 0U);
+		zassert_equal(host_consumer, 0U);
+		zassert_equal(host_sysctrl, 0U);
+	}
+}
+
+/* A role change forgets every member's keys, and none of the node's own. */
+ZTEST(kb_coordinator, test_reset_forgets_member_keys)
+{
+	struct remappr_kbd_state own = {.modifiers = BIT(1)};
+
+	remappr_kbd_set_key(&own, KEY_A + 1U, true);
+	engine_report(NULL, &own);
+	kb_coordinator_apply_remote(NODE_A, KEY_A, true);
+	kb_coordinator_apply_remote(NODE_B, KEY_LCTRL, true);
+	zassert_equal(host_kbd.modifiers, BIT(0) | BIT(1));
+
+	kb_coordinator_reset_remote();
+	engine_report(NULL, &own); /* the next report, whatever sends it */
+	zassert_mem_equal(&host_kbd, &own, sizeof(own));
+
+	/* Their late releases find nothing. */
+	kb_coordinator_apply_remote(NODE_A, KEY_A, false);
+	kb_coordinator_apply_remote(NODE_B, KEY_LCTRL, false);
+	zassert_mem_equal(&host_kbd, &own, sizeof(own));
+
+	engine_report(NULL, &(struct remappr_kbd_state){0});
+}
+
 ZTEST_SUITE(kb_coordinator, NULL, NULL, reset_state, NULL, NULL);
