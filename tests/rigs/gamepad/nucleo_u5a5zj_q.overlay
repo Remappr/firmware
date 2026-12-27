@@ -1,0 +1,153 @@
+/*
+ * Gamepad controls for the keyboard with a trackball of ../trackball on the Nucleo U5A5
+ * (add this overlay after that one): a stick, a d-pad and four buttons, all to GND.
+ *
+ *   PC0 (A5), PB0 (A3)          stick X and Y wipers (pot ends to VDD and GND)
+ *   PE3, PE4                    A, B
+ *   PE5, PE6                    stick click, start
+ *   PE7, PE10, PE0, PB11        d-pad up, down, left, right
+ *
+ * No pin is used by the matrix, the LED strip or the trackball, and no two buttons
+ * share an EXTI line.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <dt-bindings/remappr/input_layout.h>
+#include <remappr/gamepad-hid.dtsi>
+
+/ {
+	pad_buttons: pad_buttons {
+		compatible = "gpio-keys";
+
+		pad_a: pad_a {
+			gpios = <&gpioe 3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_BTN_SOUTH>;
+		};
+
+		pad_b: pad_b {
+			gpios = <&gpioe 4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_BTN_EAST>;
+		};
+
+		pad_click: pad_click {
+			gpios = <&gpioe 5 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_BTN_THUMBL>;
+		};
+
+		pad_start: pad_start {
+			gpios = <&gpioe 6 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_BTN_START>;
+		};
+
+		pad_up: pad_up {
+			gpios = <&gpioe 7 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_BTN_DPAD_UP>;
+		};
+
+		pad_down: pad_down {
+			gpios = <&gpioe 10 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_BTN_DPAD_DOWN>;
+		};
+
+		pad_left: pad_left {
+			gpios = <&gpioe 0 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_BTN_DPAD_LEFT>;
+		};
+
+		pad_right: pad_right {
+			gpios = <&gpiob 11 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_BTN_DPAD_RIGHT>;
+		};
+	};
+
+	/* Raw counts: the joystick calibrates them itself. */
+	pad_stick: pad_stick {
+		compatible = "analog-axis";
+		poll-period-ms = <5>;
+
+		axis_x {
+			io-channels = <&adc1 1>;
+			in-min = <0>;
+			in-max = <4095>;
+			out-min = <0>;
+			out-max = <4095>;
+			zephyr,axis = <INPUT_ABS_X>;
+		};
+
+		axis_y {
+			io-channels = <&adc1 15>;
+			in-min = <0>;
+			in-max = <4095>;
+			out-min = <0>;
+			out-max = <4095>;
+			zephyr,axis = <INPUT_ABS_Y>;
+		};
+	};
+
+	/* Right of the ball. */
+	input_layout {
+		stick {
+			class = <INPUT_CLASS_STICK>;
+			shape = <INPUT_SHAPE_STICK>;
+			rect = <800 0 170 170>;
+			press = <&pad_click>;
+			label = "Stick";
+		};
+
+		dpad {
+			class = <INPUT_CLASS_HAT>;
+			shape = <INPUT_SHAPE_DPAD>;
+			rect = <800 200 180 180>;
+			press = <&pad_up>;
+			label = "D-pad";
+		};
+
+		pad_a_btn {
+			class = <INPUT_CLASS_BUTTON>;
+			shape = <INPUT_SHAPE_ROUND>;
+			rect = <1080 80 75 75>;
+			press = <&pad_a>;
+			label = "A";
+		};
+
+		pad_b_btn {
+			class = <INPUT_CLASS_BUTTON>;
+			shape = <INPUT_SHAPE_ROUND>;
+			rect = <1160 0 75 75>;
+			press = <&pad_b>;
+			label = "B";
+		};
+
+		pad_start_btn {
+			class = <INPUT_CLASS_BUTTON>;
+			shape = <INPUT_SHAPE_ROUND>;
+			rect = <1080 240 75 75>;
+			press = <&pad_start>;
+			label = "Start";
+		};
+	};
+};
+
+&adc1 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	pinctrl-0 = <&adc1_in1_pc0 &adc1_in15_pb0>;
+
+	channel@1 {
+		reg = <1>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+	};
+
+	channel@f {
+		reg = <15>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+	};
+};

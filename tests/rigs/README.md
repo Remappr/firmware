@@ -34,6 +34,7 @@ until the catalog has a device for it (docs/boards-and-config-plan.md).
 | `joystick` | `nrf52840dk.overlay`: HID set, thumbstick + d-pad on the Arduino header, DK buttons as A/B/X/Y, input layout | preset `joystick` on the DK |
 | `inputs` | `nrf52840dk.overlay`: two encoders on D0/D1 and D7/A4, a slider on A5, on top of the `mouse` or `joystick` rig | presets `mouse` and `joystick` on the DK |
 | `trackball` | `nrf52840dk.overlay`: the `mouse` rig's sensor and buttons next to the shield `remappr_proto_matrix_nrf52840dk`; `nucleo_u5a5zj_q.overlay`: a PAW3395 on the Arduino header and three buttons next to `remappr_bench14` | preset `keyboard` with `CONFIG_REMAPPR_NODE_MOUSE=y` |
+| `gamepad` | `nucleo_u5a5zj_q.overlay`, `nrf52840dk.overlay`: a stick and buttons (on the Nucleo a d-pad too), and the gamepad's USB interface, on top of the `trackball` rig | preset `keyboard` with `CONFIG_REMAPPR_NODE_MOUSE=y` and `CONFIG_REMAPPR_NODE_JOYSTICK=y` |
 | `sim` | `nrf52840dk.overlay` (uart1 port, WS2812, OLED, haptic), `nucleo_u5a5zj_q.overlay`, `nucleo_u575zi_q.overlay` (usart2/usart3 ports) | preset `sim` on hardware |
 | `node_bus` | `nrf52840dk_member.overlay` (uart1 upstream port); `nucleo_u575zi_q_follower.overlay` + `.conf` (USER-button keymap, usart2 upstream, follower role) | cluster members on the bench |
 | `peer` | `esb.overlay`, `ble.overlay` (the peer-link cluster port) | D6 ESB / BLE peer pairs |

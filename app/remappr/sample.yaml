@@ -387,6 +387,19 @@ tests:
       - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/trackball/nrf52840dk.overlay
       - REMAPPR_FLASHMAP=nrf52840dk:store
       - SB_CONFIG_REMAPPR_MCUBOOT=n
+  # And with gamepad controls: all three functions in one image.
+  app.remappr.keyboard.nrf52840dk.gamepad:
+    build_only: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_proto_matrix_nrf52840dk
+      - remappr_CONFIG_REMAPPR_NODE_MOUSE=y
+      - remappr_CONFIG_REMAPPR_NODE_JOYSTICK=y
+      - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/trackball/nrf52840dk.overlay;../../tests/rigs/gamepad/nrf52840dk.overlay"
+      - REMAPPR_FLASHMAP=nrf52840dk:store
+      - SB_CONFIG_REMAPPR_MCUBOOT=n
   # Preset kbd-52840-radio: in-process ESB link to the dongle next to USB HID.
   app.remappr.keyboard.nrf52840dk.radio:
     build_only: true
@@ -489,6 +502,18 @@ tests:
       - remappr_SHIELD=remappr_bench14
       - remappr_CONFIG_REMAPPR_NODE_MOUSE=y
       - remappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/trackball/nucleo_u5a5zj_q.overlay
+      - REMAPPR_FLASHMAP=nucleo_u5a5zj_q
+  # And with gamepad controls: all three functions in one image.
+  app.remappr.keyboard.nucleo_u5a5.bench14.gamepad:
+    build_only: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_bench14
+      - remappr_CONFIG_REMAPPR_NODE_MOUSE=y
+      - remappr_CONFIG_REMAPPR_NODE_JOYSTICK=y
+      - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/trackball/nucleo_u5a5zj_q.overlay;../../tests/rigs/gamepad/nucleo_u5a5zj_q.overlay"
       - REMAPPR_FLASHMAP=nucleo_u5a5zj_q
   # Every optional behavior family built out on a keyboard with a config store:
   # a host push that uses one is refused, a stored or synced config still loads.
