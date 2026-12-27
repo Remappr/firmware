@@ -3,6 +3,8 @@
  * app/remappr/app_keyboard.overlay includes it for every keyboard image (the
  * board's own facts come from its shield), so the interfaces are written once.
  * A board drops one with `&hid_mouse { status = "disabled"; };`.
+ * Without hid_nkro every key goes out the boot keyboard (6KRO); without
+ * hid_consumer or hid_sysctrl those keys are dropped on USB.
  *
  * The order is the USB interface order: the boot keyboard is IF0.
  *

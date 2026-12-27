@@ -146,7 +146,7 @@ static const uint8_t kbd_report_desc[] = {REMAPPR_HID_KBD_REPORT_DESC};
 
 HID_TX_DEFINE(kbd_tx, DT_NODELABEL(hid_kbd), REMAPPR_KBD_BOOT_LEN);
 
-#if DT_NODE_EXISTS(DT_NODELABEL(hid_nkro))
+#if DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(hid_nkro))
 #define REMAPPR_HID_HAVE_NKRO 1
 
 /*
@@ -163,7 +163,7 @@ BUILD_ASSERT(DT_PROP(DT_NODELABEL(hid_nkro), in_report_size) >= REMAPPR_KBD_NKRO
 static atomic_t nkro_ready;
 #endif /* hid_nkro */
 
-#if DT_NODE_EXISTS(DT_NODELABEL(hid_consumer))
+#if DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(hid_consumer))
 #define REMAPPR_HID_HAVE_CONSUMER 1
 
 /* Consumer control (§5.2 media keys): one 16-bit array slot carrying the active
@@ -175,7 +175,7 @@ HID_TX_DEFINE(consumer_tx, DT_NODELABEL(hid_consumer), 2U);
 static atomic_t consumer_ready;
 #endif /* hid_consumer */
 
-#if DT_NODE_EXISTS(DT_NODELABEL(hid_sysctrl))
+#if DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(hid_sysctrl))
 #define REMAPPR_HID_HAVE_SYSCTRL 1
 
 /* System control (§5.2 power/sleep/wake): one 16-bit array slot carrying the

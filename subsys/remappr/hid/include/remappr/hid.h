@@ -93,7 +93,8 @@ bool remappr_hid_nkro_enabled(void);
  * &consumer behavior.
  *
  * @return 0 on success, -EAGAIN if the interface is not ready, -ENODEV if the
- *         board declares no consumer interface, else a USB-stack errno.
+ *         board has no consumer interface (or turned it off), else a USB-stack
+ *         errno.
  */
 int remappr_hid_consumer(uint16_t usage);
 
@@ -104,7 +105,8 @@ int remappr_hid_consumer(uint16_t usage);
  * device verbs (those never reach the host).
  *
  * @return 0 on success, -EAGAIN if the interface is not ready, -ENODEV if the
- *         board declares no system-control interface, else a USB-stack errno.
+ *         board has no system-control interface (or turned it off), else a
+ *         USB-stack errno.
  */
 int remappr_hid_sysctrl(uint16_t usage);
 

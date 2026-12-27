@@ -31,7 +31,7 @@ LOG_MODULE_DECLARE(remappr_mouse_cfg, LOG_LEVEL_INF);
 
 /* The pointer HID interface's IN polling period sets the USB ceiling. */
 #define HID_NODE DT_NODELABEL(hid_mouse)
-#if DT_NODE_EXISTS(HID_NODE)
+#if DT_NODE_HAS_STATUS_OKAY(HID_NODE)
 #define USB_CAP_HZ ((uint16_t)(1000000U / DT_PROP_OR(HID_NODE, in_polling_period_us, 1000)))
 #else
 #define USB_CAP_HZ 0U
