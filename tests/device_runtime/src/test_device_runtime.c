@@ -12,6 +12,7 @@
 
 #include <string.h>
 
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/ztest.h>
 
 #include <remappr/behavior_table.h>
@@ -63,8 +64,8 @@ static int activate(void *user, const uint8_t *blob, size_t len)
 }
 
 /* ---- the fake transport's TX ---- */
-static uint8_t sent[8][FRAME_CAP];
-static size_t sent_len[8];
+static uint8_t sent[16][FRAME_CAP];
+static size_t sent_len[16];
 static unsigned int sent_count;
 
 static int fake_send(const uint8_t *frame, size_t len)
@@ -154,6 +155,110 @@ ZTEST(device_runtime, test_oversized_universal_reply_is_fragmented)
 		zassert_equal(sent[i][4], 7, "frame %u carries the request id", i);
 	}
 }
+
+#if defined(CONFIG_REMAPPR_HOST_VALUES) /* manifest.conf: every namespace built */
+#include <remappr/cluster_ns.h>
+#include <remappr/host_values.h>
+
+/* The manifest record of @p verb in namespace @p ns of a whole manifest. */
+static bool manifest_has(const uint8_t *d, size_t len, uint8_t ns, uint8_t verb)
+{
+	for (size_t o = 0; o + 4U <= len; o += 4U + sys_get_le16(&d[o + 2])) {
+		const uint8_t *v = &d[o + 4];
+
+		if (sys_get_le16(&d[o]) != 1U || v[0] != ns) {
+			continue;
+		}
+		for (uint16_t i = 0; i < sys_get_le16(&v[2]); i++) {
+			if (v[4U + i * 4U] == verb) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* The longest manifest the firmware can send, read whole through the runtime's
+ * reply buffer: every namespace built and every op wired. The manifest only
+ * tests the ops for NULL, so all-ones pointers wire each one, a later one too. */
+ZTEST(device_runtime, test_fullest_manifest)
+{
+	static union {
+		struct remappr_control_layer_ops layer;
+		struct remappr_control_keymap_ops keymap;
+		struct remappr_control_unicode_ops unicode;
+		struct remappr_control_mouse_ops mouse;
+		struct remappr_control_joystick_ops joystick;
+		struct remappr_input_layout_ops input;
+		struct remappr_control_sensor_ops sensor;
+		struct remappr_control_rate_ops rate;
+		struct remappr_control_host_ops host;
+		struct remappr_control_cluster_ops cluster;
+	} ops;
+	static uint8_t full[ARRAY_SIZE(sent) * FRAME_CAP];
+	void *const fn = &ops;
+	size_t len = 0;
+
+	memset(&ops, 0xFF, sizeof(ops));
+	remappr_control_set_layer_ops(&ctrl, &ops.layer, NULL);
+	remappr_control_set_keymap_ops(&ctrl, &ops.keymap, NULL);
+	remappr_control_set_unicode_ops(&ctrl, &ops.unicode, NULL);
+	remappr_control_set_mouse_ops(&ctrl, &ops.mouse, NULL);
+	remappr_control_set_joystick_ops(&ctrl, &ops.joystick, NULL);
+	remappr_control_set_input_ops(&ctrl, &ops.input, NULL);
+	remappr_control_set_sensor_ops(&ctrl, &ops.sensor, NULL);
+	remappr_control_set_rate_ops(&ctrl, &ops.rate, NULL);
+	remappr_control_set_host_ops(&ctrl, &ops.host, NULL);
+	remappr_control_set_cluster_ops(&ctrl, &ops.cluster, NULL);
+	remappr_control_set_profiles(&ctrl, fn, fn, NULL);
+	remappr_control_set_rgb_handler(&ctrl, fn, NULL);
+	remappr_control_set_haptic_handler(&ctrl, fn, NULL);
+	remappr_control_set_display_handler(&ctrl, fn, NULL);
+	remappr_control_set_unpair(&ctrl, fn, NULL);
+	remappr_control_set_diag_source(&ctrl, fn, NULL);
+	remappr_control_set_err_counters_source(&ctrl, fn, NULL);
+	remappr_control_set_cluster_diag_source(&ctrl, fn, NULL);
+
+	serve_universal(REMAPPR_DEVICE_RUNTIME_USB, REMAPPR_CMD_GET_MANIFEST, 0U);
+
+	/* As a host reassembles it: the bytes after each frame's tag and UCH. */
+	zassert_between_inclusive(sent_count, 1U, ARRAY_SIZE(sent));
+	for (unsigned int i = 0; i < sent_count; i++) {
+		const size_t n = sent_len[i] - (1U + REMAPPR_UCH_LEN);
+
+		memcpy(&full[len], &sent[i][1U + REMAPPR_UCH_LEN], n);
+		len += n;
+	}
+	zassert_equal(full[2], REMAPPR_CTRL_OK, "the reply buffer holds the whole manifest");
+	zassert_equal(sys_get_le16(&full[4]), len - REMAPPR_CONTROL_RESP_HDR_LEN, "complete");
+	TC_PRINT("fullest manifest: %zu B reply, %u frames\n", 1U + REMAPPR_UCH_LEN + len,
+		 sent_count);
+
+	const uint8_t *d = &full[REMAPPR_CONTROL_RESP_HDR_LEN];
+	static const uint8_t want[][2] = {
+		{REMAPPR_NS_COMMON, REMAPPR_CMD_SET_REPORT_RATE},
+		{REMAPPR_NS_COMMON, REMAPPR_CMD_FW_BEGIN},
+		{REMAPPR_NS_KEYBOARD, REMAPPR_CMD_GET_KEY_LAYOUT},
+		{REMAPPR_NS_MOUSE, REMAPPR_MOUSE_SET_DPI},
+		{REMAPPR_NS_JOYSTICK, REMAPPR_JOYSTICK_GET_AXIS_STATE},
+		{REMAPPR_NS_LIGHTING, REMAPPR_CMD_SET_RGB},
+		{REMAPPR_NS_LIGHTING, REMAPPR_CMD_HAPTIC_PULSE},
+		{REMAPPR_NS_LIGHTING, REMAPPR_CMD_SET_DISPLAY},
+		{REMAPPR_NS_PROFILES, REMAPPR_CMD_SELECT_PROFILE},
+		{REMAPPR_NS_INPUT, REMAPPR_INPUT_GET_INPUT_LAYOUT},
+		{REMAPPR_NS_SENSOR, REMAPPR_SENSOR_GET_PROCEDURE_RESULT},
+		{REMAPPR_NS_HOST, REMAPPR_HOST_SET_VALUE},
+		{REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_PEER_PAIR},
+		{REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_FORGET},
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(want); i++) {
+		zassert_true(manifest_has(d, len - REMAPPR_CONTROL_RESP_HDR_LEN, want[i][0],
+					  want[i][1]),
+			     "namespace 0x%02x lists verb 0x%02x", want[i][0], want[i][1]);
+	}
+}
+#endif
 
 /* Only the relay leg may address a node by its short-id: the dongle routed the
  * frame here and the radio session vouches for it. The same frame straight

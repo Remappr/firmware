@@ -48,10 +48,14 @@ LOG_MODULE_DECLARE(remappr_devrt, CONFIG_REMAPPR_DEVICE_RUNTIME_LOG_LEVEL);
  * remappr_control_frag_send() splits it into FRAME_CAP frames. Legacy and
  * sealed replies are kept to one frame.
  *
- * Sized so a reply fragments into no more than the radio reply FIFO depth
- * (REMAPPR_LINK_CTRL_FIFO_DEPTH): (320-9)/(64-9) = 6 frames <= 8. A reply with
- * more to say is paged by the host (GET_KEY_LAYOUT start += count). */
-#define DISPATCH_CAP 320
+ * Sized for the longest manifest, every namespace and verb built in: 455 B
+ * (test_fullest_manifest fails when a new verb outgrows it). That is
+ * (456-9)/(64-9) = 9 frames, which the radio reply FIFO holds: one in flight
+ * plus REMAPPR_LINK_CTRL_FIFO_DEPTH (16). Through the dongle and then a cluster
+ * member each frame but the short last one travels as two, 17 in all, so this
+ * is also close to the most one reply may be (489 B). A reply with more to say
+ * is paged by the host (GET_KEY_LAYOUT start += count). */
+#define DISPATCH_CAP 456
 
 static struct remappr_control *control;
 

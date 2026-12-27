@@ -719,6 +719,11 @@ int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
 	if (frame == NULL || len == 0U || len > sizeof(e.u.data)) {
 		return -EINVAL;
 	}
+	/* The service thread moves queued frames into the link's CTRL queue and
+	 * drops what does not fit: refuse here, so the caller can wait. */
+	if (link.ctrl.count + k_msgq_num_used_get(&evt_q) >= CONFIG_REMAPPR_PEER_LINK_CTRL_DEPTH) {
+		return -EAGAIN;
+	}
 	memcpy(e.u.data, frame, len);
 
 	int err = queue_evt(&e);
