@@ -805,39 +805,46 @@ static int nb_frame_control(uint8_t type, uint16_t dst, const uint8_t *payload,
  * link — the source of the periodic STATE_SNAPSHOT. Both forward paths write it:
  * the node_bus thread (relayed rx) and the caller of remappr_node_bus_submit_input
  * (the engine thread). Every access holds the upstream port's tx_lock, together
- * with the queue push it describes, so the snapshot matches the FIFO around it. */
-static struct nb_pressed nb_fwd_held[NB_PRESSED_MAX];
-static uint8_t  nb_fwd_count;
+ * with the queue push it describes, so the snapshot matches the FIFO around it.
+ * This node's own keys have src 0 here: its short-id may change while one is down
+ * (a coordinator that restarts), and the release must still find it. */
+static struct {
+	struct nb_pressed held[NB_PRESSED_MAX];
+	uint8_t count;
+} nb_fwd;
 static uint32_t nb_last_refresh_ms;
 
 /* Caller holds nb_ports[nb_upstream].tx_lock. */
 static void nb_fwd_track(const struct remappr_input_event *ev)
 {
+	uint8_t src = ev->src;
+	uint8_t i;
+
 	if (ev->kind != REMAPPR_INPUT_KEY) {
 		return; /* keys are the stuck-key concern; consumer/pointer self-clear */
 	}
-	if (ev->pressed) {
-		for (uint8_t i = 0; i < nb_fwd_count; i++) {
-			if (nb_fwd_held[i].src == ev->src &&
-			    nb_fwd_held[i].input_id == ev->input_id) {
-				return; /* already advertised down */
+	if (src == nb_ports[nb_upstream].my_short_id) {
+		src = 0U;
+	}
+	for (i = 0U; i < nb_fwd.count; i++) {
+		if (nb_fwd.held[i].src == src && nb_fwd.held[i].input_id == ev->input_id) {
+			if (!ev->pressed) {
+				nb_fwd.held[i] = nb_fwd.held[--nb_fwd.count];
 			}
-		}
-		if (nb_fwd_count < NB_PRESSED_MAX) {
-			nb_fwd_held[nb_fwd_count].kind = REMAPPR_INPUT_KEY;
-			nb_fwd_held[nb_fwd_count].src = ev->src;
-			nb_fwd_held[nb_fwd_count].input_id = ev->input_id;
-			nb_fwd_count++;
-		}
-	} else {
-		for (uint8_t i = 0; i < nb_fwd_count; i++) {
-			if (nb_fwd_held[i].src == ev->src &&
-			    nb_fwd_held[i].input_id == ev->input_id) {
-				nb_fwd_held[i] = nb_fwd_held[--nb_fwd_count];
-				return;
-			}
+			return;
 		}
 	}
+	if (ev->pressed && i < NB_PRESSED_MAX) {
+		nb_fwd.held[i].src = src;
+		nb_fwd.held[i].input_id = ev->input_id;
+		nb_fwd.count++;
+	}
+}
+
+void remappr_node_bus_forget_held(void)
+{
+	/* One store, and every change to the set runs with interrupts off (tx_lock). */
+	nb_fwd.count = 0U;
 }
 
 /* True if (src,input_id) is among the snapshot's @p count entries. */
@@ -924,7 +931,7 @@ void nb_reconcile_snapshot(struct nb_port *p, const uint8_t *payload, uint16_t l
 }
 
 /* @p p is the upstream port (nb_service_input_refresh checks), whose tx_lock also
- * guards nb_fwd_held: copy the set and queue its frame in one critical section, so
+ * guards nb_fwd: copy the set and queue its frame in one critical section, so
  * no key edge can slip between the snapshot and its place in the FIFO. */
 static void nb_send_input_snapshot(struct nb_port *p)
 {
@@ -935,16 +942,17 @@ static void nb_send_input_snapshot(struct nb_port *p)
 	K_SPINLOCK(&p->tx_lock) {
 		int n;
 
-		payload[0] = nb_fwd_count;
-		for (uint8_t i = 0; i < nb_fwd_count; i++) {
+		payload[0] = nb_fwd.count;
+		for (uint8_t i = 0; i < nb_fwd.count; i++) {
 			uint8_t *e = &payload[1 + (size_t)i * NB_SNAPSHOT_ENTRY_WIRE];
 
-			e[0] = nb_fwd_held[i].src;
-			e[1] = (uint8_t)nb_fwd_held[i].input_id;
-			e[2] = (uint8_t)(nb_fwd_held[i].input_id >> 8);
+			e[0] = (nb_fwd.held[i].src != 0U) ? nb_fwd.held[i].src
+							  : (uint8_t)p->my_short_id;
+			e[1] = (uint8_t)nb_fwd.held[i].input_id;
+			e[2] = (uint8_t)(nb_fwd.held[i].input_id >> 8);
 		}
 		n = nb_frame_control(REMAPPR_PKT_STATE_SNAPSHOT, REMAPPR_CTRL_BROADCAST,
-				     payload, (uint16_t)(1U + (uint16_t)nb_fwd_count *
+				     payload, (uint16_t)(1U + (uint16_t)nb_fwd.count *
 							 NB_SNAPSHOT_ENTRY_WIRE),
 				     frame, sizeof(frame));
 		if (n > 0) {

@@ -1675,7 +1675,98 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 	zassert_within(ahead_ms, (int32_t)(jump_us / 1000), 1000,
 		       "rejoin must adopt the restarted parent's offset (got %d ms)",
 		       ahead_ms);
+
+	/* leave no key down for the tests after this one */
+	local.pressed = false;
+	zassert_ok(remappr_node_bus_submit_input(&local));
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
+/* The parent (re)joins us under short-id @p id, without our departing first. */
+static void join_as(uint16_t id)
+{
+	const uint8_t assign[4] = {(uint8_t)id, (uint8_t)(id >> 8), 1, 0};
+	uint8_t buf[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t len = 0;
+	struct remappr_sync_req req;
+
+	nb_hello_caps = REMAPPR_NODE_CAP_INPUT_REFRESH;
+	inject_hello(0);
+	k_sleep(K_MSEC(40));
+	nb_hello_caps = 0U;
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain */
+	inject_control(REMAPPR_PKT_NODE_INFO, 0, assign, sizeof(assign));
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_get_control(REMAPPR_PKT_TIME_SYNC, buf, &len), "no SYNC_REQ");
+	zassert_equal(remappr_sync_req_decode(buf, len, &req), REMAPPR_NP_OK);
+
+	const struct remappr_sync_resp resp = {.t1 = req.t1, .t2 = req.t1, .t3 = req.t1};
+
+	inject_control(REMAPPR_PKT_TIME_SYNC, 0, buf,
+		       (uint16_t)remappr_sync_resp_encode(&resp, buf, sizeof(buf)));
+	k_sleep(K_MSEC(60));
+	zassert_true(remappr_node_bus_port_ready(0), "not joined");
+}
+
+/* The held-key set we advertise next. @return its count. */
+static uint8_t next_snapshot(uint8_t *payload)
+{
+	uint16_t len = 0;
+
+	inject_control(REMAPPR_PKT_HEARTBEAT, 0, (uint8_t[4]){0}, 4); /* the parent is alive */
+	k_sleep(K_MSEC(20)); /* what was queued before goes out */
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	k_sleep(K_MSEC(2 * CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH_MS));
+	zassert_true(tx_get_control(REMAPPR_PKT_STATE_SNAPSHOT, payload, &len), "no snapshot");
+	zassert_equal(len, 1U + 3U * payload[0]);
+	return payload[0];
+}
+
+static void own_key(uint16_t usage, bool pressed)
+{
+	const struct remappr_input_event ev = {
+		.kind = REMAPPR_INPUT_KEY, .pressed = pressed, .input_id = usage,
+	};
+
+	zassert_ok(remappr_node_bus_submit_input(&ev));
+}
+
+/* A coordinator that restarts may give us another short-id while a key is down. The
+ * snapshot brings the key back under the new id, and its release ends it: kept under
+ * the old id, no release matched and the coordinator held the key for good. */
+ZTEST(node_bus_node, test_held_key_follows_a_new_short_id)
+{
+	uint8_t snap[REMAPPR_CTRL_MAX_PAYLOAD];
+
+	join_as(3);
+	own_key(0x1E, true);
+	zassert_equal(next_snapshot(snap), 1);
+	zassert_mem_equal(&snap[1], ((uint8_t[]){3, 0x1E, 0}), 3);
+
+	join_as(5);
+	zassert_equal(next_snapshot(snap), 1, "a held key comes back after the rejoin");
+	zassert_mem_equal(&snap[1], ((uint8_t[]){5, 0x1E, 0}), 3, "from src %u", snap[1]);
+	own_key(0x1E, false);
+	zassert_equal(next_snapshot(snap), 0, "still advertised after its release");
+}
+
+/* The forwarder dropped its record (a role or uplink change): no release will come. */
+ZTEST(node_bus_node, test_forgotten_held_keys_are_not_advertised)
+{
+	uint8_t snap[REMAPPR_CTRL_MAX_PAYLOAD];
+
+	join_as(3);
+	own_key(0x1E, true);
+	own_key(0x1F, true);
+	zassert_equal(next_snapshot(snap), 2);
+	remappr_node_bus_forget_held();
+	zassert_equal(next_snapshot(snap), 0);
+	own_key(0x1F, true); /* still down: the forwarder sends it again */
+	zassert_equal(next_snapshot(snap), 1);
+	own_key(0x1F, false);
+	zassert_equal(next_snapshot(snap), 0);
+}
+#endif
 
 /* Runtime role override (§29), follower build: default is follower, a blob can
  * promote it to coordinator at runtime. Pure accessor test — no bus state. */
