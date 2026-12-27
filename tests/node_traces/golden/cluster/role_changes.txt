@@ -1,0 +1,61 @@
+      0  > member 0 key 04 down
+      0  > member 0 key e0 down
+      0  > member 0 media 0e9
+      0  > member 0 system control 82
+      0  > member 0 pointer op 0 code 0 down
+      0  > member 0 pointer op 2 code 0 down
+      0  keys mods 00 : a
+      0  keys mods 01 : a
+      0  media 0e9
+      0  system control 82
+      0  mouse buttons 01
+      1  > member 1 key 05 down
+      1  > key 4 down
+      1  keys mods 01 : a b
+     16  mouse 0 0 wheel 1 0 every 20 ms, up to 200 ms
+    203  keys mods 03 : a b
+    218  mouse 0 0 wheel 1 0 every 20 ms, up to 200 ms
+    401  > another coordinator takes over
+    401  keys mods 02
+    401  keys mods 02
+    401  media 000
+    401  system control 00
+    401  mouse buttons 00
+    401  keys mods 02
+   1000  # the node's own key is still held
+   1000  > key 0 down
+   1000  keys mods 02 : a
+   1030  > key 0 up
+   1030  keys mods 02
+   1060  > key 4 up
+   1060  keys mods 00
+   1090  > another coordinator is gone
+   2000  # what a member held before is let go once more, to no effect
+   2000  > member 1 key 05 up
+   2000  > member 0 key 04 up
+   2000  > member 0 pointer op 0 code 0 up
+   2000  keys mods 02
+   2000  keys mods 02
+   2030  > member 1 key 04 down
+   2030  > member 1 key e0 down
+   2030  > member 1 media 0e9
+   2030  > member 1 system control 82
+   2030  > member 1 pointer op 0 code 0 down
+   2030  > member 1 pointer op 2 code 0 down
+   2030  keys mods 02 : a
+   2030  keys mods 03 : a
+   2030  media 0e9
+   2030  system control 82
+   2030  mouse buttons 01
+   2031  > member 1 key 04 up
+   2031  > member 1 key e0 up
+   2031  > member 1 media 000
+   2031  > member 1 system control 00
+   2031  > member 1 pointer op 0 code 0 up
+   2031  > member 1 pointer op 2 code 0 up
+   2031  keys mods 03
+   2031  keys mods 02
+   2031  media 000
+   2031  system control 00
+   2031  mouse buttons 00
+   3061  end

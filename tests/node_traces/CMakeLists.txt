@@ -27,6 +27,9 @@ if(CONFIG_REMAPPR_NODE_MOUSE) # a trackball: scripts and golden files of its own
 		list(APPEND function_sources src/test_composite.c)
 		string(APPEND golden /composite)
 	endif()
+elseif(CONFIG_REMAPPR_NODE_BUS) # a cluster's coordinator
+	list(APPEND function_sources src/test_cluster.c)
+	string(APPEND golden /cluster)
 else()
 	list(APPEND function_sources src/test_node_traces.c)
 endif()
@@ -45,10 +48,16 @@ target_compile_definitions(app PRIVATE CONFIG_REMAPPR_CONTROL_USB=1
 	CONFIG_REMAPPR_HOST_LINK_LOG_LEVEL=2
 	TRACE_GOLDEN_DIR="${golden}")
 if(CONFIG_REMAPPR_NODE_MOUSE)
-	# The stubbed BLE link's shortest interval, which the pointer reads; and a
-	# coordinator's merge of its members' pointers, whose bus the scripts play.
-	target_compile_definitions(app PRIVATE CONFIG_BT_PERIPHERAL_PREF_MIN_INT=6
-		CONFIG_REMAPPR_CLUSTER_MOTION=1)
+	# The stubbed BLE link's shortest interval, which the pointer reads.
+	target_compile_definitions(app PRIVATE CONFIG_BT_PERIPHERAL_PREF_MIN_INT=6)
+endif()
+if(CONFIG_REMAPPR_NODE_BUS)
+	# The node bus and the cluster service are built as in an image, but for what
+	# needs the symbols of the host-link arbiter and the uplink.
+	target_sources(app PRIVATE src/member.c
+		${FW_DIR}/subsys/remappr/cluster/cluster_coord.c
+		${FW_DIR}/subsys/remappr/cluster/cluster_uplink.c)
+	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_CLUSTER_UPLINK=1)
 endif()
 if(CONFIG_REMAPPR_NODE_JOYSTICK)
 	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_HID_GAMEPAD=1)

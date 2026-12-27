@@ -88,10 +88,31 @@ void motion(int dx, int dy);
 void stick(uint8_t x, uint8_t y);
 #endif
 
-#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
-/* A cluster member's own mouse button and motion, as the node bus hands them over. */
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+/* Boot with the first @p count of the node's two members already joined. */
+void boot_with_members(unsigned int count);
+
+/* A member joins (again); it leaves by its plug, or because it stops talking. */
+void member_join(unsigned int member);
+void member_unplug(unsigned int member);
+void member_silent(unsigned int member);
+
+/* What a member sends: resolved usages (0 = none held), a mouse key's edge. */
+void member_key(unsigned int member, uint8_t usage, bool pressed);
+void member_media(unsigned int member, uint16_t usage);
+void member_system(unsigned int member, uint16_t usage);
+void member_pointer(unsigned int member, uint8_t op, uint8_t code, bool pressed);
+/* Member 0's own mouse. */
 void member_button(uint8_t button, bool pressed);
 void member_motion(int8_t dx, int8_t dy);
+void member_scroll(int8_t wheel, int8_t hwheel);
+/* Any input record, unrecorded. */
+void member_sends(unsigned int member, uint8_t kind, uint16_t id, bool pressed);
+/* The list of held keys a member repeats, which repairs a lost edge. */
+void member_lists_held(unsigned int member, const uint8_t *usages, uint8_t count);
+
+/* Another node wins the election, or the node wins it back. */
+void rival_coordinator(bool present);
 #endif
 
 /* The host stops, or starts again, taking reports. */

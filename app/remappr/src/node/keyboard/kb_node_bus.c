@@ -1,22 +1,16 @@
 /*
- * Remappr keyboard_node — node-bus HID forwarding (P7 universal node).
+ * Remappr keyboard_node — the keyboard's side of the node bus (P7 universal node).
  *
- * The universal firmware runs on every node and both halves below compile in
- * every node-bus build; the node's RUNTIME role (remappr_node_bus_is_main —
- * config-blob role, election, failover) picks which one is live:
+ * The universal firmware runs on every node; the node's RUNTIME role
+ * (remappr_node_bus_is_main — config-blob role, election, failover) picks what is
+ * live. What a member resolves itself (mode B) is the coordinator service's
+ * (subsys/remappr/cluster/cluster_coord.c), and so is which way this node's own
+ * reports go. Here is what needs a keyboard:
  *
- *   follower:    it has no local host, so its engine's settled keyboard report
- *                is forwarded UPSTREAM over the node bus as per-key input events
- *                (mode B: the resolved HID usage in input_id; the forwarder is
- *                subsys/remappr/cluster/cluster_fwd.c), or — on a §N4c mode-A
- *                link — its raw positions are forwarded (below) for the
+ *   follower:    on a §N4c mode-A link its raw positions are forwarded, for the
  *                coordinator to resolve.
- *   coordinator: a follower's forwarded event arrives on the input sink and is
- *                merged with this node's own report onto the active host link
- *                (mode B), or resolved through the whole-cluster keymap (mode A).
- *
- * Keyboard usages, modifiers (0xE0..0xE7), consumer, system-control, §F pointer
- * edges and (mode A) encoder detents are forwarded.
+ *   coordinator: a mode-A member's keys, encoder detents and sliders are resolved
+ *                through the whole-cluster keymap on this node's engine.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
@@ -32,6 +26,7 @@
 #if defined(CONFIG_REMAPPR_NODE_BUS) && defined(CONFIG_REMAPPR_HID) &&          \
 	defined(CONFIG_REMAPPR_BEHAVIOR)
 
+#include <remappr/cluster_coord.h>
 #include <remappr/cluster_fwd.h>
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
@@ -43,30 +38,19 @@
 #include <remappr/cluster_id.h>  /* REMAPPR_SIDE_NONE */
 #endif
 #if defined(CONFIG_REMAPPR_CLUSTER)
-#include <remappr/cluster.h> /* a member's side (§5.3), latency record (§5.10) */
+#include <remappr/cluster.h> /* a member's side (§5.3) */
 #endif
 
 LOG_MODULE_REGISTER(kb_node_bus, LOG_LEVEL_INF);
 
-/* Both role halves compile in every node-bus build; the active role is chosen at
- * runtime (remappr_node_bus_is_main) in engine_report(). This node registers the
- * coordinator RX sink unconditionally (kb_node_bus_start).
- *
- * Coordinator: a follower's resolved key arrives as an input event carrying the
- * HID usage in input_id. Hand it to the merge (kb_sinks.c) — NOT straight to USB —
- * so it joins this node's local report in the union that drives whichever host
- * link is active (USB, else 2.4 GHz dongle, else BLE). No re-processing through
- * this node's keymap: the follower already resolved it. */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode-A coordinator RX. A follower that negotiated CAP_POSITION forwards raw
  * physical positions instead of resolved HID, and the coordinator resolves them
  * against the whole-cluster keymap. Membership in the node-bus dispatch
  * (remappr_node_bus_src_uid) IS the per-source mode-A signal — it is populated only
- * for CAP_POSITION followers at join — so a mode-B / unknown source returns false
- * and falls through to the resolved-HID merge.
- *
- * @return true when @p ev is a mode-A event (resolved + fed to the engine, or a
- * §5.2 drop); false to let the mode-B path handle it. */
+ * for CAP_POSITION followers at join — so for a mode-B / unknown source
+ * remappr_coord_raw_input() returns false, and the coordinator merges the resolved
+ * usage. True covers a §5.2 drop too. */
 
 /* Per-reason mode-A drop counters (§5.2): a source absent from the cluster map
  * (NO_NODE — e.g. a mode-A follower not in TBL_CLUSTER, or a relayed descendant
@@ -325,111 +309,43 @@ static bool kb_mode_a_locked(bool (*resolve)(const struct remappr_input_event *e
 	kb_cluster_unlock();
 	return handled;
 }
-#endif
 
-static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
+bool remappr_coord_raw_input(const struct remappr_input_event *ev)
 {
-	ARG_UNUSED(user);
-#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_LATENCY)
-	/* §11.1: the member's capture → arrival latency, from its root-time stamp. */
-	if (ev->timestamp != 0U) {
-		remappr_cluster_latency_record(
-			ev->src, remappr_input_event_age_us(ev->timestamp,
-							    remappr_node_bus_cluster_now_us()));
-	}
-#endif
-
 	switch (ev->kind) {
 	case REMAPPR_INPUT_KEY:
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-		/* mode-A source: input_id is a raw position resolved through the cluster
-		 * keymap on this node's engine. mode-B falls through to the HID merge. */
-		if (kb_mode_a_locked(kb_coordinator_apply_mode_a, ev)) {
-			break;
-		}
-#endif
-		kb_coordinator_apply_remote(ev->src, (uint8_t)ev->input_id, ev->pressed);
-		LOG_DBG("remote HID usage 0x%02x %s (node %u)",
-			(uint8_t)ev->input_id, ev->pressed ? "down" : "up",
-			ev->src);
-		break;
-	case REMAPPR_INPUT_CONSUMER:
-		/* Full-state Consumer usage: input_id carries it, 0 on release. */
-		kb_coordinator_apply_remote_consumer(ev->src, ev->input_id);
-		LOG_DBG("remote consumer usage 0x%04x %s (node %u)", ev->input_id,
-			ev->pressed ? "down" : "up", ev->src);
-		break;
-	case REMAPPR_INPUT_SYSCTRL:
-		/* Full-state GD System Control usage: input_id carries it, 0 on release. */
-		kb_coordinator_apply_remote_sysctrl(ev->src, ev->input_id);
-		LOG_DBG("remote sysctrl usage 0x%04x %s (node %u)", ev->input_id,
-			ev->pressed ? "down" : "up", ev->src);
-		break;
+		return kb_mode_a_locked(kb_coordinator_apply_mode_a, ev);
 	case REMAPPR_INPUT_ENCODER:
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-		/* mode-A source: input_id is the follower's LOCAL encoder index,
-		 * resolved through the cluster encoder space so it fires this node's
-		 * whole-cluster encoder table (§4a). */
-		if (kb_mode_a_locked(kb_coordinator_apply_mode_a_encoder, ev)) {
-			break;
-		}
-#endif
-		/* mode B resolves a detent to key/consumer usages on the follower, so
-		 * a raw encoder event from a mode-B link is not something to apply. */
-		return;
-	case REMAPPR_INPUT_SLIDER:
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-		/* A mode-A follower's slider: through the cluster slider space. */
-		if (kb_mode_a_locked(kb_coordinator_apply_mode_a_slider, ev)) {
-			break;
-		}
-#endif
-		/* A mode-B follower applies its sliders itself. */
-		return;
-	case REMAPPR_INPUT_POINTER: {
-		/* §F pointer action from a follower: input_id packs the op and its
-		 * button/direction code, the edge rides `pressed`. Applied exactly as
-		 * a local binding would be — the coordinator owns the pointer state
-		 * and the host link, so held motion repeats on ITS tick. That state
-		 * belongs to the run-loop thread, so marshal the edge there through
-		 * the input queue rather than touching it from this (node_bus) thread. */
-		struct node_input_event kev = {
-			.route = NODE_INPUT_REMOTE,
-			.code = REMAPPR_KB_POINTER_CODE,
-#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_MOTION)
-			/* Its source rides along: buttons are held per source. */
-			.value = KB_POINTER_EVT_PACK_SRC(ev->src, ev->input_id >> 8,
-							 ev->input_id & 0xFFU,
-							 ev->pressed),
-#else
-			.value = KB_POINTER_EVT_PACK(ev->input_id >> 8,
-						     ev->input_id & 0xFFU,
-						     ev->pressed),
-#endif
-		};
-
-		if (k_msgq_put(&node_input_msgq, &kev, K_NO_WAIT) != 0) {
-			LOG_WRN("input queue full, dropping remote pointer edge");
-		}
-		LOG_DBG("remote pointer op %u code %u %s (node %u)",
-			(unsigned int)(ev->input_id >> 8),
-			(unsigned int)(ev->input_id & 0xFFU),
-			ev->pressed ? "down" : "up", ev->src);
-		break;
-	}
-#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_MOTION)
-	case REMAPPR_INPUT_MOTION:
-	case REMAPPR_INPUT_SCROLL:
-		/* D5: a mouse member's motion or scroll, summed for the run loop
-		 * (never one queue entry per record: that would crowd out a
-		 * key release). */
-		kb_pointer_remote_motion(ev);
-		break;
-#endif
+		/* input_id is the follower's LOCAL encoder index (§4a) */
+		return kb_mode_a_locked(kb_coordinator_apply_mode_a_encoder, ev);
 	default:
-		return; /* AXIS (D5 defers the joystick) and unknown kinds */
+		return kb_mode_a_locked(kb_coordinator_apply_mode_a_slider, ev);
 	}
 }
+#endif
+
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+/* A member's §F pointer edge: the pointer state belongs to the run loop. */
+void remappr_coord_post(int32_t edge)
+{
+	const struct node_input_event kev = {
+		.route = NODE_INPUT_REMOTE,
+		.code = REMAPPR_KB_POINTER_CODE,
+		.value = edge,
+	};
+
+	if (k_msgq_put(&node_input_msgq, &kev, K_NO_WAIT) != 0) {
+		LOG_WRN("input queue full, dropping remote pointer edge");
+	}
+}
+
+/* Applied exactly as a local binding would be, so held motion repeats on this
+ * node's tick. */
+void remappr_coord_pointer_action(uint8_t op, uint8_t code, bool pressed)
+{
+	kb_pointer_action(op, code, pressed, 0U);
+}
+#endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* Follower side: the forwarder (subsys/remappr/cluster/cluster_fwd.c) sends the
@@ -494,22 +410,6 @@ void kb_node_bus_forward_position(uint16_t pos, bool pressed, uint32_t time_us)
 }
 #endif
 
-/* Role observer (§N5a), on the node_bus thread: a runtime role change
- * (degrade/rejoin) invalidates the follower forward edge-cache and the
- * coordinator merge buffer, so reset both (each is thread-safe) and the new
- * role starts from a clean report. Never fires for the role a node boots with. */
-static void kb_role_reset_caches(uint8_t role)
-{
-	ARG_UNUSED(role);
-	remappr_cluster_fwd_reset();
-	kb_coordinator_reset_remote();
-#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_MOTION)
-	kb_pointer_reset_remote(); /* members' held buttons and pending motion */
-#endif
-}
-
-REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE(kb_role_caches, kb_role_reset_caches);
-
 int kb_node_bus_start(void)
 {
 	int err = remappr_node_bus_init();
@@ -518,11 +418,8 @@ int kb_node_bus_start(void)
 		return err; /* node_links_start() logs it */
 	}
 
-	/* Register the coordinator RX sink unconditionally: whether a forwarded key
-	 * is merged onto the active host link (coordinator) or this node forwards its
-	 * own settled report upstream (follower) is decided per-report at runtime in
-	 * engine_report(). A leaf follower simply never receives remote input. */
-	remappr_node_bus_set_input_sink(kb_on_remote_input, NULL);
+	/* In either role: a leaf follower simply never receives remote input. */
+	remappr_coord_start();
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	/* §N4c self-describing join: tell peers how much key space this node owns, so

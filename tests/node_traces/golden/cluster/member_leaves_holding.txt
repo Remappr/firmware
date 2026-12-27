@@ -1,0 +1,377 @@
+      0  > member 1 key 04 down
+      0  > member 1 key 05 down
+      0  > member 1 pointer op 0 code 0 down
+      0  keys mods 00 : a
+      0  keys mods 00 : a b
+      0  mouse buttons 01
+     20  > member 0 key 04 down
+     20  > member 0 key e0 down
+     20  > member 0 media 0e9
+     20  > member 0 system control 82
+     20  > member 0 pointer op 0 code 0 down
+     20  > member 0 pointer op 2 code 0 down
+     20  keys mods 00 : a b
+     20  keys mods 01 : a b
+     20  media 0e9
+     20  system control 82
+     21  # its release is the other's hold: a, b and the button stay
+     21  > member 0 is unplugged
+     21  keys mods 01 : a b
+     21  keys mods 00 : a b
+     21  media 000
+     21  system control 00
+    221  # back under a new id, it types; then it is gone without a word
+    221  > member 0 is plugged in
+   1000  > member 0 key 04 down
+   1000  > member 0 key e0 down
+   1000  > member 0 media 0e9
+   1000  > member 0 system control 82
+   1000  > member 0 pointer op 0 code 0 down
+   1000  > member 0 pointer op 2 code 0 down
+   1000  keys mods 00 : a b
+   1000  keys mods 01 : a b
+   1000  media 0e9
+   1000  system control 82
+   1001  > member 0 falls silent
+   1015  mouse 0 0 wheel 1 0 every 20 ms, up to 300 ms
+   1251  keys mods 01 : a b
+   1251  keys mods 00 : a b
+   1251  media 000
+   1251  system control 00
+   1601  > member 1 key 04 up
+   1601  > member 1 key 05 up
+   1601  > member 1 pointer op 0 code 0 up
+   1601  keys mods 00 : b
+   1601  keys mods 00
+   1601  mouse buttons 00
+   1631  # more plugs than there are members to remember
+   1631  > member 0 is plugged in
+   3000  > member 0 key 04 down
+   3000  > member 0 key e0 down
+   3000  > member 0 media 0e9
+   3000  > member 0 system control 82
+   3000  > member 0 pointer op 0 code 0 down
+   3000  > member 0 pointer op 2 code 0 down
+   3000  keys mods 00 : a
+   3000  keys mods 01 : a
+   3000  media 0e9
+   3000  system control 82
+   3000  mouse buttons 01
+   3001  > member 0 is unplugged
+   3001  keys mods 01
+   3001  keys mods 00
+   3001  media 000
+   3001  system control 00
+   3001  mouse buttons 00
+   3201  > member 0 is plugged in
+   4000  > member 0 key 04 down
+   4000  > member 0 key e0 down
+   4000  > member 0 media 0e9
+   4000  > member 0 system control 82
+   4000  > member 0 pointer op 0 code 0 down
+   4000  > member 0 pointer op 2 code 0 down
+   4000  keys mods 00 : a
+   4000  keys mods 01 : a
+   4000  media 0e9
+   4000  system control 82
+   4000  mouse buttons 01
+   4001  > member 0 is unplugged
+   4001  keys mods 01
+   4001  keys mods 00
+   4001  media 000
+   4001  system control 00
+   4001  mouse buttons 00
+   4201  > member 0 is plugged in
+   5000  > member 0 key 04 down
+   5000  > member 0 key e0 down
+   5000  > member 0 media 0e9
+   5000  > member 0 system control 82
+   5000  > member 0 pointer op 0 code 0 down
+   5000  > member 0 pointer op 2 code 0 down
+   5000  keys mods 00 : a
+   5000  keys mods 01 : a
+   5000  media 0e9
+   5000  system control 82
+   5000  mouse buttons 01
+   5001  > member 0 is unplugged
+   5001  keys mods 01
+   5001  keys mods 00
+   5001  media 000
+   5001  system control 00
+   5001  mouse buttons 00
+   5201  > member 0 is plugged in
+   6000  > member 0 key 04 down
+   6000  > member 0 key e0 down
+   6000  > member 0 media 0e9
+   6000  > member 0 system control 82
+   6000  > member 0 pointer op 0 code 0 down
+   6000  > member 0 pointer op 2 code 0 down
+   6000  keys mods 00 : a
+   6000  keys mods 01 : a
+   6000  media 0e9
+   6000  system control 82
+   6000  mouse buttons 01
+   6001  > member 0 is unplugged
+   6001  keys mods 01
+   6001  keys mods 00
+   6001  media 000
+   6001  system control 00
+   6001  mouse buttons 00
+   6201  > member 0 is plugged in
+   7000  > member 0 key 04 down
+   7000  > member 0 key e0 down
+   7000  > member 0 media 0e9
+   7000  > member 0 system control 82
+   7000  > member 0 pointer op 0 code 0 down
+   7000  > member 0 pointer op 2 code 0 down
+   7000  keys mods 00 : a
+   7000  keys mods 01 : a
+   7000  media 0e9
+   7000  system control 82
+   7000  mouse buttons 01
+   7001  > member 0 is unplugged
+   7001  keys mods 01
+   7001  keys mods 00
+   7001  media 000
+   7001  system control 00
+   7001  mouse buttons 00
+   7201  > member 0 is plugged in
+   8000  > member 0 key 04 down
+   8000  > member 0 key e0 down
+   8000  > member 0 media 0e9
+   8000  > member 0 system control 82
+   8000  > member 0 pointer op 0 code 0 down
+   8000  > member 0 pointer op 2 code 0 down
+   8000  keys mods 00 : a
+   8000  keys mods 01 : a
+   8000  media 0e9
+   8000  system control 82
+   8000  mouse buttons 01
+   8001  > member 0 is unplugged
+   8001  keys mods 01
+   8001  keys mods 00
+   8001  media 000
+   8001  system control 00
+   8001  mouse buttons 00
+   8201  > member 0 is plugged in
+   9000  > member 0 key 04 down
+   9000  > member 0 key e0 down
+   9000  > member 0 media 0e9
+   9000  > member 0 system control 82
+   9000  > member 0 pointer op 0 code 0 down
+   9000  > member 0 pointer op 2 code 0 down
+   9000  keys mods 00 : a
+   9000  keys mods 01 : a
+   9000  media 0e9
+   9000  system control 82
+   9000  mouse buttons 01
+   9001  > member 0 is unplugged
+   9001  keys mods 01
+   9001  keys mods 00
+   9001  media 000
+   9001  system control 00
+   9001  mouse buttons 00
+   9201  > member 0 is plugged in
+  10000  > member 0 key 04 down
+  10000  > member 0 key e0 down
+  10000  > member 0 media 0e9
+  10000  > member 0 system control 82
+  10000  > member 0 pointer op 0 code 0 down
+  10000  > member 0 pointer op 2 code 0 down
+  10000  keys mods 00 : a
+  10000  keys mods 01 : a
+  10000  media 0e9
+  10000  system control 82
+  10000  mouse buttons 01
+  10001  > member 0 is unplugged
+  10001  keys mods 01
+  10001  keys mods 00
+  10001  media 000
+  10001  system control 00
+  10001  mouse buttons 00
+  10201  > member 0 is plugged in
+  11000  > member 0 key 04 down
+  11000  > member 0 key e0 down
+  11000  > member 0 media 0e9
+  11000  > member 0 system control 82
+  11000  > member 0 pointer op 0 code 0 down
+  11000  > member 0 pointer op 2 code 0 down
+  11000  keys mods 00 : a
+  11000  keys mods 01 : a
+  11000  media 0e9
+  11000  system control 82
+  11000  mouse buttons 01
+  11001  > member 0 is unplugged
+  11001  keys mods 01
+  11001  keys mods 00
+  11001  media 000
+  11001  system control 00
+  11001  mouse buttons 00
+  11201  > member 0 is plugged in
+  12000  > member 0 key 04 down
+  12000  > member 0 key e0 down
+  12000  > member 0 media 0e9
+  12000  > member 0 system control 82
+  12000  > member 0 pointer op 0 code 0 down
+  12000  > member 0 pointer op 2 code 0 down
+  12000  keys mods 00 : a
+  12000  keys mods 01 : a
+  12000  media 0e9
+  12000  system control 82
+  12000  mouse buttons 01
+  12001  > member 0 is unplugged
+  12001  keys mods 01
+  12001  keys mods 00
+  12001  media 000
+  12001  system control 00
+  12001  mouse buttons 00
+  12201  > member 0 is plugged in
+  13000  > member 0 key 04 down
+  13000  > member 0 key e0 down
+  13000  > member 0 media 0e9
+  13000  > member 0 system control 82
+  13000  > member 0 pointer op 0 code 0 down
+  13000  > member 0 pointer op 2 code 0 down
+  13000  keys mods 00 : a
+  13000  keys mods 01 : a
+  13000  media 0e9
+  13000  system control 82
+  13000  mouse buttons 01
+  13001  > member 0 is unplugged
+  13001  keys mods 01
+  13001  keys mods 00
+  13001  media 000
+  13001  system control 00
+  13001  mouse buttons 00
+  13201  > member 0 is plugged in
+  14000  > member 0 key 04 down
+  14000  > member 0 key e0 down
+  14000  > member 0 media 0e9
+  14000  > member 0 system control 82
+  14000  > member 0 pointer op 0 code 0 down
+  14000  > member 0 pointer op 2 code 0 down
+  14000  keys mods 00 : a
+  14000  keys mods 01 : a
+  14000  media 0e9
+  14000  system control 82
+  14000  mouse buttons 01
+  14001  > member 0 is unplugged
+  14001  keys mods 01
+  14001  keys mods 00
+  14001  media 000
+  14001  system control 00
+  14001  mouse buttons 00
+  14201  > member 0 is plugged in
+  15000  > member 0 key 04 down
+  15000  > member 0 key e0 down
+  15000  > member 0 media 0e9
+  15000  > member 0 system control 82
+  15000  > member 0 pointer op 0 code 0 down
+  15000  > member 0 pointer op 2 code 0 down
+  15000  keys mods 00 : a
+  15000  keys mods 01 : a
+  15000  media 0e9
+  15000  system control 82
+  15000  mouse buttons 01
+  15001  > member 0 is unplugged
+  15001  keys mods 01
+  15001  keys mods 00
+  15001  media 000
+  15001  system control 00
+  15001  mouse buttons 00
+  15201  > member 0 is plugged in
+  16000  > member 0 key 04 down
+  16000  > member 0 key e0 down
+  16000  > member 0 media 0e9
+  16000  > member 0 system control 82
+  16000  > member 0 pointer op 0 code 0 down
+  16000  > member 0 pointer op 2 code 0 down
+  16000  keys mods 00 : a
+  16000  keys mods 01 : a
+  16000  media 0e9
+  16000  system control 82
+  16000  mouse buttons 01
+  16001  > member 0 is unplugged
+  16001  keys mods 01
+  16001  keys mods 00
+  16001  media 000
+  16001  system control 00
+  16001  mouse buttons 00
+  16201  > member 0 is plugged in
+  17000  > member 0 key 04 down
+  17000  > member 0 key e0 down
+  17000  > member 0 media 0e9
+  17000  > member 0 system control 82
+  17000  > member 0 pointer op 0 code 0 down
+  17000  > member 0 pointer op 2 code 0 down
+  17000  keys mods 00 : a
+  17000  keys mods 01 : a
+  17000  media 0e9
+  17000  system control 82
+  17000  mouse buttons 01
+  17001  > member 0 is unplugged
+  17001  keys mods 01
+  17001  keys mods 00
+  17001  media 000
+  17001  system control 00
+  17001  mouse buttons 00
+  17201  > member 0 is plugged in
+  18000  > member 0 key 04 down
+  18000  > member 0 key e0 down
+  18000  > member 0 media 0e9
+  18000  > member 0 system control 82
+  18000  > member 0 pointer op 0 code 0 down
+  18000  > member 0 pointer op 2 code 0 down
+  18000  keys mods 00 : a
+  18000  keys mods 01 : a
+  18000  media 0e9
+  18000  system control 82
+  18000  mouse buttons 01
+  18001  > member 0 is unplugged
+  18001  keys mods 01
+  18001  keys mods 00
+  18001  media 000
+  18001  system control 00
+  18001  mouse buttons 00
+  18201  > member 0 is plugged in
+  19000  > member 0 key 04 down
+  19000  > member 0 key e0 down
+  19000  > member 0 media 0e9
+  19000  > member 0 system control 82
+  19000  > member 0 pointer op 0 code 0 down
+  19000  > member 0 pointer op 2 code 0 down
+  19000  keys mods 00 : a
+  19000  keys mods 01 : a
+  19000  media 0e9
+  19000  system control 82
+  19000  mouse buttons 01
+  19001  > member 0 is unplugged
+  19001  keys mods 01
+  19001  keys mods 00
+  19001  media 000
+  19001  system control 00
+  19001  mouse buttons 00
+  19201  > member 0 is plugged in
+  20000  > member 0 key 04 down
+  20000  > member 0 key e0 down
+  20000  > member 0 media 0e9
+  20000  > member 0 system control 82
+  20000  > member 0 pointer op 0 code 0 down
+  20000  > member 0 pointer op 2 code 0 down
+  20000  keys mods 00 : a
+  20000  keys mods 01 : a
+  20000  media 0e9
+  20000  system control 82
+  20000  mouse buttons 01
+  20001  > member 0 is unplugged
+  20001  keys mods 01
+  20001  keys mods 00
+  20001  media 000
+  20001  system control 00
+  20001  mouse buttons 00
+  20201  # nothing is left behind
+  20201  > key 0 down
+  20201  keys mods 00 : a
+  20231  > key 0 up
+  20231  keys mods 00
+  21261  end

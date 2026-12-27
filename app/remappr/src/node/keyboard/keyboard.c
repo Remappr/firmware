@@ -82,6 +82,9 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #include <remappr/node_bus.h>  /* remappr_node_bus_is_main: only the coordinator sources */
 #endif
 #endif
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+#include <remappr/cluster_coord.h>
+#endif
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode-A follower emit: the run loop forwards raw positions upstream when the
  * link negotiated position mode (node_bus.h has include guards — safe if also
@@ -238,19 +241,14 @@ static bool kb_input_encoder(uint8_t index, int32_t dir)
 #endif
 
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-/* What a follower sent, queued by the node-bus RX (kb_node_bus.c): a §F pointer
+/* What a follower sent, queued on the node-bus thread (kb_node_bus.c): a §F pointer
  * edge, a slider move, an encoder detent or a key, the last three already
  * resolved to their place in the cluster. */
 void node_input_remote(const struct node_input_event *ev)
 {
 	if (ev->code == REMAPPR_KB_POINTER_CODE) {
 #if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
-		kb_pointer_remote_edge(KB_POINTER_EVT_SRC(ev->value), KB_POINTER_EVT_OP(ev->value),
-				       KB_POINTER_EVT_CODE(ev->value),
-				       KB_POINTER_EVT_PRESSED(ev->value));
-#else
-		kb_pointer_action(KB_POINTER_EVT_OP(ev->value), KB_POINTER_EVT_CODE(ev->value),
-				  KB_POINTER_EVT_PRESSED(ev->value), 0U);
+		remappr_coord_run(ev->value);
 #endif
 		return;
 	}

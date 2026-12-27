@@ -1,0 +1,26 @@
+      0  # both hold the left button
+      0  > member 0 pointer op 0 code 0 down
+      0  mouse buttons 01
+     10  > member 1 pointer op 0 code 0 down
+     20  > member 0 pointer op 0 code 0 up
+     30  > member 1 pointer op 0 code 1 down
+     30  mouse buttons 03
+     40  > member 1 pointer op 0 code 0 up
+     40  mouse buttons 02
+     50  > member 1 pointer op 0 code 1 up
+     50  mouse buttons 00
+     80  # a drag: its motion is out before the button goes up
+     80  > member button 0 down
+     80  > member motion 20 -3
+     80  > member motion 20 -3
+     80  > member button 0 up
+     80  mouse buttons 01
+     80  mouse 20 -3 wheel 0 0, up to 10 ms
+     80  mouse buttons 00
+    110  > member scroll 2 -1
+    110  mouse 0 0 wheel 2 -1, up to 10 ms
+    140  # a mouse key held on a member repeats here
+    140  > member 1 pointer op 1 code 3 down
+    140  mouse 8 0 wheel 0 0 every 5 ms, up to 60 ms
+    192  > member 1 pointer op 1 code 3 up
+   1222  end

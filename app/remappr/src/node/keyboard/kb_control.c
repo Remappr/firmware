@@ -345,7 +345,7 @@ static atomic_t kb_role_event_pending;
  * host EVENT for kb_control_events(). Dormant until a runtime role change fires
  * (config-blob role is boot-only; live flips arrive with the §6 election, N5).
  * The radio link and the forwarding caches observe the role themselves
- * (radio_link_role.c, kb_node_bus.c). */
+ * (radio_link_role.c, cluster_coord.c). */
 static void kb_role_event_cb(uint8_t role)
 {
 	ARG_UNUSED(role); /* the event reads the role when it is emitted */
