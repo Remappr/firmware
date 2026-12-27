@@ -52,12 +52,22 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 #define KB_PTR_SCROLL_STEP 1
 /* Scroll is far coarser than motion: only every Nth tick emits a wheel click. */
 #define KB_PTR_SCROLL_TICKS 4
+/* The directions in a held mask, one bit per enum remappr_mouse_dir. */
+#define KB_PTR_MOVES(held)   (((held) >> 8) & 0x0FU)
+#define KB_PTR_SCROLLS(held) ((held) >> 12)
 
-/* Held move/scroll directions, one bit per enum remappr_mouse_dir, so several
- * held keys compose (up+left = diagonal) and a release clears only its own. */
-static uint8_t kb_ptr_move_held;
-static uint8_t kb_ptr_scroll_held;
-static uint16_t kb_ptr_move_rate = KB_PTR_MOVE_STEP;
+/* Held buttons and directions, by REMAPPR_MOUSE_HELD_BIT(), so several held keys
+ * compose (up+left = diagonal). What this node's bindings hold and what the cluster's
+ * members do are kept apart (D5 §9.2): a release clears only its own. */
+static uint16_t kb_ptr_own;
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+static uint16_t kb_ptr_members;
+#else
+#define kb_ptr_members 0U
+#endif
+/* The own binding's rate; 0 = the config's step, also for a member's (its edge
+ * carries none). */
+static uint16_t kb_ptr_move_rate;
 
 /* The config's mouse-key steps (TBL_LAYER tail v4), else the built-in ones. */
 static uint16_t kb_ptr_move_step(void)
@@ -150,28 +160,24 @@ static void kb_ptr_flush(void)
 #endif
 }
 
-#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
-#if !defined(CONFIG_REMAPPR_NODE_MOUSE)
-/* A button is down while a key here or a member holds it (D5 §9.2). */
-static uint8_t kb_ptr_local_btn;
-static uint8_t kb_ptr_member_btn;
-
-static void kb_ptr_apply_buttons(void)
+#if !defined(CONFIG_REMAPPR_NODE_MOUSE) || defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+/* A button is down while a key here or a member holds it. */
+static void kb_ptr_report_buttons(void)
 {
-	remappr_mouse_set_buttons(&kb_ptr_acc, kb_ptr_local_btn | kb_ptr_member_btn);
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+	mouse_members_hold((uint8_t)kb_ptr_members); /* this node's own are counted in mouse.c */
+#else
+	remappr_mouse_set_buttons(&kb_ptr_acc, (uint8_t)(kb_ptr_own | kb_ptr_members));
+#endif
 	kb_ptr_flush();
 }
 #endif
 
-void remappr_coord_buttons(uint8_t held)
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+void remappr_coord_held(uint16_t held)
 {
-#if defined(CONFIG_REMAPPR_NODE_MOUSE)
-	mouse_members_hold(held); /* this node's own are counted in mouse.c */
-	kb_ptr_flush();
-#else
-	kb_ptr_member_btn = held;
-	kb_ptr_apply_buttons();
-#endif
+	kb_ptr_members = held;
+	kb_ptr_report_buttons();
 }
 
 void remappr_coord_motion(int32_t dx, int32_t dy, int32_t wheel, int32_t hwheel)
@@ -193,44 +199,34 @@ void remappr_coord_motion(int32_t dx, int32_t dy, int32_t wheel, int32_t hwheel)
 
 void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitude)
 {
-	switch (op) {
-	case REMAPPR_MOUSE_KEY:
-#if defined(CONFIG_REMAPPR_NODE_MOUSE)
-		mouse_binding_button(code, pressed);
-		kb_ptr_flush();
-#elif defined(CONFIG_REMAPPR_CLUSTER_MOTION)
-		if (code <= REMAPPR_MOUSE_BUTTON_MAX) {
-			WRITE_BIT(kb_ptr_local_btn, code, pressed);
-		}
-		kb_ptr_apply_buttons();
-#else
-		remappr_mouse_button(&kb_ptr_acc, code, pressed);
-		kb_ptr_flush();
-#endif
-		break;
-	case REMAPPR_MOUSE_MOVE:
-		WRITE_BIT(kb_ptr_move_held, code, pressed);
-		if (pressed) {
-			/* The latest press sets the rate; a binding without a
-			 * magnitude (and every forwarded edge, which carries none)
-			 * is the built-in default, not whatever ran before it. */
-			kb_ptr_move_rate = (magnitude != 0U) ? magnitude : kb_ptr_move_step();
-		}
-		break;
-	case REMAPPR_MOUSE_SCROLL:
-		WRITE_BIT(kb_ptr_scroll_held, code, pressed);
-		break;
-	default:
+	if (!REMAPPR_MOUSE_HOLDS(op, code)) {
 		/* DRAGSCROLL needs a pointing device to redirect; no pointer does
 		 * that yet, so it is not something this sink can honour. */
 		LOG_DBG("pointer op %u unsupported on a keyboard node", op);
-		break;
+		return;
 	}
+#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+	if (op == REMAPPR_MOUSE_KEY) {
+		mouse_binding_button(code, pressed);
+		kb_ptr_flush();
+		return;
+	}
+#endif
+	WRITE_BIT(kb_ptr_own, REMAPPR_MOUSE_HELD_BIT(op, code), pressed);
+	if (op == REMAPPR_MOUSE_MOVE && (pressed || KB_PTR_MOVES(kb_ptr_own) == 0U)) {
+		/* The latest press sets the rate, for as long as one is held. */
+		kb_ptr_move_rate = pressed ? magnitude : 0U;
+	}
+#if !defined(CONFIG_REMAPPR_NODE_MOUSE)
+	if (op == REMAPPR_MOUSE_KEY) {
+		kb_ptr_report_buttons();
+	}
+#endif
 }
 
 bool kb_pointer_busy(void)
 {
-	return kb_ptr_move_held != 0U || kb_ptr_scroll_held != 0U;
+	return ((kb_ptr_own | kb_ptr_members) >> 8) != 0U;
 }
 
 void kb_pointer_tick(void)
@@ -241,7 +237,9 @@ void kb_pointer_tick(void)
 #if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
 	remappr_coord_tick(); /* the members' */
 #endif
-	if (kb_ptr_move_held == 0U && kb_ptr_scroll_held == 0U) {
+	const uint16_t held = kb_ptr_own | kb_ptr_members;
+
+	if ((held >> 8) == 0U) {
 		kb_ptr_scroll_div = 0U;
 		kb_ptr_held_ticks = 0U;
 		return;
@@ -257,21 +255,23 @@ void kb_pointer_tick(void)
 		kb_ptr_held_ticks++;
 	}
 
-	if (kb_ptr_move_held != 0U) {
+	if (KB_PTR_MOVES(held) != 0U) {
 		/* Base rate scaled by the configured ramp (x100, 100 = 1.0). Widened
 		 * for the multiply, then floored at 1 so a curve authored below 1.0x
 		 * slows the pointer without ever freezing it. */
-		int32_t rate = ((int32_t)kb_ptr_move_rate * kb_ptr_accel_mult()) / 100;
+		const uint16_t step = (kb_ptr_move_rate != 0U) ? kb_ptr_move_rate
+							       : kb_ptr_move_step();
+		int32_t rate = ((int32_t)step * kb_ptr_accel_mult()) / 100;
 
-		kb_ptr_dir_delta(kb_ptr_move_held, rate > 0 ? rate : 1, &dx, &dy);
+		kb_ptr_dir_delta(KB_PTR_MOVES(held), rate > 0 ? rate : 1, &dx, &dy);
 		remappr_mouse_move(&kb_ptr_acc, dx, dy);
 	}
-	if (kb_ptr_scroll_held != 0U) {
+	if (KB_PTR_SCROLLS(held) != 0U) {
 		if (++kb_ptr_scroll_div >= KB_PTR_SCROLL_TICKS) {
 			kb_ptr_scroll_div = 0U;
 			/* Wheel is +up / -down and pan is +right / -left, the opposite
 			 * sense to pointer Y — a scroll-up key must not send -1. */
-			kb_ptr_dir_delta(kb_ptr_scroll_held, kb_ptr_scroll_step(),
+			kb_ptr_dir_delta(KB_PTR_SCROLLS(held), kb_ptr_scroll_step(),
 					 &dx, &dy);
 			remappr_mouse_wheel(&kb_ptr_acc, -dy, dx);
 		}

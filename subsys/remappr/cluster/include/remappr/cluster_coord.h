@@ -64,12 +64,9 @@ void remappr_coord_tick(void);
  *  node-bus thread. */
 void remappr_coord_post(int32_t edge);
 
-/** A member's edge of a pointer binding: a held move or scroll direction, which the
- *  image repeats. */
-void remappr_coord_pointer_action(uint8_t op, uint8_t code, bool pressed);
-
-/** The buttons all members hold together: report them with the node's own. */
-void remappr_coord_buttons(uint8_t held);
+/** What all members hold together, by REMAPPR_MOUSE_HELD_BIT(). Report the buttons with
+ *  the node's own, and repeat the directions while they are held. */
+void remappr_coord_held(uint16_t held);
 
 /** What the members moved since the last call, possibly nothing: report it as is. */
 void remappr_coord_motion(int32_t dx, int32_t dy, int32_t wheel, int32_t hwheel);

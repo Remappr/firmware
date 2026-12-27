@@ -191,6 +191,14 @@ enum remappr_mouse_dir {
 };
 #define REMAPPR_MDIR_LAST REMAPPR_MDIR_RIGHT
 
+/** What one source holds of a pointer, as a 16-bit mask: 8 buttons, then the MOVE
+ *  directions, then the SCROLL ones. _HOLDS: @p op and @p code have a bit in it. */
+#define REMAPPR_MOUSE_HOLDS(op, code)                                                              \
+	((op) <= REMAPPR_MOUSE_SCROLL &&                                                           \
+	 (code) <= (((op) == REMAPPR_MOUSE_KEY) ? 7U : REMAPPR_MDIR_LAST))
+#define REMAPPR_MOUSE_HELD_BIT(op, code)                                                           \
+	(((op) == REMAPPR_MOUSE_KEY) ? (code) : 4U + 4U * (op) + (code))
+
 /** REMAPPR_BH_OUTPUT actions (the behavior's `tap`). The app maps them onto its
  *  USB/BLE connectivity. `hold` carries a BLE profile index, or
  *  REMAPPR_OUTPUT_NO_PROFILE when unspecified. */

@@ -467,6 +467,60 @@ ZTEST(cluster_mouse, test_demotion_releases_remote_state)
 	zassert_equal(host.buttons, 0U);
 }
 
+#define MOVE_RIGHT ((REMAPPR_MOUSE_MOVE << 8) | REMAPPR_MDIR_RIGHT)
+#define SCROLL_UP  ((REMAPPR_MOUSE_SCROLL << 8) | REMAPPR_MDIR_UP)
+
+/* Whether a held direction still moves or scrolls the pointer, over a few ticks. */
+static bool keeps_going(void)
+{
+	coord_pass();
+
+	const int32_t x = host.dx;
+	const int32_t wheel = host.wheel;
+
+	for (int i = 0; i < 20; i++) {
+		k_sleep(K_MSEC(CONFIG_REMAPPR_KB_TICK_MS));
+		coord_pass();
+	}
+	return host.dx != x || host.wheel != wheel;
+}
+
+/* A role change comes with no releases from the members: what they held must stop. */
+ZTEST(cluster_mouse, test_role_change_stops_held_directions)
+{
+	send_remote(KBD_SRC, REMAPPR_INPUT_POINTER, MOVE_RIGHT, true);
+	send_remote(MOUSE_SRC, REMAPPR_INPUT_POINTER, SCROLL_UP, true);
+	zassert_true(keeps_going());
+
+	role_changed(0U);
+	zassert_false(keeps_going(), "the pointer moves on with nobody holding a key");
+	zassert_false(kb_pointer_busy(), "the run loop ticks on for nothing");
+
+	/* Our own direction is none of theirs. */
+	kb_pointer_action(REMAPPR_MOUSE_MOVE, REMAPPR_MDIR_RIGHT, true, 0U);
+	role_changed(1U);
+	zassert_true(keeps_going(), "our own direction was dropped");
+	kb_pointer_action(REMAPPR_MOUSE_MOVE, REMAPPR_MDIR_RIGHT, false, 0U);
+	zassert_false(keeps_going());
+}
+
+/* Two members, or a member and this node, hold the same direction: it goes on until
+ * the last one lets go. */
+ZTEST(cluster_mouse, test_direction_is_held_per_source)
+{
+	send_remote(KBD_SRC, REMAPPR_INPUT_POINTER, MOVE_RIGHT, true);
+	send_remote(MOUSE_SRC, REMAPPR_INPUT_POINTER, MOVE_RIGHT, true);
+	zassert_true(keeps_going());
+	send_remote(KBD_SRC, REMAPPR_INPUT_POINTER, MOVE_RIGHT, false);
+	zassert_true(keeps_going(), "one member's release stopped the other's");
+
+	kb_pointer_action(REMAPPR_MOUSE_MOVE, REMAPPR_MDIR_RIGHT, true, 0U);
+	send_remote(MOUSE_SRC, REMAPPR_INPUT_POINTER, MOVE_RIGHT, false);
+	zassert_true(keeps_going(), "a member's release stopped our own");
+	kb_pointer_action(REMAPPR_MOUSE_MOVE, REMAPPR_MDIR_RIGHT, false, 0U);
+	zassert_false(keeps_going());
+}
+
 ZTEST(cluster_mouse, test_axis_is_dropped)
 {
 	send_remote(MOUSE_SRC, REMAPPR_INPUT_AXIS, 0x1234U, false); /* joystick: D5 defers */
