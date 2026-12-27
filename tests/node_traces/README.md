@@ -48,6 +48,9 @@ can notice.
   (`src/test_composite.c`) and golden files (`golden/composite/`); write them with
   `-s remappr.node_traces.composite`.
 
+- `remappr.node_traces.gamepad` adds a stick, a d-pad and two gamepad buttons to that
+  (`gamepad.overlay`, `src/test_gamepad.c`, `golden/gamepad/`).
+
 ## Times
 
 The first column is milliseconds from the start of the script. `>` is an input,

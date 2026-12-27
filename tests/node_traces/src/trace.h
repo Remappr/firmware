@@ -83,6 +83,11 @@ void slide(uint8_t percent);
 /* Motion from a device that is no encoder of the board. */
 void motion(int dx, int dy);
 
+#if defined(CONFIG_REMAPPR_HID_GAMEPAD)
+/* The stick's wipers, 0 to 100 % of their travel; 50 is at rest. */
+void stick(uint8_t x, uint8_t y);
+#endif
+
 #if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
 /* A cluster member's own mouse button and motion, as the node bus hands them over. */
 void member_button(uint8_t button, bool pressed);

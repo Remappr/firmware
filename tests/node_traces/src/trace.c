@@ -26,6 +26,9 @@
 #include <remappr/control_usb.h>
 #include <remappr/device_config.h>
 #include <remappr/hid.h>
+#if defined(CONFIG_REMAPPR_HID_GAMEPAD)
+#include <remappr/hid_gamepad.h>
+#endif
 #include <remappr/hid_mouse.h>
 #include <remappr/input_layout.h>
 #include <remappr/node_proto.h>
@@ -234,6 +237,44 @@ int remappr_hid_mouse_submit(const struct remappr_radio_mouse *m)
 	run.last = now;
 	return 0;
 }
+
+#if defined(CONFIG_REMAPPR_HID_GAMEPAD)
+bool remappr_hid_gamepad_ready(void)
+{
+	return usb_ready;
+}
+
+int remappr_hid_gamepad_submit(const uint8_t r[REMAPPR_JOY_REPORT_LEN])
+{
+	if (!usb_ready) {
+		return -EAGAIN;
+	}
+	rec("gamepad buttons %x hat %u axes %d %d %d", sys_get_le32(r), r[4],
+	    (int16_t)sys_get_le16(&r[5]), (int16_t)sys_get_le16(&r[7]),
+	    (int16_t)sys_get_le16(&r[9]));
+	return 0;
+}
+
+void stick(uint8_t x, uint8_t y)
+{
+	const struct device *const adc = DEVICE_DT_GET(DT_NODELABEL(adc_stick));
+
+	rec("> stick at %u %% %u %%", x, y);
+	(void)adc_emul_const_value_set(adc, 0, 33U * x);
+	(void)adc_emul_const_value_set(adc, 1, 33U * y);
+}
+
+/* At rest from power-on. */
+static int stick_rest(void)
+{
+	const struct device *const adc = DEVICE_DT_GET(DT_NODELABEL(adc_stick));
+
+	(void)adc_emul_const_value_set(adc, 0, 1650);
+	return adc_emul_const_value_set(adc, 1, 1650);
+}
+
+SYS_INIT(stick_rest, POST_KERNEL, 99);
+#endif
 
 /* ---- the USB control interface (requests and replies: node_run.c) ---------- */
 
@@ -557,6 +598,10 @@ static const uint16_t off_matrix[] = {
 #if defined(CONFIG_REMAPPR_NODE_MOUSE)
 	INPUT_BTN_LEFT, INPUT_BTN_RIGHT, INPUT_BTN_MIDDLE, INPUT_BTN_BACK, INPUT_BTN_FORWARD,
 	INPUT_BTN_SIDE, INPUT_BTN_EXTRA, INPUT_BTN_TASK, INPUT_KEY_F14,
+#endif
+#if defined(CONFIG_REMAPPR_NODE_JOYSTICK)
+	INPUT_BTN_SOUTH, INPUT_BTN_EAST, INPUT_BTN_DPAD_UP, INPUT_BTN_DPAD_DOWN,
+	INPUT_BTN_DPAD_LEFT, INPUT_BTN_DPAD_RIGHT,
 #endif
 };
 

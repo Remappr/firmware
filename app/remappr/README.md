@@ -73,6 +73,29 @@ It is one node, not two in one box:
   by how long they are held.
 - **Encoders.** One no binding takes scrolls.
 
+### Gamepad controls on a keyboard
+
+`-Dremappr_CONFIG_REMAPPR_NODE_JOYSTICK=y` adds the gamepad function to a keyboard, with
+or without a trackball, on a board whose devicetree has its USB interface
+(`remappr/gamepad-hid.dtsi`; rigs: `tests/rigs/gamepad/`). The rules are the trackball's,
+and:
+
+- **Positions.** The gamepad's buttons are the `gpio-keys` children with a gamepad or
+  d-pad code (`INPUT_BTN_SOUTH` to `_THUMBR`, `INPUT_BTN_DPAD_*`), in devicetree order.
+  They come last, so adding them moves no other position. Any other key's code stays a
+  key.
+- **Buttons.** A gamepad button's native control is its gamepad button or hat direction.
+  Any key may be bound to a gamepad button, a hat direction or an axis with a direct
+  action (`TBL_ACTION_BINDING`), so a keyboard with no gamepad hardware can be one too.
+- **Config.** `TBL_JOYSTICK` next to the keymap, version 2 only: a version 1 table, which
+  still carried the shaping, is refused. The JOYSTICK verbs work as on a joystick.
+- **Links.** The gamepad report goes over USB and the 2.4 GHz dongle; it has no BLE or
+  cluster form yet.
+- **Endpoints.** The full set needs seven USB IN endpoints: an nRF52840 has exactly
+  seven, an STM32U575 five.
+
+A pointer and a gamepad without a keyboard do not share a node yet: a configure error.
+
 ```sh
 west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=coproc \
 	-DREMAPPR_FLASHMAP=nrf52840dk \

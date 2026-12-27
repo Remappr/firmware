@@ -1,0 +1,85 @@
+== power-on 1 ==
+   boot  gamepad buttons 0 hat 8 axes 0 0 0
+      0  # the built-in keymap: the gamepad's buttons are its own
+      0  > key 0 down
+      0  keys mods 00 : a
+     30  > key 0 up
+     30  keys mods 00
+     60  > key 26 down
+     60  gamepad buttons 1 hat 8 axes 0 0 0
+     90  > key 26 up
+     90  gamepad buttons 0 hat 8 axes 0 0 0
+    120  > key 27 down
+    120  gamepad buttons 2 hat 8 axes 0 0 0
+    150  > key 27 up
+    150  gamepad buttons 0 hat 8 axes 0 0 0
+    180  > stick at 100 % 50 %
+    190  gamepad buttons 0 hat 8 axes 32767 0 0
+    230  # a button held over a push lets go, the stick stays
+    230  > key 26 down
+    230  gamepad buttons 1 hat 8 axes 32767 0 0
+    250  > push a config
+    850  keys mods 00
+    850  keys mods 00
+    850  gamepad buttons 0 hat 8 axes 0 32767 0
+   2000  > config answered 0
+   2000  > key 26 up
+   2020  > key 27 down
+   2020  keys mods 00 : x
+   2050  > key 27 up
+   2050  keys mods 00
+   2080  > push a config
+   4000  > config answered 5
+   4000  > key 27 down
+   4000  keys mods 00 : x
+   4030  > key 27 up
+   4030  keys mods 00
+   5060  end
+== power-on 2 ==
+   boot  gamepad buttons 0 hat 8 axes 0 0 0
+      0  > key 26 down
+      0  gamepad buttons 1 hat 8 axes 0 0 0
+     30  > key 26 up
+     30  gamepad buttons 0 hat 8 axes 0 0 0
+     60  > key 27 down
+     60  keys mods 00 : x
+     90  > key 27 up
+     90  keys mods 00
+    120  > key 1 down
+    120  gamepad buttons 1 hat 8 axes 0 0 0
+    150  > key 1 up
+    150  gamepad buttons 0 hat 8 axes 0 0 0
+   1180  end
+== power-on 3 ==
+   boot  gamepad buttons 0 hat 8 axes 0 0 0
+      0  personality 3
+      0  input 0000 class 0 position 0
+      0  input 0001 class 0 position 1
+      0  input 0002 class 0 position 2
+      0  input 0003 class 0 position 3
+      0  input 0004 class 0 position 4
+      0  input 0005 class 0 position 5
+      0  input 0006 class 0 position 6
+      0  input 0007 class 0 position 7
+      0  input 0008 class 0 position 8
+      0  input 0009 class 0 position 9
+      0  input 000a class 0 position 10
+      0  input 000b class 0 position 11
+      0  input 000c class 0 position 12
+      0  input 000d class 0 position 13
+      0  input 000e class 0 position 14
+      0  input 000f class 0 position 15
+      0  input 0010 class 0 position 16
+      0  input 0019 class 0 position 25
+      0  input 0100 class 1 position 17
+      0  input 0101 class 1 position 18
+      0  input 0102 class 1 position 20
+      0  input 0400 class 4 position -1
+      0  input 0500 class 5 position -1
+      0  input 0103 class 1 position 26
+      0  input 0700 class 7 position 28
+      0  > key 26 down
+      0  gamepad buttons 1 hat 8 axes 0 0 0
+     30  > key 26 up
+     30  gamepad buttons 0 hat 8 axes 0 0 0
+   1060  end

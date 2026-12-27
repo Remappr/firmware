@@ -13,14 +13,15 @@ config REMAPPR_NODE_KEYBOARD
 	# The keyboard is its behavior engine: keymap, layers, combos.
 	select REMAPPR_BEHAVIOR
 	select REMAPPR_BEHAVIOR_FOR_KEYBOARD
-	# With a pointer every position may have a direct action, as on a mouse.
-	select REMAPPR_PERSONALITY_ADAPTER if REMAPPR_NODE_MOUSE
+	# With a pointer or a gamepad every position may have a direct action, as on
+	# a mouse.
+	select REMAPPR_PERSONALITY_ADAPTER if REMAPPR_NODE_MOUSE || REMAPPR_NODE_JOYSTICK
 
 config REMAPPR_NODE_MOUSE
 	bool "Pointer: a mouse, or a keyboard's trackball"
 
 config REMAPPR_NODE_JOYSTICK
-	bool "Joystick: gamepad or flight stick"
+	bool "Joystick: gamepad or flight stick, or a keyboard's gamepad controls"
 
 # Each USB interface the node's devicetree declares (remappr/keyboard-hid.dtsi,
 # remappr/control-hid.dtsi, the mouse's and joystick's own nodes), on a board

@@ -194,8 +194,8 @@ static int input_key_geom(void *user, uint16_t pos, struct remappr_input_def *ou
 	return 0;
 }
 
-/* A declared input's `press` (an encoder's push, a pointer's button) is the key
- * reporting that code: its engine position. */
+/* A declared input's `press` (an encoder's push, a pointer's or gamepad's button) is the
+ * key reporting that code: its engine position. */
 static int input_code_position(void *user, uint16_t code)
 {
 	ARG_UNUSED(user);
@@ -209,9 +209,9 @@ static struct remappr_input_table kb_inputs = {
 	.code_position = input_code_position,
 };
 
-#if defined(CONFIG_REMAPPR_NODE_MOUSE)
-/* The table without the pointer buttons' positions: the board declares those it has
- * as buttons, which name the same positions. */
+#if defined(KB_HAS_NATIVE)
+/* The table without the pointer and gamepad buttons' positions: the board declares
+ * those it has as buttons, which name the same positions. */
 static uint8_t inputs_form(void *user)
 {
 	return remappr_input_table_ops.form(user);
@@ -219,13 +219,18 @@ static uint8_t inputs_form(void *user)
 
 static uint16_t inputs_count(void *user)
 {
-	return remappr_input_table_ops.count(user) - KB_POINTER_BUTTONS;
+	return remappr_input_table_ops.count(user) - KB_POINTER_BUTTONS - KB_GAMEPAD_BUTTONS;
 }
 
 static int inputs_get(void *user, uint16_t idx, struct remappr_input_entry *out)
 {
-	return remappr_input_table_ops.get(
-		user, (idx < KB_DT_POSITIONS) ? idx : idx + KB_POINTER_BUTTONS, out);
+	if (idx >= KB_DT_POSITIONS) {
+		idx += KB_POINTER_BUTTONS;
+	}
+	if (idx >= KB_GAMEPAD_BASE) {
+		idx += KB_GAMEPAD_BUTTONS;
+	}
+	return remappr_input_table_ops.get(user, idx, out);
 }
 
 static const struct remappr_input_layout_ops kb_declared_ops = {
@@ -418,7 +423,7 @@ static void kb_control_wire(struct remappr_control *c)
 	/* Extra inputs, if declared. */
 	const bool declared __maybe_unused = remappr_input_layout_dt(&kb_inputs);
 
-#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+#if defined(KB_HAS_NATIVE)
 	remappr_control_set_input_ops(c, declared ? &kb_declared_ops : &remappr_input_table_ops,
 				      &kb_inputs);
 #else

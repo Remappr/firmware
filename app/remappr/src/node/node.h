@@ -25,7 +25,8 @@
 #include <remappr/slider.h>
 
 /* Some position has a native control: a mouse or joystick button. */
-#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) || defined(CONFIG_REMAPPR_NODE_MOUSE)
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) || defined(CONFIG_REMAPPR_NODE_MOUSE) ||                  \
+	defined(CONFIG_REMAPPR_NODE_JOYSTICK)
 #define NODE_HAS_NATIVE 1
 #endif
 

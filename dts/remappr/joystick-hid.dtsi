@@ -8,20 +8,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
-/ {
-	/*
-	 * Gamepad HID interface (input-layout plan §4): 32 buttons, an 8-way
-	 * hat, six 16-bit axes — a 17-byte report, no report id. 1 ms IN
-	 * polling; no OUTPUT report.
-	 */
-	hid_gamepad: hid_gamepad {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Joystick";
-		protocol-code = "none";
-		in-report-size = <17>;
-		in-polling-period-us = <1000>;
-	};
+#include <remappr/gamepad-hid.dtsi>
 
+/ {
 	/*
 	 * Keyboard, media and system-control interfaces: the outputs the Standard
 	 * behavior preset binds (&key, &mods, &consumer; &syscontrol in All).

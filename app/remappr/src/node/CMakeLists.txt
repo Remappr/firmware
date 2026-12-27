@@ -6,9 +6,15 @@ if(NOT CONFIG_REMAPPR_NODE_KEYBOARD AND NOT CONFIG_REMAPPR_NODE_MOUSE AND
 		"CONFIG_REMAPPR_NODE_MOUSE or CONFIG_REMAPPR_NODE_JOYSTICK (a preset does: "
 		"-DFILE_SUFFIX=keyboard, mouse or joystick).")
 endif()
-if(CONFIG_REMAPPR_NODE_JOYSTICK AND (CONFIG_REMAPPR_NODE_KEYBOARD OR CONFIG_REMAPPR_NODE_MOUSE))
-	message(FATAL_ERROR "CONFIG_REMAPPR_NODE_JOYSTICK cannot share a node with another "
-		"function yet: its positions and its config are its own.")
+if(CONFIG_REMAPPR_NODE_JOYSTICK AND CONFIG_REMAPPR_NODE_MOUSE AND NOT CONFIG_REMAPPR_NODE_KEYBOARD)
+	message(FATAL_ERROR "A pointer and a gamepad share a node only with a keyboard, which "
+		"owns the config: set CONFIG_REMAPPR_NODE_KEYBOARD too.")
+endif()
+if(CONFIG_REMAPPR_NODE_KEYBOARD AND CONFIG_REMAPPR_NODE_JOYSTICK AND
+   ((CONFIG_REMAPPR_HID AND NOT CONFIG_REMAPPR_HID_GAMEPAD) OR
+    (CONFIG_REMAPPR_HID_GAMEPAD AND NOT CONFIG_REMAPPR_HID)))
+	message(FATAL_ERROR "A keyboard with a gamepad needs both USB interfaces, hid_kbd and "
+		"hid_gamepad, in the devicetree (remappr/keyboard-hid.dtsi, remappr/gamepad-hid.dtsi).")
 endif()
 if(CONFIG_REMAPPR_NODE_KEYBOARD AND CONFIG_REMAPPR_NODE_MOUSE AND
    ((CONFIG_REMAPPR_HID AND NOT CONFIG_REMAPPR_HID_MOUSE) OR

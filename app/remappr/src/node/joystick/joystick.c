@@ -1,5 +1,8 @@
 /*
- * Remappr Firmware — joystick_node: the node runtime's joystick function (input-layout plan §4; src/node/main.c boots it and runs the loop).
+ * Remappr Firmware — joystick_node: the node runtime's joystick function (input-layout
+ * plan §4; src/node/main.c boots it and runs the loop). In a node that is a keyboard
+ * too, the keyboard takes the buttons' edges, boots the node and owns its config, and
+ * any key may be bound to a gamepad action (joystick_action()).
  *
  * Zephyr input events — gpio-keys buttons and analog-axis samples — feed the
  * joystick model (lib/joystick). A button runs its bound action
@@ -51,6 +54,7 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #include "joystick_app.h"
 #include "node_action.h"
 #include "node_bringup.h"
+#include "node_counts.h"
 #include "node_input.h"
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include "node_lighting.h"
@@ -129,24 +133,29 @@ void node_input_axis(const struct device *dev, uint16_t code, int32_t v)
 
 /* ---- buttons ---------------------------------------------------------------- */
 
-static bool route_button(uint16_t pos, const struct remappr_output_descriptor *d)
+void joystick_action(const struct remappr_output_descriptor *d)
 {
-	ARG_UNUSED(pos);
-	remappr_joy_button(&st, d->u.gamepad.index, d->pressed);
-	return true;
+	switch (d->kind) {
+	case REMAPPR_ACT_GAMEPAD_BUTTON:
+		remappr_joy_button(&st, d->u.gamepad.index, d->pressed);
+		break;
+	case REMAPPR_ACT_GAMEPAD_HAT:
+		remappr_joy_hat_dir(&st, d->u.gamepad.index, d->pressed);
+		break;
+	case REMAPPR_ACT_GAMEPAD_AXIS:
+		remappr_joy_axis_hold(&st, d->u.gamepad.index, d->u.gamepad.value, d->pressed);
+		break;
+	default:
+		break;
+	}
+	dirty = true;
 }
 
-static bool route_hat(uint16_t pos, const struct remappr_output_descriptor *d)
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) /* a keyboard runs the actions itself (kb_sinks.c) */
+static bool route_gamepad(uint16_t pos, const struct remappr_output_descriptor *d)
 {
 	ARG_UNUSED(pos);
-	remappr_joy_hat_dir(&st, d->u.gamepad.index, d->pressed);
-	return true;
-}
-
-static bool route_axis(uint16_t pos, const struct remappr_output_descriptor *d)
-{
-	ARG_UNUSED(pos);
-	remappr_joy_axis_hold(&st, d->u.gamepad.index, d->u.gamepad.value, d->pressed);
+	joystick_action(d);
 	return true;
 }
 
@@ -174,9 +183,9 @@ static const node_route_fn routes[] = {
 	[REMAPPR_ACT_SYSTEM] = node_local_route,
 	[REMAPPR_ACT_OUTPUT] = node_local_route,
 	[REMAPPR_ACT_LIGHTING] = node_local_route,
-	[REMAPPR_ACT_GAMEPAD_BUTTON] = route_button,
-	[REMAPPR_ACT_GAMEPAD_HAT] = route_hat,
-	[REMAPPR_ACT_GAMEPAD_AXIS] = route_axis,
+	[REMAPPR_ACT_GAMEPAD_BUTTON] = route_gamepad,
+	[REMAPPR_ACT_GAMEPAD_HAT] = route_gamepad,
+	[REMAPPR_ACT_GAMEPAD_AXIS] = route_gamepad,
 };
 
 static bool emit(const struct remappr_action *a, uint16_t pos, bool pressed)
@@ -184,19 +193,38 @@ static bool emit(const struct remappr_action *a, uint16_t pos, bool pressed)
 	return node_action_run(REMAPPR_PERSONALITY_JOYSTICK_NODE, &action_caps, routes,
 			       ARRAY_SIZE(routes), a, pos, pressed);
 }
+#endif /* !CONFIG_REMAPPR_NODE_KEYBOARD */
 
 /* Button @p pos's native control: a d-pad direction moves the hat, any other
  * button reports position + 1. The joystick state counts holds, so a native
  * press and a direct or engine one on the same output merge. */
 static void native_edge(uint16_t pos, bool pressed)
 {
-	const struct remappr_action fallback =
-		remappr_joy_default_action(pos, joystick_dpad_dir(joystick_key_code(pos)));
+	const uint16_t button = pos - NODE_GAMEPAD_BASE;
 
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD)
+	if (pos < NODE_GAMEPAD_BASE || button >= JOYSTICK_KEY_COUNT) {
+		return; /* a key, or the pointer's */
+	}
+#endif
+	const struct remappr_action fallback =
+		remappr_joy_default_action(button, joystick_dpad_dir(joystick_key_code(button)));
+
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD)
+	const struct remappr_action_caps caps = {.functions = REMAPPR_FN_GAMEPAD};
+	struct remappr_output_descriptor d;
+
+	if (remappr_action_resolve(REMAPPR_PERSONALITY_JOYSTICK_NODE, &caps, &fallback, pressed,
+				   &d) == REMAPPR_ACTION_OK) {
+		joystick_action(&d);
+	}
+#else
 	(void)emit(&fallback, pos, pressed);
 	dirty = true;
+#endif
 }
 
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 /* Run button @p pos's bound action. False when it has none, or one a joystick
  * cannot do. Whoever takes the edge, it may change the report. */
 static bool bound_edge(uint16_t pos, bool pressed, uint32_t time_us)
@@ -232,6 +260,15 @@ static enum remappr_slider_result slider_bind(const struct remappr_slider_move *
 #endif
 }
 #endif
+#elif defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+/* The keyboard has asked the keymap already: what is left is the pointer's. */
+static bool encoder_unbound(uint8_t index, int32_t dir)
+{
+	ARG_UNUSED(index);
+	ARG_UNUSED(dir);
+	return false;
+}
+#endif /* !CONFIG_REMAPPR_NODE_KEYBOARD */
 
 /* ---- the report ------------------------------------------------------------- */
 
@@ -318,6 +355,7 @@ static uint32_t joystick_wait_us(uint32_t wait)
 #error "the joystick boots through remappr_boot_run() (CONFIG_REMAPPR_BOOT_SEQUENCE)"
 #endif
 
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 /* ---- boot: remappr_boot_run() sequences these (ruling Q16) ---- */
 
 static int boot_hal(void)
@@ -369,6 +407,7 @@ static const struct remappr_boot_ops boot_ops = {
 	.transports_start = boot_transports,
 	.default_personality = REMAPPR_PERSONALITY_JOYSTICK_NODE,
 };
+#endif /* !CONFIG_REMAPPR_NODE_KEYBOARD */
 
 static void joystick_run(enum node_phase phase)
 {
@@ -393,16 +432,23 @@ static void joystick_run(enum node_phase phase)
 
 REMAPPR_NODE_FN_DEFINE(node_fn_3_gamepad,
 	.name = "joystick_node",
-	.boot = &boot_ops,
 	.position = joystick_key_position,
-	.edge = bound_edge,
 	.native = native_edge,
+	.wait_us = joystick_wait_us,
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD)
+	/* The keyboard boots the node, takes every edge and polls the sliders. */
+#if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
+	.encoder = encoder_unbound,
+#endif
+#else
+	.boot = &boot_ops,
+	.edge = bound_edge,
 #if defined(CONFIG_REMAPPR_NODE_INPUT_ENCODER)
 	.encoder = encoder_step,
 #endif
-	.wait_us = joystick_wait_us,
 #if defined(CONFIG_REMAPPR_NODE_INPUT_SLIDER)
 	.slider = slider_bind,
+#endif
 #endif
 	.run = joystick_run,
 );

@@ -26,6 +26,9 @@
 
 #include <remappr/app_loop.h> /* wake the run loop from another thread */
 #include <remappr/mouse.h> /* REMAPPR_MOUSE_BUTTONS */
+#if defined(CONFIG_REMAPPR_NODE_JOYSTICK)
+#include "joystick/joystick_app.h" /* JOYSTICK_KEY_COUNT */
+#endif
 #if defined(CONFIG_REMAPPR_PART)
 #include <remappr/part_registry.h> /* each encoder is an ENCODER part */
 #endif
@@ -90,15 +93,31 @@ struct keymap_entry {
 
 /* Extra inputs: `remappr,extra-input` nodes (dts/bindings/remappr,extra-input.yaml)
  * declare off-matrix keys outside the keymap node — a board button, a test rig —
- * without editing the keymap. They take the last positions, in instance order, and
- * type their own label until the config binds them. */
+ * without editing the keymap. They come next, in instance order, and type their own
+ * label until the config binds them. */
 #define KB_NUM_EXTRA_NODES DT_NUM_INST_STATUS_OKAY(remappr_extra_input)
 #define KB_EXTRA_BASE      (KB_DT_POSITIONS + KB_POINTER_BUTTONS)
 
-/* Total engine positions: DT positions (matrix + off-matrix), pointer buttons and
- * extra-input nodes; at least one (the headless inert position). */
+/* A gamepad in the same node: the buttons the board declares come last, so adding
+ * them moves no position a stored keymap names. */
+#if defined(CONFIG_REMAPPR_NODE_JOYSTICK)
+#define KB_GAMEPAD_BUTTONS JOYSTICK_KEY_COUNT
+#else
+#define KB_GAMEPAD_BUTTONS 0
+#endif
+#define KB_GAMEPAD_BASE (KB_EXTRA_BASE + KB_NUM_EXTRA_NODES)
+
+/* A pointer's and a gamepad's buttons have a native control; a key has none. */
+#if defined(CONFIG_REMAPPR_NODE_MOUSE) || defined(CONFIG_REMAPPR_NODE_JOYSTICK)
+#define KB_HAS_NATIVE 1
+#endif
+
+/* Total engine positions: DT positions (matrix + off-matrix), pointer buttons,
+ * extra-input nodes and gamepad buttons; at least one (the headless inert position). */
 #if DT_NODE_EXISTS(KB_KEYMAP_NODE) || KB_POINTER_BUTTONS > 0 || KB_NUM_EXTRA_NODES > 0
-#define KB_NUM_POSITIONS (KB_EXTRA_BASE + KB_NUM_EXTRA_NODES)
+#define KB_NUM_POSITIONS (KB_GAMEPAD_BASE + KB_GAMEPAD_BUTTONS)
+#elif defined(CONFIG_REMAPPR_NODE_JOYSTICK)
+#define KB_NUM_POSITIONS MAX(KB_GAMEPAD_BUTTONS, 1)
 #else
 #define KB_NUM_POSITIONS 1
 #endif
@@ -267,9 +286,9 @@ struct remappr_key_geom; /* <remappr/keymap_parse.h> */
 void layout_build(void);
 const struct remappr_key_geom *kb_key_geom(uint16_t position);
 int kb_input_position(uint16_t code);
-#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+#if defined(KB_HAS_NATIVE)
 /* The native control of cluster position @p pos: none but one of this node's own
- * pointer buttons has one (keyboard.c). */
+ * pointer or gamepad buttons has one (keyboard.c). */
 void kb_native(uint16_t pos, bool pressed);
 #endif
 

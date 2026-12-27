@@ -282,16 +282,15 @@ an entry of a link-time list, and the loop calls its hooks.
 
 The functions are independent symbols (`REMAPPR_NODE_KEYBOARD` / `_MOUSE` /
 `_JOYSTICK`): a preset sets one, a build may add another, and none is a configure
-error. A keyboard with a pointer (a trackball) is the first set that works; a
-gamepad still has a node to itself, and the build refuses it next to another
-function. With several functions:
+error. A keyboard works with a pointer (a trackball), a gamepad, or both; the build
+refuses a pointer and a gamepad without a keyboard. With several functions:
 
 - the first (keyboard, then pointer, then gamepad) boots the node, owns the one
   config descriptor and gives the personality; the function bits show them all;
 - the others take their tables as config consumers and add their verbs as control
   contributors;
 - positions are one numbering: matrix keys, direct buttons, a pointer's buttons,
-  declared extra keys. A node with one input group keeps its numbers;
+  declared extra keys, a gamepad's buttons. A node with one input group keeps its numbers;
 - a position runs its direct action, else its keymap binding, else its native control;
 - one pointer report carries the sensor, the native buttons, mouse keys and a
   cluster's members.

@@ -466,6 +466,13 @@ void adapter_route(void *user,
 					   desc->pressed);
 		break;
 #endif
+#if defined(CONFIG_REMAPPR_NODE_JOYSTICK)
+	case REMAPPR_ACT_GAMEPAD_BUTTON:
+	case REMAPPR_ACT_GAMEPAD_HAT:
+	case REMAPPR_ACT_GAMEPAD_AXIS:
+		joystick_action(desc);
+		break;
+#endif
 	default: /* system, output, lighting: on press */
 		(void)node_local_route(0U, desc);
 		break;
