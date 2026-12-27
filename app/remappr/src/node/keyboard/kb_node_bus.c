@@ -338,13 +338,6 @@ void remappr_coord_post(int32_t edge)
 		LOG_WRN("input queue full, dropping remote pointer edge");
 	}
 }
-
-/* Applied exactly as a local binding would be, so held motion repeats on this
- * node's tick. */
-void remappr_coord_pointer_action(uint8_t op, uint8_t code, bool pressed)
-{
-	kb_pointer_action(op, code, pressed, 0U);
-}
 #endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)

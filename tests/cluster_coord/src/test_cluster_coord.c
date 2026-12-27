@@ -374,4 +374,32 @@ ZTEST(cluster_coord, test_reset_forgets_member_keys)
 	remappr_coord_kbd(&(struct remappr_kbd_state){0});
 }
 
+/* The host hears of it at once: this node may not type again for a while. */
+ZTEST(cluster_coord, test_reset_releases_member_keys_on_the_host)
+{
+	struct remappr_kbd_state own = {.modifiers = BIT(1)};
+
+	remappr_coord_kbd(&own);
+	member_key(NODE_A, KEY_A, true);
+	role_changed();
+	zassert_mem_equal(&host_kbd, &own, sizeof(own));
+
+	/* A follower of this build has no local host: nothing stays down there. */
+	is_main = false;
+	role_changed();
+	zassert_mem_equal(&host_kbd, &(struct remappr_kbd_state){0}, sizeof(host_kbd));
+
+	/* Back as the coordinator, a member's key joins what this node holds now, not
+	 * what it held before. */
+	own.modifiers = BIT(2);
+	remappr_coord_kbd(&own);
+	is_main = true;
+	role_changed();
+	member_key(NODE_A, KEY_A, true);
+	remappr_kbd_set_key(&own, KEY_A, true);
+	zassert_mem_equal(&host_kbd, &own, sizeof(own));
+	member_key(NODE_A, KEY_A, false);
+	remappr_coord_kbd(&(struct remappr_kbd_state){0});
+}
+
 ZTEST_SUITE(cluster_coord, NULL, suite_setup, reset_state, NULL, NULL);

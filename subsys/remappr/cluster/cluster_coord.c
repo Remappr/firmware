@@ -23,13 +23,12 @@
 #include <zephyr/sys/atomic.h>
 
 #include <remappr/app_loop.h>
-#include <remappr/behavior_table.h> /* REMAPPR_MOUSE_KEY */
+#include <remappr/behavior_table.h> /* REMAPPR_MOUSE_HELD_BIT */
 #include <remappr/cluster.h>
 #include <remappr/cluster_coord.h>
 #include <remappr/cluster_fwd.h>
 #include <remappr/hid_report.h>
 #include <remappr/host_link.h>
-#include <remappr/mouse.h> /* REMAPPR_MOUSE_BUTTON_MAX */
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
 #include <remappr/node_roster.h>
@@ -45,12 +44,12 @@ static int source_slot(uint8_t *slots, size_t n, uint8_t src)
 {
 	int free_slot = -1;
 
-	for (size_t i = 0U; i < n; i++) {
+	for (int i = (int)n - 1; i >= 0; i--) {
 		if (slots[i] == src) {
-			return (int)i;
+			return i;
 		}
-		if (slots[i] == SLOT_FREE && free_slot < 0) {
-			free_slot = (int)i;
+		if (slots[i] == SLOT_FREE) {
+			free_slot = i;
 		}
 	}
 	if (free_slot >= 0) {
@@ -70,6 +69,8 @@ static struct {
 	uint8_t slots[KEY_SOURCES];
 	struct remappr_kbd_state held[KEY_SOURCES];
 } keys;
+static const struct remappr_kbd_state no_keys;
+BUILD_ASSERT(sizeof(no_keys) >= sizeof(keys.slots), "no_keys also stands for no slot taken");
 /* This node's last report, so that a member's change can drive the link again. */
 static struct remappr_kbd_state own_keys;
 /* Guards the keys and usages: the run loop reports, the node-bus thread merges.
@@ -78,37 +79,33 @@ static K_MUTEX_DEFINE(report_lock);
 
 void remappr_coord_kbd(const struct remappr_kbd_state *own)
 {
-	if (remappr_coord_forwards()) {
-		remappr_cluster_fwd_kbd(own); /* no local host */
-		return;
-	}
-	if (!remappr_node_bus_is_main()) {
-		/* §5.4 follower: the arbiter picks the cluster uplink while it is
-		 * ready, else this node's own link (alone). */
-		(void)remappr_host_link_submit(own);
-		return;
-	}
-
 	struct remappr_kbd_state merged = *own;
 
 	k_mutex_lock(&report_lock, K_FOREVER);
 	own_keys = *own;
-	for (size_t s = 0U; s < KEY_SOURCES; s++) {
-		const uint8_t *const held = (const uint8_t *)&keys.held[s];
+	if (remappr_coord_forwards()) {
+		remappr_cluster_fwd_kbd(own); /* no local host */
+	} else {
+		/* A follower's own keys alone (§5.4), also while the bus releases those of
+		 * its former members one by one: the arbiter picks the cluster uplink while
+		 * it is ready, else this node's own link. */
+		const size_t sources = remappr_node_bus_is_main() ? KEY_SOURCES : 0U;
 
-		/* A state is all bit sets: the modifiers, then the keys. */
-		for (size_t i = 0U; i < sizeof(merged); i++) {
-			((uint8_t *)&merged)[i] |= held[i];
+		for (size_t s = 0U; s < sources; s++) {
+			const uint8_t *const held = (const uint8_t *)&keys.held[s];
+
+			/* A state is all bit sets: the modifiers, then the keys. */
+			for (size_t i = 0U; i < sizeof(merged); i++) {
+				((uint8_t *)&merged)[i] |= held[i];
+			}
 		}
+		(void)remappr_host_link_submit(&merged);
 	}
-	(void)remappr_host_link_submit(&merged);
 	k_mutex_unlock(&report_lock);
 }
 
 static void member_key(uint8_t src, uint8_t usage, bool pressed)
 {
-	static const struct remappr_kbd_state none;
-
 	k_mutex_lock(&report_lock, K_FOREVER);
 
 	int slot = source_slot(keys.slots, KEY_SOURCES, src);
@@ -122,7 +119,7 @@ static void member_key(uint8_t src, uint8_t usage, bool pressed)
 	if (!remappr_kbd_set_modifier_key(&keys.held[slot], usage, pressed)) {
 		remappr_kbd_set_key(&keys.held[slot], usage, pressed);
 	}
-	if (memcmp(&keys.held[slot], &none, sizeof(none)) == 0) {
+	if (memcmp(&keys.held[slot], &no_keys, sizeof(no_keys)) == 0) {
 		keys.slots[slot] = SLOT_FREE;
 	}
 	remappr_coord_kbd(&own_keys);
@@ -200,11 +197,12 @@ static int32_t edge_pack(const struct remappr_input_event *ev)
 			 (ev->pressed ? 1U : 0U));
 }
 
-/* Buttons held per source (§9.2). Run loop only. */
+/* Buttons and directions held per source (§9.2), as remappr_coord_held() has them.
+ * Run loop only. */
 static struct {
 	uint8_t slots[REMAPPR_ROSTER_MAX];
-	uint8_t held[REMAPPR_ROSTER_MAX];
-} buttons;
+	uint16_t held[REMAPPR_ROSTER_MAX];
+} pointers;
 
 /* What members moved since the run loop last looked: written on the node-bus thread,
  * one record per member report, so it is summed here and the loop takes the sum. One
@@ -219,18 +217,18 @@ struct motion {
 
 static struct k_spinlock motion_lock;
 static struct motion motion;
-/* Set by a role change on the node-bus thread, consumed on the run loop (the button
+/* Set by a role change on the node-bus thread, consumed on the run loop (the pointer
  * slots' one owner), like remappr_cluster_fwd_reset. */
-static atomic_t release_buttons;
+static atomic_t release_pointers;
 
-static void buttons_report(void)
+static void held_report(void)
 {
-	uint8_t all = 0U;
+	uint16_t all = 0U;
 
-	for (size_t i = 0U; i < ARRAY_SIZE(buttons.held); i++) {
-		all |= buttons.held[i];
+	for (size_t i = 0U; i < ARRAY_SIZE(pointers.held); i++) {
+		all |= pointers.held[i];
 	}
-	remappr_coord_buttons(all);
+	remappr_coord_held(all);
 }
 
 /* The member already scaled and accelerated it (ruling 3): handed on unshaped. */
@@ -244,29 +242,25 @@ static void motion_drain(void)
 	remappr_coord_motion(got.dx, got.dy, got.wheel, got.hwheel);
 }
 
-static void member_button(uint8_t src, uint8_t button, bool pressed)
+static void member_holds(uint8_t src, uint8_t bit, bool pressed)
 {
-	if (button > REMAPPR_MOUSE_BUTTON_MAX) {
-		return;
-	}
-
-	const int slot = source_slot(buttons.slots, ARRAY_SIZE(buttons.slots), src);
+	const int slot = source_slot(pointers.slots, ARRAY_SIZE(pointers.slots), src);
 
 	if (slot < 0) {
 		if (pressed) {
-			LOG_WRN("pointer: no button slot for node %u", src);
+			LOG_WRN("pointer: no slot for node %u", src);
 		}
 		return;
 	}
-	if (pressed || buttons.held[slot] != 0U) {
+	if (pressed || pointers.held[slot] != 0U) {
 		/* Motion that arrived before this edge goes out before it (D5 HIL): the
 		 * tick would take it only after the button, ending a drag early. */
 		motion_drain();
-		WRITE_BIT(buttons.held[slot], button, pressed);
-		buttons_report();
+		WRITE_BIT(pointers.held[slot], bit, pressed);
+		held_report();
 	}
-	if (buttons.held[slot] == 0U) {
-		buttons.slots[slot] = SLOT_FREE;
+	if (pointers.held[slot] == 0U) {
+		pointers.slots[slot] = SLOT_FREE;
 	}
 }
 
@@ -294,9 +288,9 @@ static void member_motion(const struct remappr_input_event *ev)
 
 void remappr_coord_tick(void)
 {
-	if (atomic_cas(&release_buttons, 1, 0)) {
-		memset(&buttons, 0, sizeof(buttons));
-		buttons_report();
+	if (atomic_cas(&release_pointers, 1, 0)) {
+		memset(&pointers, 0, sizeof(pointers));
+		held_report();
 	}
 	motion_drain();
 }
@@ -307,11 +301,10 @@ void remappr_coord_run(int32_t edge)
 	const uint8_t code = (uint8_t)((uint32_t)edge >> 8);
 	const bool pressed = ((uint32_t)edge & 1U) != 0U;
 
-	if (op == REMAPPR_MOUSE_KEY) {
-		member_button((uint8_t)((uint32_t)edge >> 24), code, pressed);
-		return;
+	if (REMAPPR_MOUSE_HOLDS(op, code)) {
+		member_holds((uint8_t)((uint32_t)edge >> 24), REMAPPR_MOUSE_HELD_BIT(op, code),
+			     pressed);
 	}
-	remappr_coord_pointer_action(op, code, pressed);
 }
 #endif /* CONFIG_REMAPPR_CLUSTER_MOTION */
 
@@ -375,7 +368,16 @@ static void on_role(uint8_t role)
 	ARG_UNUSED(role);
 	remappr_cluster_fwd_reset();
 
+	/* What stays down on the host: nothing of a node that forwards from now on. */
+	const struct remappr_kbd_state *const left =
+		remappr_coord_forwards() ? &no_keys : &own_keys;
+
 	k_mutex_lock(&report_lock, K_FOREVER);
+	if (memcmp(keys.slots, &no_keys, sizeof(keys.slots)) != 0 ||
+	    memcmp(left, &own_keys, sizeof(own_keys)) != 0) {
+		/* A key goes up: the host hears it now, not with this node's next one. */
+		(void)remappr_host_link_submit(left);
+	}
 	memset(&keys, 0, sizeof(keys));
 	for (size_t ch = 0U; ch < CHANNELS; ch++) {
 		if (channels[ch].usage == 0U ||
@@ -391,7 +393,7 @@ static void on_role(uint8_t role)
 	K_SPINLOCK(&motion_lock) {
 		motion = (struct motion){0}; /* for a role this node left */
 	}
-	atomic_set(&release_buttons, 1);
+	atomic_set(&release_pointers, 1);
 	remappr_app_loop_wake();
 #endif
 }
