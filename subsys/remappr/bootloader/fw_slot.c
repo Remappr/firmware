@@ -30,6 +30,15 @@
 #include <remappr/config_blob.h>
 #if defined(CONFIG_REMAPPR_HID)
 #include <remappr/hid.h>
+#define USB_READY() remappr_hid_ready()
+#elif defined(CONFIG_REMAPPR_HID_MOUSE)
+#include <remappr/hid_mouse.h>
+#define USB_READY() remappr_hid_mouse_ready()
+#elif defined(CONFIG_REMAPPR_HID_GAMEPAD)
+#include <remappr/hid_gamepad.h>
+#define USB_READY() remappr_hid_gamepad_ready()
+#else
+#define USB_READY() false /* unreachable: VALIDATE refuses the check */
 #endif
 
 LOG_MODULE_DECLARE(remappr_bootloader, CONFIG_REMAPPR_BOOTLOADER_LOG_LEVEL);
@@ -369,12 +378,7 @@ static bool checks_hold(uint8_t checks)
 {
 	bool ok = !(checks & REMAPPR_UPDATE_CHECK_APP) || confirmed_by_app;
 
-#if defined(CONFIG_REMAPPR_HID)
-	ok = ok && (!(checks & REMAPPR_UPDATE_CHECK_USB) || remappr_hid_ready());
-#else
-	ok = ok && !(checks & REMAPPR_UPDATE_CHECK_USB); /* unreachable: VALIDATE refuses it */
-#endif
-	return ok;
+	return ok && (!(checks & REMAPPR_UPDATE_CHECK_USB) || USB_READY());
 }
 
 static void watch_fn(struct k_work *w);

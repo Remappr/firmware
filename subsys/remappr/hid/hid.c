@@ -9,6 +9,9 @@
  * protocol. A keystroke is routed to exactly one of them; the boot interface is
  * selected by its boot subclass (protocol-code = "keyboard" in devicetree).
  *
+ * The media and system-control interfaces live here too. A device without the
+ * keyboard interface (CONFIG_REMAPPR_HID_AUX) builds only those.
+ *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
@@ -134,6 +137,7 @@ static void hid_credit_reset(struct hid_tx *tx)
 }
 #endif
 
+#if defined(CONFIG_REMAPPR_HID)
 /*
  * Boot keyboard interface: the fixed 8-byte 6KRO report [mods][reserved][6
  * keys]. Presented in BOTH boot and report protocol so a BIOS/UEFI that reads
@@ -162,6 +166,7 @@ BUILD_ASSERT(DT_PROP(DT_NODELABEL(hid_nkro), in_report_size) >= REMAPPR_KBD_NKRO
 	     "hid_nkro in-report-size must hold the NKRO report (modifiers + usages 0..0xA7)");
 static atomic_t nkro_ready;
 #endif /* hid_nkro */
+#endif /* CONFIG_REMAPPR_HID */
 
 #if DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(hid_consumer))
 #define REMAPPR_HID_HAVE_CONSUMER 1
@@ -188,6 +193,7 @@ HID_TX_DEFINE(sysctrl_tx, DT_NODELABEL(hid_sysctrl), 2U);
 static atomic_t sysctrl_ready;
 #endif /* hid_sysctrl */
 
+#if defined(CONFIG_REMAPPR_HID)
 static atomic_t iface_ready;
 static atomic_t protocol = ATOMIC_INIT(HID_PROTOCOL_REPORT);
 /* 6KRO by default: keystrokes go out the boot keyboard interface (the fixed
@@ -335,6 +341,11 @@ static const struct hid_device_ops nkro_ops = {
 };
 #endif /* REMAPPR_HID_HAVE_NKRO */
 
+#define AUX_SET_REPORT kbd_set_report
+#else
+#define AUX_SET_REPORT NULL /* input only: no host LEDs without a keyboard */
+#endif /* CONFIG_REMAPPR_HID */
+
 #if defined(REMAPPR_HID_HAVE_CONSUMER)
 static void consumer_iface_ready(const struct device *dev, const bool ready)
 {
@@ -361,7 +372,7 @@ static void consumer_report_done(const struct device *dev, const uint8_t *buf)
 static const struct hid_device_ops consumer_ops = {
 	.iface_ready = consumer_iface_ready,
 	.get_report = remappr_usbd_hid_get_report_nop,
-	.set_report = kbd_set_report,
+	.set_report = AUX_SET_REPORT,
 	.set_idle = remappr_usbd_hid_set_idle_nop,
 	.get_idle = remappr_usbd_hid_get_idle_nop,
 #if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
@@ -396,7 +407,7 @@ static void sysctrl_report_done(const struct device *dev, const uint8_t *buf)
 static const struct hid_device_ops sysctrl_ops = {
 	.iface_ready = sysctrl_iface_ready,
 	.get_report = remappr_usbd_hid_get_report_nop,
-	.set_report = kbd_set_report,
+	.set_report = AUX_SET_REPORT,
 	.set_idle = remappr_usbd_hid_set_idle_nop,
 	.get_idle = remappr_usbd_hid_get_idle_nop,
 #if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
@@ -405,6 +416,7 @@ static const struct hid_device_ops sysctrl_ops = {
 };
 #endif /* REMAPPR_HID_HAVE_SYSCTRL */
 
+#if defined(CONFIG_REMAPPR_HID)
 bool remappr_hid_ready(void)
 {
 	/* remappr_usbd_suspended(): a no-VBUS controller reports a cable pull only
@@ -493,6 +505,7 @@ int remappr_hid_submit(void)
 
 	return hid_tx_submit(&kbd_tx, boot, len);
 }
+#endif /* CONFIG_REMAPPR_HID */
 
 int remappr_hid_consumer(uint16_t usage)
 {
@@ -556,6 +569,33 @@ static int hid_iface_register(const struct device *dev, const char *what,
 	return err;
 }
 
+/* Register the media and system-control interfaces this board enables. */
+static int aux_register(void)
+{
+	int err = 0;
+
+#if defined(REMAPPR_HID_HAVE_CONSUMER)
+	err = hid_iface_register(consumer_tx.dev, "Consumer", consumer_report_desc,
+				 sizeof(consumer_report_desc), &consumer_ops);
+	if (err) {
+		return err;
+	}
+#endif /* REMAPPR_HID_HAVE_CONSUMER */
+
+#if defined(REMAPPR_HID_HAVE_SYSCTRL)
+	err = hid_iface_register(sysctrl_tx.dev, "System-control",
+				 sysctrl_report_desc, sizeof(sysctrl_report_desc),
+				 &sysctrl_ops);
+#endif /* REMAPPR_HID_HAVE_SYSCTRL */
+	return err;
+}
+
+#if defined(CONFIG_REMAPPR_HID_AUX)
+int remappr_hid_aux_register(void)
+{
+	return aux_register();
+}
+#else
 int remappr_hid_init(void)
 {
 	int err;
@@ -578,22 +618,10 @@ int remappr_hid_init(void)
 	}
 #endif /* REMAPPR_HID_HAVE_NKRO */
 
-#if defined(REMAPPR_HID_HAVE_CONSUMER)
-	err = hid_iface_register(consumer_tx.dev, "Consumer", consumer_report_desc,
-				 sizeof(consumer_report_desc), &consumer_ops);
+	err = aux_register();
 	if (err) {
 		return err;
 	}
-#endif /* REMAPPR_HID_HAVE_CONSUMER */
-
-#if defined(REMAPPR_HID_HAVE_SYSCTRL)
-	err = hid_iface_register(sysctrl_tx.dev, "System-control",
-				 sysctrl_report_desc, sizeof(sysctrl_report_desc),
-				 &sysctrl_ops);
-	if (err) {
-		return err;
-	}
-#endif /* REMAPPR_HID_HAVE_SYSCTRL */
 
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 	/* Pointer interface on the SAME usbd device (a keyboard that binds mouse
@@ -614,3 +642,4 @@ int remappr_hid_init(void)
 	LOG_INF("Remappr HID keyboard initialized (boot 6KRO + NKRO)");
 	return 0;
 }
+#endif /* CONFIG_REMAPPR_HID_AUX */

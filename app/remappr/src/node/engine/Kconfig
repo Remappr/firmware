@@ -168,11 +168,11 @@ config REMAPPR_BEHAVIOR_OUTPUT_KEYBOARD
 	default n
 
 config REMAPPR_BEHAVIOR_OUTPUT_CONSUMER
-	default y if (REMAPPR_HID && $(dt_nodelabel_enabled,hid_consumer)) || REMAPPR_BLE_CONSUMER || REMAPPR_RADIO_LINK_SVC || REMAPPR_CLUSTER_FWD_KBD
+	default y if ((REMAPPR_HID || REMAPPR_HID_AUX) && $(dt_nodelabel_enabled,hid_consumer)) || REMAPPR_BLE_CONSUMER || REMAPPR_RADIO_LINK_SVC || REMAPPR_CLUSTER_FWD_KBD
 	default n
 
 config REMAPPR_BEHAVIOR_OUTPUT_SYSCTRL
-	default y if (REMAPPR_HID && $(dt_nodelabel_enabled,hid_sysctrl)) || REMAPPR_BLE_SYSCTRL || REMAPPR_RADIO_LINK_SVC || REMAPPR_CLUSTER_FWD_KBD
+	default y if ((REMAPPR_HID || REMAPPR_HID_AUX) && $(dt_nodelabel_enabled,hid_sysctrl)) || REMAPPR_BLE_SYSCTRL || REMAPPR_RADIO_LINK_SVC || REMAPPR_CLUSTER_FWD_KBD
 	default n
 
 # A mouse's own buttons: &mouse KEY presses one of them.

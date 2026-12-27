@@ -17,7 +17,7 @@ if REMAPPR_HOST_LINK
 
 config REMAPPR_HOST_LINK_HEALTH
 	bool "Fall through to the next transport when the active link cannot deliver"
-	select REMAPPR_HID_SUBMIT_NONBLOCKING if REMAPPR_HID
+	select REMAPPR_HID_SUBMIT_NONBLOCKING if REMAPPR_HID || REMAPPR_HID_AUX
 	help
 	  A sink's ready() reports only that the transport is enumerated and not
 	  suspended — NOT that the host is actually draining its endpoint. Without

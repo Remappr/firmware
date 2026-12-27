@@ -25,7 +25,7 @@
 #include <remappr/host_link.h>
 #include <remappr/node_election.h> /* enum remappr_transport_class (shared ranking) */
 
-#if defined(CONFIG_REMAPPR_HID)
+#if defined(CONFIG_REMAPPR_HID) || defined(CONFIG_REMAPPR_HID_AUX)
 #include <remappr/hid.h>
 #include <remappr/usbd.h> /* remappr_usbd_suspended: the sink's waking() */
 #endif
@@ -67,8 +67,6 @@ static const struct remappr_hid_sink usb_sink = {
 	/* ready() stays true while a remote wakeup is pending (usbd.c
 	 * remappr_usbd_reachable), so suspended = waking here. */
 	.waking = remappr_usbd_suspended,
-	.consumer = remappr_hid_consumer,
-	.sysctrl = remappr_hid_sysctrl,
 #elif defined(CONFIG_REMAPPR_HID_MOUSE)
 	/* Pointer-only USB node: readiness tracks the mouse interface and the
 	 * keyboard triplet stays NULL — the arbiter registers this as a mouse
@@ -77,6 +75,10 @@ static const struct remappr_hid_sink usb_sink = {
 #else
 	/* Joystick-only USB node: the same, over the gamepad interface. */
 	.ready = remappr_hid_gamepad_ready,
+#endif
+#if defined(CONFIG_REMAPPR_HID) || defined(CONFIG_REMAPPR_HID_AUX)
+	.consumer = remappr_hid_consumer,
+	.sysctrl = remappr_hid_sysctrl,
 #endif
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 	.mouse = remappr_hid_mouse_submit,

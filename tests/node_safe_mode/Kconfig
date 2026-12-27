@@ -11,12 +11,15 @@ config TEST_NODE_SINKS
 config TEST_NODE_INPUTS
 	bool "Test the node's encoders and sliders (test_node_inputs.c)"
 
+config TEST_NODE_MEDIA
+	bool "Test media keys on a node with no USB keyboard (test_node_media.c)"
+
 config TEST_NODE_BLE
 	bool "The node has BLE (stubbed)"
 
 # The app turns it on with the function's USB interface, which is stubbed here.
 config REMAPPR_NODE_ENGINE
-	default y if TEST_NODE_SINKS || TEST_NODE_INPUTS
+	default y if TEST_NODE_SINKS || TEST_NODE_INPUTS || TEST_NODE_MEDIA
 
 rsource "../../app/remappr/src/node/Kconfig"
 

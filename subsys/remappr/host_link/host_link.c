@@ -550,6 +550,14 @@ static void host_link_switch_to(const struct remappr_hid_sink *link)
 	}
 }
 
+/* @p link carries no keyboard report (a mouse whose board turned hid_kbd off): the
+ * state is dropped, and nothing is owed. A build with the USB keyboard has no such
+ * link. */
+static inline bool host_link_no_keyboard(const struct remappr_hid_sink *link)
+{
+	return !IS_ENABLED(CONFIG_REMAPPR_HID) && link->submit == NULL;
+}
+
 #if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
 /* Drive @p state onto the active link. @return the sink's submit() result, or
  * HOST_LINK_DROPPED when no sink was left to take it. */
@@ -570,6 +578,9 @@ static int host_link_drive(const struct remappr_kbd_state *state)
 
 		if (link == NULL) {
 			return HOST_LINK_DROPPED; /* nobody (left) to type to */
+		}
+		if (host_link_no_keyboard(link)) {
+			return 0;
 		}
 
 		const struct remappr_kbd_state out = host_link_unsuppressed(state);
@@ -615,6 +626,9 @@ static int host_link_drive(const struct remappr_kbd_state *state)
 
 	if (link == NULL) {
 		return HOST_LINK_DROPPED; /* nobody to type to */
+	}
+	if (host_link_no_keyboard(link)) {
+		return 0;
 	}
 
 	const struct remappr_kbd_state out = host_link_unsuppressed(state);

@@ -161,7 +161,9 @@ int remappr_bootloader_route_info(uint8_t idx, struct remappr_fw_route_info *out
 #else
 #define DEFAULT_CHECKS REMAPPR_UPDATE_CHECK_APP
 #endif
-BUILD_ASSERT(IS_ENABLED(CONFIG_REMAPPR_HID) || !(DEFAULT_CHECKS & REMAPPR_UPDATE_CHECK_USB),
+/* The image has a USB HID interface a host can configure. */
+#define HAS_USB_HID                                                                                	(IS_ENABLED(CONFIG_REMAPPR_HID) || IS_ENABLED(CONFIG_REMAPPR_HID_MOUSE) ||                 	 IS_ENABLED(CONFIG_REMAPPR_HID_GAMEPAD))
+BUILD_ASSERT(HAS_USB_HID || !(DEFAULT_CHECKS & REMAPPR_UPDATE_CHECK_USB),
 	     "remappr,fw-update confirm-checks names usb on an image without USB HID");
 
 static struct remappr_update_settings upd; /* set == 0: every field its default */
@@ -277,7 +279,7 @@ static int update_check(const uint8_t *blob, size_t len)
 	    (u.route >= route_count || !route_ready(&routes[u.route]))) {
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
-	if (!IS_ENABLED(CONFIG_REMAPPR_HID) && (u.set & REMAPPR_UPDATE_SET_CHECKS) &&
+	if (!HAS_USB_HID && (u.set & REMAPPR_UPDATE_SET_CHECKS) &&
 	    (u.checks & REMAPPR_UPDATE_CHECK_USB)) {
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}

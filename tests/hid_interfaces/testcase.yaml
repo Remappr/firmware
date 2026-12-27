@@ -14,3 +14,16 @@ tests:
     extra_dtc_overlay_files: [app.overlay, no_aux.overlay]
   remappr.hid_interfaces.boot_only:
     extra_dtc_overlay_files: [app.overlay, no_nkro.overlay, no_aux.overlay]
+  # A mouse with media keys and no keyboard interface (CONFIG_REMAPPR_HID_AUX).
+  remappr.hid_interfaces.no_keyboard:
+    extra_args: NO_KEYBOARD=y
+    extra_dtc_overlay_files: [app.overlay, no_kbd.overlay]
+  remappr.hid_interfaces.no_keyboard.media_only:
+    extra_args: NO_KEYBOARD=y
+    extra_dtc_overlay_files: [app.overlay, no_kbd.overlay, no_system.overlay]
+  # The non-blocking submit, with and without the keyboard.
+  remappr.hid_interfaces.nonblocking:
+    extra_args: NONBLOCKING=y
+  remappr.hid_interfaces.no_keyboard.nonblocking:
+    extra_args: NO_KEYBOARD=y NONBLOCKING=y
+    extra_dtc_overlay_files: [app.overlay, no_kbd.overlay]

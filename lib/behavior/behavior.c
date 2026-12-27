@@ -73,10 +73,15 @@ uint32_t remappr_engine_profile_hz(void)
  * settled change calls the report callback.
  */
 
+#if defined(CONFIG_REMAPPR_BEHAVIOR_NATIVE_FALLBACK)
+#define POS_STATE_NATIVE 1U
+#else
+#define POS_STATE_NATIVE 0U
+#endif
 /* The field bytes of remappr_pos_state: 16 always, then each optional group. */
 #define POS_STATE_BYTES (16U + (REMAPPR_BEHAVIOR_HAS_TAP_HOLD ? 6U : 0U) + \
 			 (REMAPPR_BH_BUILT_MOUSE ? 3U : 0U) + REMAPPR_BH_BUILT_CONSUMER + \
-			 REMAPPR_BH_BUILT_SYSCONTROL)
+			 REMAPPR_BH_BUILT_SYSCONTROL + POS_STATE_NATIVE)
 _Static_assert(sizeof(struct remappr_pos_state) == ((POS_STATE_BYTES + 3U) & ~3U),
 	       "remappr_pos_state is one record per position: keep it padding-free");
 _Static_assert(sizeof(struct remappr_behavior) == (sizeof(void *) == 4U ? 24U : 32U),

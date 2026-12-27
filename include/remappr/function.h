@@ -20,9 +20,10 @@
 #define REMAPPR_FN_POINTER  BIT(3) /* mouse: buttons, motion, wheel        */
 #define REMAPPR_FN_GAMEPAD  BIT(4) /* gamepad / joystick                   */
 
-/* A keyboard-reporting image (CONFIG_REMAPPR_HID) sends consumer and
- * system-control reports too, unless its board turned that USB interface off and
- * no other link carries them: the dongle, BLE (@p ble) or the node-bus. */
+/* An image with the keyboard interface (CONFIG_REMAPPR_HID), or with media and
+ * system control alone (CONFIG_REMAPPR_HID_AUX), sends consumer and system-control
+ * reports, unless its board turned that USB interface off and no other link
+ * carries them: the dongle, BLE (@p ble) or the node-bus. */
 #define REMAPPR_FN_AUX_(label, ble, bit)                                                           \
 	((DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(label)) || IS_ENABLED(ble) ||                       \
 	  IS_ENABLED(CONFIG_REMAPPR_RADIO_LINK_SVC) || IS_ENABLED(CONFIG_REMAPPR_NODE_BUS))        \
@@ -36,9 +37,9 @@
 /** The functions this image built. */
 #define REMAPPR_FUNCTION_BITS                                                                      \
 	((IS_ENABLED(CONFIG_REMAPPR_DONGLE_HUB) ? REMAPPR_FN_KEYS_ : 0U) |                         \
-	 (IS_ENABLED(CONFIG_REMAPPR_HID)                                                           \
-		  ? (REMAPPR_FN_KBD |                                                              \
-		     REMAPPR_FN_AUX_(hid_consumer, CONFIG_REMAPPR_BLE_CONSUMER,                    \
+	 (IS_ENABLED(CONFIG_REMAPPR_HID) ? REMAPPR_FN_KBD : 0U) |                                  \
+	 (IS_ENABLED(CONFIG_REMAPPR_HID) || IS_ENABLED(CONFIG_REMAPPR_HID_AUX)                     \
+		  ? (REMAPPR_FN_AUX_(hid_consumer, CONFIG_REMAPPR_BLE_CONSUMER,                    \
 				     REMAPPR_FN_CONSUMER) |                                        \
 		     REMAPPR_FN_AUX_(hid_sysctrl, CONFIG_REMAPPR_BLE_SYSCTRL,                      \
 				     REMAPPR_FN_SYSCTRL))                                          \
