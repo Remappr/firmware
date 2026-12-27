@@ -1,9 +1,12 @@
-# Joystick image options (preset `joystick`, docs/plans/input-layout-joystick-plan.md
+# Joystick options (preset `joystick`, or a keyboard with gamepad controls;
+# docs/plans/input-layout-joystick-plan.md
 # §4), sourced by app/remappr/Kconfig.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
 
-# Its own USB identity (the shared usbd core defaults to the keyboard's).
+# What it shows up as, unless it is a keyboard too: then it is a keyboard. Its own
+# USB identity (the shared usbd core defaults to the keyboard's).
+if !REMAPPR_NODE_KEYBOARD
 if REMAPPR_USBD
 config REMAPPR_USBD_PRODUCT
 	default "Remappr Joystick"
@@ -16,6 +19,13 @@ endif
 # no pointer, and no gamepad report there yet.
 config REMAPPR_BLE_MOUSE
 	default n
+
+# A radio build pairs with the dongle as a joystick (the radio service defaults
+# to keyboard), plan §7. Sourced before Kconfig.zephyr so this default wins.
+choice REMAPPR_RADIO_DEVICE_TYPE
+	default REMAPPR_RADIO_DEVICE_JOYSTICK
+endchoice
+endif # !REMAPPR_NODE_KEYBOARD
 
 # One active host link at a time: USB when it is configured, else the 2.4 GHz
 # dongle in a radio build (snippet remappr-radio-local), plan §7.
@@ -72,12 +82,6 @@ config REMAPPR_ACTION
 
 config REMAPPR_INPUT_LAYOUT_DT
 	default y
-
-# A radio build pairs with the dongle as a joystick (the radio service defaults
-# to keyboard), plan §7. Sourced before Kconfig.zephyr so this default wins.
-choice REMAPPR_RADIO_DEVICE_TYPE
-	default REMAPPR_RADIO_DEVICE_JOYSTICK
-endchoice
 
 # GET_DIAGNOSTICS from the device config service (§20).
 config REMAPPR_DIAGNOSTICS_SVC

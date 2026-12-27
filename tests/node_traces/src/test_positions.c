@@ -1,6 +1,7 @@
 /*
  * The one position space of a node (docs/plans/universal-device-model.md §3.1): the
- * matrix, the keymap's off-matrix keys, a pointer's buttons, then the extra keys. A
+ * matrix, the keymap's off-matrix keys, a pointer's buttons, the extra keys, then a
+ * gamepad's buttons. A
  * stored keymap names these numbers, so on a node with one function they are the ones
  * it always had. Built into a test of each function and of the composite, which
  * declares the suite (twister looks for it in the test's own sources).
@@ -29,12 +30,16 @@ static const uint16_t codes[] = {
 	INPUT_BTN_LEFT, INPUT_BTN_RIGHT, INPUT_BTN_MIDDLE, INPUT_BTN_BACK, INPUT_BTN_FORWARD,
 	INPUT_BTN_SIDE, INPUT_BTN_EXTRA, INPUT_BTN_TASK,
 #endif
-#if defined(CONFIG_REMAPPR_NODE_JOYSTICK)
+#if defined(CONFIG_REMAPPR_NODE_JOYSTICK) && !defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 	INPUT_BTN_SOUTH, INPUT_BTN_EAST, INPUT_BTN_NORTH, INPUT_BTN_WEST, INPUT_BTN_TL,
 	INPUT_BTN_TR, INPUT_BTN_SELECT, INPUT_BTN_START,
 #endif
 #if defined(CONFIG_REMAPPR_NODE_KEYBOARD) && defined(CONFIG_REMAPPR_NODE_MOUSE)
 	INPUT_KEY_F14,
+#endif
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD) && defined(CONFIG_REMAPPR_NODE_JOYSTICK)
+	INPUT_BTN_SOUTH, INPUT_BTN_EAST, INPUT_BTN_DPAD_UP, INPUT_BTN_DPAD_DOWN,
+	INPUT_BTN_DPAD_LEFT, INPUT_BTN_DPAD_RIGHT,
 #endif
 };
 
@@ -45,7 +50,8 @@ ZTEST(node_positions, test_numbers)
 			      codes[i], node_input_position(codes[i]));
 	}
 	zassert_equal(node_input_position(INPUT_KEY_F24), -1);
-	if (!IS_ENABLED(CONFIG_REMAPPR_NODE_JOYSTICK)) { /* its count has spare places */
+	if (!IS_ENABLED(CONFIG_REMAPPR_NODE_JOYSTICK) ||
+	    IS_ENABLED(CONFIG_REMAPPR_NODE_KEYBOARD)) { /* a joystick's count has spare places */
 		zassert_equal(NODE_POSITIONS, ARRAY_SIZE(codes));
 	}
 }

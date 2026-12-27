@@ -44,7 +44,7 @@ int remappr_hid_gamepad_register(void)
 	return 0;
 }
 
-int remappr_hid_gamepad_submit(const uint8_t report[REMAPPR_JOY_REPORT_LEN])
+__weak int remappr_hid_gamepad_submit(const uint8_t report[REMAPPR_JOY_REPORT_LEN])
 {
 	node_buttons = sys_get_le32(report); /* the buttons come first */
 	return 0;

@@ -1,0 +1,78 @@
+      0  leds 800000 800000 800000 800000
+      0  personality 1
+      0  input 0000 class 0 position 0
+      0  input 0001 class 0 position 1
+      0  input 0002 class 0 position 2
+      0  input 0003 class 0 position 3
+      0  input 0004 class 0 position 4
+      0  input 0005 class 0 position 5
+      0  input 0006 class 0 position 6
+      0  input 0007 class 0 position 7
+      0  input 0008 class 0 position 8
+      0  input 0009 class 0 position 9
+      0  input 000a class 0 position 10
+      0  input 000b class 0 position 11
+      0  input 000c class 0 position 12
+      0  input 000d class 0 position 13
+      0  input 000e class 0 position 14
+      0  input 000f class 0 position 15
+      0  input 0010 class 0 position 16
+      0  input 0019 class 0 position 25
+      0  input 0100 class 1 position 17
+      0  input 0101 class 1 position 18
+      0  input 0102 class 1 position 20
+      0  input 0400 class 4 position -1
+      0  input 0500 class 5 position -1
+      0  input 0103 class 1 position 26
+      0  input 0700 class 7 position 28
+      0  > key 0 down
+      0  keys mods 00 : a
+     30  > key 0 up
+     30  keys mods 00
+     60  > key 25 down
+     60  keys mods 00 : z
+     90  > key 25 up
+     90  keys mods 00
+    120  > motion 10 -4
+    120  mouse 10 -4 wheel 0 0, up to 10 ms
+    140  > key 17 down
+    140  mouse buttons 01
+    170  > key 17 up
+    170  mouse buttons 00
+    200  # a gamepad button is one, a bound one is a key
+    200  > key 26 down
+    200  gamepad buttons 1 hat 8 axes 0 0 0
+    230  > key 26 up
+    230  gamepad buttons 0 hat 8 axes 0 0 0
+    260  > key 27 down
+    260  keys mods 00 : x
+    290  > key 27 up
+    290  keys mods 00
+    320  # two directions of the d-pad are a diagonal
+    320  > key 28 down
+    320  gamepad buttons 0 hat 0 axes 0 0 0
+    340  > key 31 down
+    340  gamepad buttons 0 hat 1 axes 0 0 0
+    370  > key 31 up
+    370  gamepad buttons 0 hat 0 axes 0 0 0
+    400  > key 28 up
+    400  gamepad buttons 0 hat 8 axes 0 0 0
+    420  # the stick, its inputs swapped
+    420  > stick at 100 % 50 %
+    430  gamepad buttons 0 hat 8 axes 0 32767 0
+    470  # typing, a click and motion with the stick held
+    470  > key 0 down
+    470  keys mods 00 : a
+    500  > key 0 up
+    500  keys mods 00
+    530  > key 17 down
+    530  mouse buttons 01
+    560  > key 17 up
+    560  mouse buttons 00
+    590  > motion 10 -4
+    590  mouse 10 -4 wheel 0 0, up to 10 ms
+    610  > stick at 50 % 0 %
+    620  gamepad buttons 0 hat 8 axes -32767 0 0
+    660  > stick at 50 % 50 %
+    670  gamepad buttons 0 hat 8 axes 0 0 0
+   1710  end

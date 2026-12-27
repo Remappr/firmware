@@ -25,6 +25,10 @@ kept in its own settings key, so a COMMIT never resets it. `SET_AXIS_MAP` and
 the next COMMIT. `GET_AXIS_STATE` and `GET_AXIS_CONFIG` read the live state
 and the config. The JOYSTICK namespace is provisional (manifest ns_version 0).
 
+The same code gives a keyboard
+[gamepad controls](../../../README.md#gamepad-controls-on-a-keyboard); the rest of this
+page is about a joystick on its own.
+
 ## Behaviors on the buttons
 
 With the default `Standard` preset (`REMAPPR_NODE_ENGINE_PRESET`, see

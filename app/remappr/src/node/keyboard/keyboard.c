@@ -269,7 +269,7 @@ void node_input_remote(const struct node_input_event *ev)
 #endif
 
 /* One of THIS node's edges, at its local position. The keyboard takes them all, a
- * pointer's buttons too: they have a place in the cluster keymap. */
+ * pointer's and a gamepad's buttons too: they have a place in the cluster keymap. */
 static bool kb_input_edge(uint16_t pos, bool pressed, uint32_t time_us)
 {
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
@@ -291,7 +291,7 @@ static bool kb_input_edge(uint16_t pos, bool pressed, uint32_t time_us)
 	return true;
 }
 
-#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+#if defined(KB_HAS_NATIVE)
 void kb_native(uint16_t pos, bool pressed)
 {
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
@@ -311,7 +311,7 @@ void kb_native(uint16_t pos, bool pressed)
 /* The engine's, when the keymap covers the position. */
 static void kb_keymap_position(uint16_t pos, bool pressed, uint32_t time_us)
 {
-#if defined(CONFIG_REMAPPR_NODE_MOUSE)
+#if defined(KB_HAS_NATIVE)
 	if (!node_engine_owns(pos)) {
 		kb_native(pos, pressed); /* a keymap for the keys alone */
 		return;

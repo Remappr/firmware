@@ -26,6 +26,7 @@
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <zephyr/sys/util.h>
 
 #include <remappr/action.h>
@@ -41,14 +42,25 @@ static inline uint8_t joystick_input_count(void)
 	return remappr_axes_count();
 }
 
-/** The button code at binding position @p pos (its gpio-keys code). */
-uint16_t joystick_key_code(uint16_t pos);
+/** The code of button @p button (its gpio-keys code), 0 past the last. */
+uint16_t joystick_key_code(uint16_t button);
 
 /** The binding position of the button with code @p code, or -1. */
 int joystick_key_position(uint16_t code);
 
-/** Buttons the board declares (every gpio-keys child). */
-#define JOYSTICK_KEY_OF(child) +1
+/** A gpio-keys child that is a button of the joystick: every one on a joystick. In a
+ *  node that is a keyboard too the others are keys and mouse buttons, so only the
+ *  gamepad codes (INPUT_BTN_SOUTH.. and the d-pad) are. */
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD)
+#define JOYSTICK_CODE(code)                                                                        \
+	(((code) >= INPUT_BTN_SOUTH && (code) <= INPUT_BTN_THUMBR) ||                              \
+	 ((code) >= INPUT_BTN_DPAD_UP && (code) <= INPUT_BTN_DPAD_RIGHT))
+#else
+#define JOYSTICK_CODE(code) 1
+#endif
+
+/** Buttons the board declares. */
+#define JOYSTICK_KEY_OF(child) +(JOYSTICK_CODE(DT_PROP(child, zephyr_code)) ? 1 : 0)
 #define JOYSTICK_KEYS_OF(node) DT_FOREACH_CHILD_STATUS_OKAY(node, JOYSTICK_KEY_OF)
 #define JOYSTICK_KEY_COUNT     (0 DT_FOREACH_STATUS_OKAY(gpio_keys, JOYSTICK_KEYS_OF))
 
@@ -65,12 +77,16 @@ int joystick_dpad_dir(uint16_t code);
 
 /* ---- joystick_config.c: what the config and the app set ------------------ */
 
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) /* else the keyboard's */
 /** The boot path's config-load hook (remappr/boot.h): open the store (the
  *  board's stick layout first) and hand back the active config, or -ENOENT. */
 int joystick_config_boot_load(const uint8_t **blob, size_t *len);
+#endif
 
 /** Load the stored config (or the defaults), the calibration and wire the
- *  JOYSTICK verbs. Call after the control interface is registered. */
+ *  JOYSTICK verbs. Call after the control interface is registered.
+ *  In a node that is a keyboard too: only the board's stick layout, to call before the
+ *  keyboard opens the store; the config reaches the joystick as a config consumer. */
 int joystick_config_init(void);
 
 /** The report axis analog input @p input drives (REMAPPR_JOY_AXIS_OFF for
@@ -80,9 +96,11 @@ uint8_t joystick_out_axis(uint8_t input);
 /** The config's hat ways (4 or 8). */
 uint8_t joystick_hat_ways(void);
 
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 /** The action the config binds to position @p position, or NULL: the default
  *  (remappr_joy_default_action) applies. */
 const struct remappr_action *joystick_binding(uint16_t position);
+#endif
 
 /** Changes whenever an axis config or a calibration does. */
 uint32_t joystick_config_generation(void);
@@ -106,6 +124,9 @@ int joystick_cal_step(uint8_t axis, uint8_t step);
 void joystick_cal_suggest(struct remappr_control_joy_suggest *out);
 
 /* ---- main.c: the live state ---------------------------------------------- */
+
+/** One edge of a resolved GAMEPAD_* action, of any position of the node. */
+void joystick_action(const struct remappr_output_descriptor *d);
 
 /** The live state for GET_AXIS_STATE. */
 void joystick_state(struct remappr_control_joy_state *out);

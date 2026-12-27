@@ -1,0 +1,86 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception */
+/*
+ * Gamepad controls for the keyboard of composite.overlay: a two-axis stick on an ADC the
+ * scripts set, two buttons and a d-pad.
+ */
+/ {
+	adc_stick: adc-stick {
+		compatible = "zephyr,adc-emul";
+		nchannels = <2>;
+		ref-internal-mv = <3300>;
+		#io-channel-cells = <1>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		channel@0 {
+			reg = <0>;
+			zephyr,gain = "ADC_GAIN_1";
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <12>;
+		};
+
+		channel@1 {
+			reg = <1>;
+			zephyr,gain = "ADC_GAIN_1";
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <12>;
+		};
+	};
+
+	pad-stick {
+		compatible = "analog-axis";
+		poll-period-ms = <10>;
+
+		axis_x {
+			io-channels = <&adc_stick 0>;
+			in-min = <0>;
+			in-max = <4095>;
+			out-min = <0>;
+			out-max = <4095>;
+			zephyr,axis = <INPUT_ABS_X>;
+		};
+
+		axis_y {
+			io-channels = <&adc_stick 1>;
+			in-min = <0>;
+			in-max = <4095>;
+			out-min = <0>;
+			out-max = <4095>;
+			zephyr,axis = <INPUT_ABS_Y>;
+		};
+	};
+
+	pad-buttons {
+		compatible = "gpio-keys";
+
+		pad_a: a { gpios = <&gpio0 23 0>; zephyr,code = <INPUT_BTN_SOUTH>; };
+		pad_b: b { gpios = <&gpio0 24 0>; zephyr,code = <INPUT_BTN_EAST>; };
+		pad_up: up { gpios = <&gpio0 25 0>; zephyr,code = <INPUT_BTN_DPAD_UP>; };
+		pad_down: down { gpios = <&gpio0 26 0>; zephyr,code = <INPUT_BTN_DPAD_DOWN>; };
+		pad_left: left { gpios = <&gpio0 27 0>; zephyr,code = <INPUT_BTN_DPAD_LEFT>; };
+		pad_right: right { gpios = <&gpio0 28 0>; zephyr,code = <INPUT_BTN_DPAD_RIGHT>; };
+	};
+
+	input_layout {
+		pad_stick {
+			class = <INPUT_CLASS_STICK>;
+			shape = <INPUT_SHAPE_STICK>;
+			rect = <500 500 170 170>;
+		};
+
+		pad_a {
+			class = <INPUT_CLASS_BUTTON>;
+			rect = <700 500 100 100>;
+			press = <&pad_a>;
+		};
+
+		pad_hat {
+			class = <INPUT_CLASS_HAT>;
+			shape = <INPUT_SHAPE_DPAD>;
+			rect = <800 500 180 180>;
+			press = <&pad_up>;
+		};
+	};
+};

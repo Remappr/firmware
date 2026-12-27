@@ -1,0 +1,30 @@
+      0  leds 800000 800000 800000 800000
+      0  > key 1 down
+      0  gamepad buttons 1 hat 8 axes 0 0 0
+     30  > key 1 up
+     30  gamepad buttons 0 hat 8 axes 0 0 0
+     60  > key 2 down
+     60  gamepad buttons 0 hat 2 axes 0 0 0
+     90  > key 2 up
+     90  gamepad buttons 0 hat 8 axes 0 0 0
+    120  > key 3 down
+    120  gamepad buttons 0 hat 8 axes 0 0 16384
+    150  > key 3 up
+    150  gamepad buttons 0 hat 8 axes 0 0 0
+    180  # the last holder lets go
+    180  > key 26 down
+    180  gamepad buttons 1 hat 8 axes 0 0 0
+    200  > key 1 down
+    230  > key 1 up
+    260  > key 26 up
+    260  gamepad buttons 0 hat 8 axes 0 0 0
+    280  # typing goes on under a held one
+    280  > key 1 down
+    280  gamepad buttons 1 hat 8 axes 0 0 0
+    300  > key 0 down
+    300  keys mods 00 : a
+    330  > key 0 up
+    330  keys mods 00
+    360  > key 1 up
+    360  gamepad buttons 0 hat 8 axes 0 0 0
+   1380  end

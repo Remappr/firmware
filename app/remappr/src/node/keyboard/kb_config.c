@@ -1178,6 +1178,9 @@ static struct remappr_device_config_desc kb_desc = {
  * boot ignores what it declares and the engine runs the safe blob. */
 int kb_boot_config_load(const uint8_t **blob, size_t *len)
 {
+#if defined(CONFIG_REMAPPR_NODE_JOYSTICK)
+	(void)joystick_config_init(); /* before the store starts the parts */
+#endif
 	(void)remappr_device_config_open(&kb_desc); /* the slot scan, once per boot */
 	return remappr_device_config_load(blob, len);
 }
@@ -1209,6 +1212,9 @@ int kb_boot_config_load(const uint8_t **blob, size_t *len)
 {
 	ARG_UNUSED(blob);
 	ARG_UNUSED(len);
+#if defined(CONFIG_REMAPPR_NODE_JOYSTICK)
+	(void)joystick_config_init();
+#endif
 	return -ENOENT; /* no config store on this board */
 }
 

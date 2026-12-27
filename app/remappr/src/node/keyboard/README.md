@@ -33,7 +33,9 @@ device has is described in devicetree, not in this app's code:
   `remappr-esb-peer` / `remappr-ble-peer` link two halves over ESB / BLE.
 
 With `CONFIG_REMAPPR_NODE_MOUSE=y` and a motion sensor the keyboard has a trackball
-([how the two share a node](../../../README.md#a-keyboard-with-a-trackball)).
+([how the two share a node](../../../README.md#a-keyboard-with-a-trackball)); with
+`CONFIG_REMAPPR_NODE_JOYSTICK=y` it has
+[gamepad controls](../../../README.md#gamepad-controls-on-a-keyboard).
 
 Where it has run: [tested microcontrollers](../../../../README.md#tested-microcontrollers).
 

@@ -59,6 +59,10 @@
   "used_ram": 115968,
   "used_rom": 244736
  },
+ "app.remappr.keyboard.nrf52840dk.gamepad@nrf52840dk/nrf52840": {
+  "used_ram": 65024,
+  "used_rom": 191488
+ },
  "app.remappr.keyboard.nrf52840dk.matrix@nrf52840dk/nrf52840": {
   "used_ram": 30464,
   "used_rom": 102400
@@ -102,6 +106,10 @@
  "app.remappr.keyboard.nucleo_u575@nucleo_u575zi_q/stm32u575xx": {
   "used_ram": 72192,
   "used_rom": 187392
+ },
+ "app.remappr.keyboard.nucleo_u5a5.bench14.gamepad@nucleo_u5a5zj_q/stm32u5a5xx": {
+  "used_ram": 69632,
+  "used_rom": 210944
  },
  "app.remappr.keyboard.nucleo_u5a5.bench14.hid_mouse@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 59392,

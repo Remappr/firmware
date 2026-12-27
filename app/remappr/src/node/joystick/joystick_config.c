@@ -13,6 +13,12 @@
  * lowest config layer (remappr_part_legacy_set), and SET_AXIS_MAP's flags and
  * SET_DEADZONE set the part's settings live. Kept for one release.
  *
+ * In a node that is a keyboard too, the keyboard owns the one config descriptor
+ * and the direct actions of every position (kb_config.c). This file then takes its
+ * table as a config consumer, and its verbs reach the one control core as a
+ * contributor. A v1 table is refused there: the part's lowest config layer has one
+ * owner, the keyboard's matrix timing.
+ *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 // Pattern check: no GoF pattern (-) — rejected — device-config glue mirroring app/mouse/src/mouse_config.c; check/apply plus a Zephyr-style ops struct
@@ -42,10 +48,13 @@ LOG_MODULE_REGISTER(remappr_joystick_cfg, LOG_LEVEL_INF);
 static struct remappr_joystick_config cfg;
 /* The report axis each input drives now: the config's, with a live tweak. */
 static uint8_t out_axis[REMAPPR_JOY_INPUTS_MAX];
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 static struct remappr_action_binding binds[JOYSTICK_POSITIONS_MAX];
 static uint16_t bind_count;
+#endif
 static uint32_t generation;
 static uint32_t applied;
+
 uint8_t joystick_out_axis(uint8_t input)
 {
 	return (input < REMAPPR_JOY_INPUTS_MAX) ? out_axis[input] : REMAPPR_JOY_AXIS_OFF;
@@ -56,6 +65,7 @@ uint8_t joystick_hat_ways(void)
 	return cfg.hat_ways;
 }
 
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 const struct remappr_action *joystick_binding(uint16_t position)
 {
 	for (uint16_t i = 0; i < bind_count; i++) {
@@ -65,6 +75,7 @@ const struct remappr_action *joystick_binding(uint16_t position)
 	}
 	return NULL;
 }
+#endif
 
 uint32_t joystick_config_generation(void)
 {
@@ -76,6 +87,7 @@ uint32_t joystick_config_applied(void)
 	return applied;
 }
 
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 /* The shaping of input @p input a v1 entry @p a names, as part entries at
  * @p out. @return how many. */
 static uint16_t legacy_of(uint8_t input, const struct remappr_joy_axis_cfg *a,
@@ -120,6 +132,7 @@ static void hand_legacy(const struct remappr_joystick_config *c)
 	}
 	remappr_part_legacy_set(e, n);
 }
+#endif /* !CONFIG_REMAPPR_NODE_KEYBOARD */
 
 /* The config in force, live tweaks dropped. */
 static void take(const struct remappr_joystick_config *c)
@@ -128,7 +141,9 @@ static void take(const struct remappr_joystick_config *c)
 	for (uint8_t i = 0; i < REMAPPR_JOY_INPUTS_MAX; i++) {
 		out_axis[i] = cfg.axis[i].out_axis;
 	}
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 	hand_legacy(c);
+#endif
 	applied++;
 	generation++;
 }
@@ -139,12 +154,39 @@ static void take(const struct remappr_joystick_config *c)
 
 #include <remappr/board_caps.h>
 #include <remappr/byte_order.h>
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD)
+#include <remappr/config_consumer.h>
+#include <remappr/control_contributor.h>
+#endif
 #include <remappr/device_config.h>
 #include <remappr/device_runtime.h>
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
 #include <remappr/input_layout_dt.h> /* GET_INPUT_LAYOUT (input-layout plan §2) */
 #endif
 
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD)
+static int table_check(const uint8_t *blob, size_t len)
+{
+	struct remappr_joystick_config c;
+	const int rc = remappr_config_decode_joystick(blob, len, &c);
+
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+	return (c.version == 1U) ? REMAPPR_CONFIG_ERR_TABLE_VER : REMAPPR_CONFIG_OK;
+}
+
+static void table_apply(const uint8_t *blob, size_t len)
+{
+	struct remappr_joystick_config c;
+
+	/* A NULL blob, or one the gate never passed, leaves the defaults. */
+	(void)remappr_config_decode_joystick(blob, len, &c);
+	take(&c);
+}
+
+REMAPPR_CONFIG_CONSUMER_DEFINE(joystick_tbl, table_check, table_apply);
+#else
 /* TBL_ACTION_BINDING: at most one action per position, inside the positions a
  * joystick has. Kinds and codes this firmware does not know pass (a config
  * for newer firmware); the default then covers that button. */
@@ -248,6 +290,7 @@ static int apply(const uint8_t *blob, size_t len)
 		cfg.hat_ways, (unsigned int)__builtin_popcount(cfg.axis_set), bind_count);
 	return 0;
 }
+#endif /* CONFIG_REMAPPR_NODE_KEYBOARD */
 
 /* ---- JOYSTICK verbs (input-layout plan §4) ------------------------------- */
 
@@ -374,6 +417,27 @@ static void sticks_radial(const struct remappr_input_table *t)
 }
 #endif
 
+#if defined(CONFIG_REMAPPR_NODE_KEYBOARD)
+/* Into the node's one control core. */
+static void control_wire(struct remappr_control *c)
+{
+	remappr_control_set_joystick_ops(c, &joystick_ops, NULL);
+}
+
+REMAPPR_CONTROL_CONTRIBUTOR_DEFINE(joystick_control, control_wire);
+
+int joystick_config_init(void)
+{
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+	struct remappr_input_table t = {0};
+
+	if (remappr_input_layout_dt(&t)) {
+		sticks_radial(&t);
+	}
+#endif
+	return 0;
+}
+#else
 static struct remappr_device_config_desc desc = {
 	.info = {
 		.schema_version = REMAPPR_BLOB_READER_VERSION,
@@ -458,15 +522,18 @@ int joystick_config_init(void)
 #endif
 	return rc;
 }
+#endif /* CONFIG_REMAPPR_NODE_KEYBOARD */
 
 #else /* !CONFIG_REMAPPR_DEVICE_CONFIG */
 
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD)
 int joystick_config_boot_load(const uint8_t **blob, size_t *len)
 {
 	ARG_UNUSED(blob);
 	ARG_UNUSED(len);
 	return -ENOENT; /* no store: the image runs on its built-in settings */
 }
+#endif
 
 int joystick_config_init(void)
 {

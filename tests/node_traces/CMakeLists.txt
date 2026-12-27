@@ -18,8 +18,15 @@ file(GLOB function_sources CONFIGURE_DEPENDS ${NODE_DIR}/keyboard/*.c)
 set(golden ${CMAKE_CURRENT_SOURCE_DIR}/golden)
 if(CONFIG_REMAPPR_NODE_MOUSE) # a trackball: scripts and golden files of its own
 	file(GLOB mouse_sources CONFIGURE_DEPENDS ${NODE_DIR}/mouse/*.c)
-	list(APPEND function_sources ${mouse_sources} src/test_composite.c)
-	string(APPEND golden /composite)
+	list(APPEND function_sources ${mouse_sources})
+	if(CONFIG_REMAPPR_NODE_JOYSTICK) # and gamepad controls
+		file(GLOB joystick_sources CONFIGURE_DEPENDS ${NODE_DIR}/joystick/*.c)
+		list(APPEND function_sources ${joystick_sources} src/test_gamepad.c)
+		string(APPEND golden /gamepad)
+	else()
+		list(APPEND function_sources src/test_composite.c)
+		string(APPEND golden /composite)
+	endif()
 else()
 	list(APPEND function_sources src/test_node_traces.c)
 endif()
@@ -42,6 +49,9 @@ if(CONFIG_REMAPPR_NODE_MOUSE)
 	# coordinator's merge of its members' pointers, whose bus the scripts play.
 	target_compile_definitions(app PRIVATE CONFIG_BT_PERIPHERAL_PREF_MIN_INT=6
 		CONFIG_REMAPPR_CLUSTER_MOTION=1)
+endif()
+if(CONFIG_REMAPPR_NODE_JOYSTICK)
+	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_HID_GAMEPAD=1)
 endif()
 target_sources(native_simulator INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/host.c)
 # The node owns main(); the test runs it in a thread of its own.
