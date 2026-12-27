@@ -1,0 +1,28 @@
+      0  > push a config
+   1600  keys mods 00
+   1600  keys mods 00
+   3000  > config answered 0
+   3000  > member 0: 1 x 4 keys, 0 encoders, 0 sliders, side 255
+   3000  > member 0 is plugged in
+   4000  > member 0 position 0 down
+   4000  > member 0 position 1 down
+   4000  keys mods 00 : r
+   4202  keys mods 02 : r
+   4300  > another coordinator takes over
+   4300  keys mods 02
+   4300  keys mods 00
+   5000  > key 0 down
+   5000  keys mods 00 : a
+   5030  > key 0 up
+   5030  keys mods 00
+   5060  > another coordinator is gone
+   6000  > member 0 position 0 up
+   6000  > member 0 position 1 up
+   6030  > member 0 position 0 down
+   6030  keys mods 00 : r
+   6090  > member 0 position 0 up
+   6090  keys mods 00
+   6110  node 0 side 255 from 0
+   6110  member 0 side 255 from 17
+   6110  inputs dropped: 0 of no place, 0 out of range
+   7110  end

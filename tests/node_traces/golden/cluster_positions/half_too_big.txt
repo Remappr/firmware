@@ -1,0 +1,32 @@
+      0  leds 800000 800000 800000 800000
+      0  > set side 0
+      1  > member 0: 1 x 4 keys, 3 encoders, 2 sliders, side 1
+      1  > member 0 is plugged in
+   1000  > member 0 position 0 down
+   1000  keys mods 00 : r
+   1060  > member 0 position 0 up
+   1060  keys mods 00
+   1080  > member 0 encoder 0 turns 1
+   1080  keys mods 00 : x34
+   1080  keys mods 00
+   1100  node 0 side 0 from 0
+   1100  member 0 side 1 from 17
+   1100  inputs dropped: 0 of no place, 0 out of range
+   1100  > member 0 is unplugged
+   1300  > member 0: 1 x 18 keys, 0 encoders, 0 sliders, side 1
+   1300  > member 1: 1 x 4 keys, 0 encoders, 0 sliders, side 1
+   1300  > member 0 is plugged in
+   2000  > member 1 is plugged in
+   3000  > member 0 position 0 down
+   3000  keys mods 00 : 9
+   3060  > member 0 position 0 up
+   3060  keys mods 00
+   3080  > member 1 position 0 down
+   3080  keys mods 00 : r
+   3140  > member 1 position 0 up
+   3140  keys mods 00
+   3160  node 0 side 0 from 0
+   3160  member 0 side 1 from 34
+   3160  member 1 side 1 from 17
+   3160  inputs dropped: 0 of no place, 0 out of range
+   4160  end

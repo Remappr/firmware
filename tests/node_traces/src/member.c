@@ -26,6 +26,10 @@ static struct member {
 	uint16_t id; /* the short id the node gave it, 0 = none */
 	bool asked;  /* the node greeted it since it last answered */
 	bool alive;
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	struct member_inputs has; /* no keys: it sends usages */
+	bool usages;              /* what the node last asked it for */
+#endif
 } members[] = {
 	{.uart = DEVICE_DT_GET(DT_NODELABEL(member_uart0))},
 	{.uart = DEVICE_DT_GET(DT_NODELABEL(member_uart1))},
@@ -48,6 +52,27 @@ static void put_control(struct member *m, uint8_t type, const uint8_t *payload, 
 	zassert_equal(uart_emul_put_rx_data(m->uart, frame, n), n);
 }
 
+/* The node's greeting says whether it takes a member's positions. */
+static void hear_mode(struct member *m, const uint8_t *payload, uint16_t len)
+{
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	struct remappr_hello h;
+
+	zassert_equal(remappr_hello_decode(payload, len, &h), REMAPPR_NP_OK);
+	const bool usages = (h.caps & REMAPPR_NODE_CAP_POSITION) == 0U;
+
+	if (m->has.rows != 0U && usages != m->usages) {
+		trace_rec("node asks member %u for %s", (unsigned int)(m - members),
+			  usages ? "usages" : "positions");
+	}
+	m->usages = usages;
+#else
+	ARG_UNUSED(m);
+	ARG_UNUSED(payload);
+	ARG_UNUSED(len);
+#endif
+}
+
 /* What the node sent it: only its greeting and the id it grants matter. */
 static void listen(struct member *m)
 {
@@ -67,6 +92,7 @@ static void listen(struct member *m)
 						      &h, &payload) == REMAPPR_NP_OK) {
 			if (h.type == REMAPPR_PKT_HELLO) {
 				m->asked = true;
+				hear_mode(m, payload, h.len);
 			} else if (h.type == REMAPPR_PKT_NODE_INFO) {
 				m->id = sys_get_le16(payload);
 			}
@@ -77,7 +103,7 @@ static void listen(struct member *m)
 
 static void put_hello(struct member *m)
 {
-	const struct remappr_hello hello = {
+	struct remappr_hello hello = {
 		.proto_min = REMAPPR_NODE_PROTO_VERSION,
 		.proto_max = REMAPPR_NODE_PROTO_VERSION,
 		.port_count = 1,
@@ -86,7 +112,24 @@ static void put_hello(struct member *m)
 		.uid = {0xDE, 0xAD, 0xBE, (uint8_t)(m - members)},
 	};
 	uint8_t payload[REMAPPR_CTRL_MAX_PAYLOAD];
-	const int n = remappr_hello_encode(&hello, payload, sizeof(payload));
+	int n;
+
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	if (m->has.rows != 0U) {
+		hello.caps = REMAPPR_NODE_CAP_POSITION | REMAPPR_NODE_CAP_GEOMETRY |
+			     REMAPPR_NODE_CAP_SLIDERS | REMAPPR_NODE_CAP_SIDE;
+		hello.uid_len = 8U;
+		hello.has_geometry = true;
+		hello.rows = m->has.rows;
+		hello.cols = m->has.cols;
+		hello.encoder_count = m->has.encoders;
+		hello.has_sliders = true;
+		hello.slider_count = m->has.sliders;
+		hello.has_side = true;
+		hello.side = m->has.side;
+	}
+#endif
+	n = remappr_hello_encode(&hello, payload, sizeof(payload));
 
 	zassert_true(n > 0);
 	put_control(m, REMAPPR_PKT_HELLO, payload, n);
@@ -164,7 +207,16 @@ void member_silent(unsigned int member)
 	members[member].alive = false;
 }
 
-void member_sends(unsigned int member, uint8_t kind, uint16_t id, bool pressed)
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+void member_has(unsigned int member, struct member_inputs has)
+{
+	trace_rec("> member %u: %u x %u keys, %u encoders, %u sliders, side %u", member, has.rows,
+		  has.cols, has.encoders, has.sliders, has.side);
+	members[member].has = has;
+}
+#endif
+
+void member_sends(unsigned int member, uint8_t kind, uint16_t id, bool pressed, uint32_t age_ms)
 {
 	struct member *const m = &members[member];
 	const struct remappr_input_event ev = {
@@ -172,6 +224,11 @@ void member_sends(unsigned int member, uint8_t kind, uint16_t id, bool pressed)
 		.pressed = pressed,
 		.src = (uint8_t)m->id,
 		.input_id = id,
+		/* 16 us units of the coordinator's clock, which a member shares */
+		.timestamp = (age_ms == 0U)
+				     ? 0U
+				     : (uint16_t)((remappr_node_bus_cluster_now_us() -
+						   age_ms * 1000U) / 16U) | 1U,
 	};
 	uint8_t frame[REMAPPR_INPUT_EVENT_FRAME_MAX];
 	const int n = remappr_input_event_frame(&ev, frame, sizeof(frame));

@@ -27,6 +27,9 @@ if(CONFIG_REMAPPR_NODE_MOUSE) # a trackball: scripts and golden files of its own
 		list(APPEND function_sources src/test_composite.c)
 		string(APPEND golden /composite)
 	endif()
+elseif(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) # a coordinator that takes positions
+	list(APPEND function_sources src/test_cluster_positions.c)
+	string(APPEND golden /cluster_positions)
 elseif(CONFIG_REMAPPR_NODE_BUS) # a cluster's coordinator
 	list(APPEND function_sources src/test_cluster.c)
 	string(APPEND golden /cluster)

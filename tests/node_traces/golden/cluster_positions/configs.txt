@@ -1,0 +1,78 @@
+      0  > member 0: 1 x 4 keys, 0 encoders, 0 sliders, side 255
+      0  > member 0 is plugged in
+     60  node asks member 0 for usages
+   1000  # the built-in keymap has no room for it
+   1000  > member 0 key 04 down
+   1000  keys mods 00 : a
+   1020  > member 0 key 04 up
+   1020  keys mods 00
+   1040  > push a config
+   2640  keys mods 00
+   2640  keys mods 00
+   2694  node asks member 0 for positions
+   4000  > config answered 0
+   4000  > member 0 position 0 down
+   4000  keys mods 00 : r
+   4060  > member 0 position 0 up
+   4060  keys mods 00
+   4080  node 0 side 255 from 0
+   4080  member 0 side 255 from 17
+   4080  inputs dropped: 0 of no place, 0 out of range
+   4080  > push a config
+   5730  keys mods 00
+   5730  keys mods 00
+   7000  > config answered 0
+   7000  > member 0 position 0 down
+   7042  keys mods 00 : u
+   7060  > member 0 position 0 up
+   7060  keys mods 00
+   7080  node 0 side 255 from 0
+   7080  member 0 side 255 from 20
+   7080  inputs dropped: 0 of no place, 0 out of range
+   7080  # held through a push
+   7080  > member 0 position 1 down
+   7080  keys mods 00 : v
+   7100  > push a config
+   8700  keys mods 00
+   8700  keys mods 00
+   8700  keys mods 00
+  10000  > config answered 0
+  10000  > member 0 position 1 up
+  10020  > member 0 position 1 down
+  10080  > member 0 position 1 up
+  10080  keys mods 00 : s
+  10080  keys mods 00
+  10100  > push a config
+  11750  keys mods 00
+  11750  keys mods 00
+  11808  node asks member 0 for usages
+  13000  > config answered 0
+  13000  > member 0 key 05 down
+  13000  keys mods 00 : b
+  13020  > member 0 key 05 up
+  13020  keys mods 00
+  13040  > push a config
+  14690  keys mods 00
+  14690  keys mods 00
+  16000  > config answered 0
+  16000  > push a config
+  17500  keys mods 00
+  17500  keys mods 00
+  19000  > config answered 0
+  19000  > member 0 key 06 down
+  19000  keys mods 00 : c
+  19020  > member 0 key 06 up
+  19020  keys mods 00
+  19040  node 0 side 255 from 0
+  19040  member 0 side 255 from -1
+  19040  inputs dropped: 0 of no place, 0 out of range
+  19040  > push a config
+  20640  keys mods 00
+  20640  keys mods 00
+  20674  node asks member 0 for positions
+  22000  > config answered 0
+  22000  > member 0 position 0 down
+  22000  keys mods 00 : r
+  22060  > member 0 position 0 up
+  22060  keys mods 00
+  23080  end

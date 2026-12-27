@@ -23,6 +23,9 @@
 #include <dt-bindings/remappr/layout.h>
 #include <remappr/behavior_table.h> /* REMAPPR_MOUSE_KEY */
 #include <remappr/ble.h>
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+#include <remappr/cluster_ns.h>
+#endif
 #include <remappr/control.h>
 #include <remappr/control_usb.h>
 #include <remappr/device_config.h>
@@ -515,7 +518,13 @@ static void push_quiet(void (*config)(struct bb *b), uint8_t *status)
 		version = 1U + 100U * atoi(host_env("TRACE_PART"));
 	}
 	bb_init(&b);
-	bb_personality(&b, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	bb_table_begin(&b, REMAPPR_TBL_PERSONALITY, 1);
+	bb_put8(&b, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	if (IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)) {
+		bb_put8(&b, 0U); /* no role */
+		bb_put8(&b, REMAPPR_FWD_MODE_PHYSICAL);
+	}
+	bb_table_end(&b);
 	config(&b);
 	node_blob_end(&b, ++version);
 	*status = node_push(&b);
@@ -559,19 +568,59 @@ void set_rate(uint16_t hz)
 }
 
 /* One universal request, asked of the node's control core. @return its data. */
-static const uint8_t *ask_node(uint8_t ns, uint8_t cmd)
+static const uint8_t *ask_node_with(uint8_t ns, uint8_t cmd, const uint8_t *arg, uint8_t len)
 {
 	static uint8_t resp[1024];
-	const uint8_t req[13] = {REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION, ns, 0, 1,
-				 0, 0, 0, 0, cmd};
+	uint8_t req[13 + 8] = {REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION, ns, 0, 1,
+			       0, 0, 0, 0, cmd, 0, len};
 	const uint8_t *const inner = &resp[1 + REMAPPR_UCH_LEN];
-	const size_t n = remappr_control_dispatch_universal(remappr_device_config_control(), req,
-							    sizeof(req), resp, sizeof(resp));
+	size_t n;
 
-	zassert_true(n > 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN);
+	zassert_true(len <= 8U);
+	if (len != 0U) {
+		memcpy(&req[13], arg, len);
+	}
+	n = remappr_control_dispatch_universal(remappr_device_config_control(), req,
+							    13U + len, resp, sizeof(resp));
+
+	zassert_true(n >= 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN);
 	zassert_equal(inner[2], REMAPPR_CTRL_OK);
 	return &inner[REMAPPR_CONTROL_RESP_HDR_LEN];
 }
+
+static const uint8_t *ask_node(uint8_t ns, uint8_t cmd)
+{
+	return ask_node_with(ns, cmd, NULL, 0U);
+}
+
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+void set_side(uint8_t side)
+{
+	const uint8_t arg[3] = {0U, 0U, side}; /* this node */
+
+	trace_rec("> set side %u", side);
+	(void)ask_node_with(REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_SET_SIDE, arg, sizeof(arg));
+	until(k_uptime_get() + 1);
+}
+
+void show_places(void)
+{
+	const uint8_t *d;
+	uint8_t total = 1U;
+
+	for (uint8_t i = 0U; i < total; i++) {
+		d = ask_node_with(REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_GET_MEMBERS, &i, 1U);
+		total = d[0];
+		d += REMAPPR_CLUSTER_MEMBERS_HDR_LEN;
+		trace_rec("%s %u side %u from %d", i == 0U ? "node" : "member",
+			  i == 0U ? 0U : d[2 + 3], d[10], (int16_t)sys_get_le16(&d[21]));
+	}
+	d = ask_node(REMAPPR_NS_COMMON, REMAPPR_CMD_GET_CLUSTER_DIAG);
+	d += REMAPPR_CONTROL_CLUSTER_DIAG_HDR_LEN + d[5] * REMAPPR_CONTROL_CLUSTER_DIAG_PEER_LEN;
+	trace_rec("inputs dropped: %u of no place, %u out of range", sys_get_le32(&d[0]),
+		  sys_get_le32(&d[4]));
+}
+#endif
 
 void show_node(void)
 {
@@ -655,33 +704,33 @@ void motion(int dx, int dy)
 void member_key(unsigned int member, uint8_t usage, bool pressed)
 {
 	trace_rec("> member %u key %02x %s", member, usage, pressed ? "down" : "up");
-	member_sends(member, REMAPPR_INPUT_KEY, usage, pressed);
+	member_sends(member, REMAPPR_INPUT_KEY, usage, pressed, 0U);
 }
 
 void member_media(unsigned int member, uint16_t usage)
 {
 	trace_rec("> member %u media %03x", member, usage);
-	member_sends(member, REMAPPR_INPUT_CONSUMER, usage, usage != 0U);
+	member_sends(member, REMAPPR_INPUT_CONSUMER, usage, usage != 0U, 0U);
 }
 
 void member_system(unsigned int member, uint16_t usage)
 {
 	trace_rec("> member %u system control %02x", member, usage);
-	member_sends(member, REMAPPR_INPUT_SYSCTRL, usage, usage != 0U);
+	member_sends(member, REMAPPR_INPUT_SYSCTRL, usage, usage != 0U, 0U);
 }
 
 void member_pointer(unsigned int member, uint8_t op, uint8_t code, bool pressed)
 {
 	trace_rec("> member %u pointer op %u code %u %s", member, op, code,
 		  pressed ? "down" : "up");
-	member_sends(member, REMAPPR_INPUT_POINTER, (uint16_t)((op << 8) | code), pressed);
+	member_sends(member, REMAPPR_INPUT_POINTER, (uint16_t)((op << 8) | code), pressed, 0U);
 }
 
 void member_button(uint8_t button, bool pressed)
 {
 	trace_rec("> member button %u %s", button, pressed ? "down" : "up");
 	member_sends(0U, REMAPPR_INPUT_POINTER, (uint16_t)((REMAPPR_MOUSE_KEY << 8) | button),
-		     pressed);
+		     pressed, 0U);
 }
 
 static void member_pair(uint8_t kind, int32_t hi, int32_t lo)
@@ -689,7 +738,7 @@ static void member_pair(uint8_t kind, int32_t hi, int32_t lo)
 	struct remappr_input_event ev;
 
 	zassert_ok(remappr_input_pair_pack(kind, &hi, &lo, &ev));
-	member_sends(0U, kind, ev.input_id, false);
+	member_sends(0U, kind, ev.input_id, false, 0U);
 }
 
 void member_motion(int8_t dx, int8_t dy)
@@ -703,6 +752,33 @@ void member_scroll(int8_t wheel, int8_t hwheel)
 	trace_rec("> member scroll %d %d", wheel, hwheel);
 	member_pair(REMAPPR_INPUT_SCROLL, wheel, hwheel);
 }
+
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+void member_late(unsigned int member, uint16_t pos, bool pressed, uint32_t age_ms)
+{
+	trace_rec("> member %u position %u %s, %u ms ago", member, pos, pressed ? "down" : "up",
+		  age_ms);
+	member_sends(member, REMAPPR_INPUT_KEY, pos, pressed, age_ms);
+}
+
+void member_position(unsigned int member, uint16_t pos, bool pressed)
+{
+	trace_rec("> member %u position %u %s", member, pos, pressed ? "down" : "up");
+	member_sends(member, REMAPPR_INPUT_KEY, pos, pressed, 0U);
+}
+
+void member_turns(unsigned int member, uint8_t encoder, bool clockwise)
+{
+	trace_rec("> member %u encoder %u turns %d", member, encoder, clockwise ? 1 : -1);
+	member_sends(member, REMAPPR_INPUT_ENCODER, encoder, clockwise, 0U);
+}
+
+void member_slides(unsigned int member, uint8_t slider, uint8_t to)
+{
+	trace_rec("> member %u slider %u at %u", member, slider, to);
+	member_sends(member, REMAPPR_INPUT_SLIDER, (uint16_t)((to << 8) | slider), false, 0U);
+}
+#endif
 
 void boot_with_members(unsigned int count)
 {
