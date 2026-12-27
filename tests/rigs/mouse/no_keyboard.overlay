@@ -1,0 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception */
+/* A mouse with media and system keys but no USB keyboard interface. */
+&hid_kbd {
+	status = "disabled";
+};

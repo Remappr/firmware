@@ -42,3 +42,14 @@ tests:
     extra_dtc_overlay_files: [app.overlay, strip.overlay, joystick.overlay, inputs.overlay]
     extra_configs:
       - CONFIG_REMAPPR_NODE_JOYSTICK=y
+  # Media and system keys on buttons, with no USB keyboard interface.
+  remappr.node_safe_mode.media.mouse:
+    extra_conf_files: [media.conf]
+    extra_dtc_overlay_files: [app.overlay, media.overlay]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_MOUSE=y
+  remappr.node_safe_mode.media.joystick:
+    extra_conf_files: [media.conf]
+    extra_dtc_overlay_files: [app.overlay, joystick.overlay, media.overlay]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_JOYSTICK=y

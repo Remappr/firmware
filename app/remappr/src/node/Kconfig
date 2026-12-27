@@ -30,6 +30,10 @@ config REMAPPR_NODE_JOYSTICK
 config REMAPPR_HID
 	default y if $(dt_nodelabel_enabled,hid_kbd) && $(DT_UDC)
 
+# Media and system control on a mouse or joystick whose board turned hid_kbd off.
+config REMAPPR_HID_AUX
+	default y if !REMAPPR_HID && !REMAPPR_NODE_KEYBOARD && $(DT_UDC) && ($(dt_nodelabel_enabled,hid_consumer) || $(dt_nodelabel_enabled,hid_sysctrl))
+
 config REMAPPR_HID_MOUSE
 	default y if $(dt_nodelabel_enabled,hid_mouse) && $(DT_UDC)
 

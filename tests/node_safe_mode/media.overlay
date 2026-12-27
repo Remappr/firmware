@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception */
+/* A mouse or joystick with media keys and no keyboard: its board turned hid_kbd off. */
+#include <remappr/mouse-hid.dtsi>
+
+&hid_kbd {
+	status = "disabled";
+};

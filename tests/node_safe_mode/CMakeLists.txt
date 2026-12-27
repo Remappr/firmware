@@ -44,6 +44,15 @@ elseif(CONFIG_TEST_NODE_INPUTS)
 		${CMAKE_CURRENT_SOURCE_DIR}/../node_traces/src/test_positions.c)
 	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_HOST_LINK=1)
 	target_include_directories(app PRIVATE ${FW_DIR}/subsys/remappr/host_link/include)
+elseif(CONFIG_TEST_NODE_MEDIA)
+	# The real host-link arbiter and media interfaces, over stubbed HID devices.
+	set(LINK_DIR ${FW_DIR}/subsys/remappr/host_link)
+	target_sources(app PRIVATE src/test_node_media.c ${FW_DIR}/subsys/remappr/hid/hid.c
+		${LINK_DIR}/host_link.c ${LINK_DIR}/host_link_sinks.c)
+	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_HID_AUX=1
+		CONFIG_REMAPPR_HID_LOG_LEVEL=2 CONFIG_REMAPPR_HOST_LINK=1
+		CONFIG_REMAPPR_HOST_LINK_REPLAY_MS=20 CONFIG_REMAPPR_HOST_LINK_LOG_LEVEL=2)
+	target_include_directories(app PRIVATE ${LINK_DIR}/include)
 else()
 	target_sources(app PRIVATE src/test_node_safe_mode.c)
 endif()

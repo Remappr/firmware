@@ -23,6 +23,26 @@ if(CONFIG_REMAPPR_NODE_KEYBOARD AND CONFIG_REMAPPR_NODE_MOUSE AND
 		"hid_mouse, in the devicetree (remappr/keyboard-hid.dtsi has them).")
 endif()
 
+# USB does not start with an interface enabled that nothing registers. hid_consumer
+# and hid_sysctrl work without hid_kbd on a mouse or joystick (REMAPPR_HID_AUX).
+dt_nodelabel(udc NODELABEL "zephyr_udc0")
+if(udc AND NOT CONFIG_REMAPPR_HID)
+	dt_node_has_status(udc_on PATH "${udc}" STATUS okay)
+	dt_nodelabel(kbd NODELABEL "hid_kbd")
+	if(udc_on AND kbd AND CONFIG_REMAPPR_NODE_KEYBOARD)
+		message(FATAL_ERROR "A keyboard needs its USB interface: enable hid_kbd in the "
+			"devicetree.")
+	endif()
+	dt_nodelabel(nkro NODELABEL "hid_nkro")
+	if(udc_on AND nkro)
+		dt_node_has_status(nkro_on PATH "${nkro}" STATUS okay)
+		if(nkro_on)
+			message(FATAL_ERROR "hid_nkro is enabled without hid_kbd, which it falls "
+				"back to: enable hid_kbd in the devicetree, or turn hid_nkro off.")
+		endif()
+	endif()
+endif()
+
 # The node runtime's one main(), then the functions of this node.
 target_sources(app PRIVATE main.c)
 zephyr_linker_sources(SECTIONS node_sections.ld)

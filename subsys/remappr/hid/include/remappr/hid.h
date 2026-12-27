@@ -41,6 +41,16 @@ extern "C" {
  */
 int remappr_hid_init(void);
 
+/**
+ * Register the consumer and system-control interfaces the board enables, on a
+ * device without the keyboard interface (CONFIG_REMAPPR_HID_AUX). It has only
+ * remappr_hid_consumer() and remappr_hid_sysctrl() of this module. Call it before
+ * remappr_usbd_start().
+ *
+ * @return 0 on success, negative errno otherwise.
+ */
+int remappr_hid_aux_register(void);
+
 /** @return true once the host has selected a configuration and the IN endpoint
  *  is ready to accept reports, and the bus is not suspended
  *  (remappr_usbd_suspended()).

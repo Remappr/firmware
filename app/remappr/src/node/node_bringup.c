@@ -22,9 +22,10 @@
 #include <remappr/link_profile.h>
 #endif
 #endif
-#if defined(CONFIG_REMAPPR_HID)
+#if defined(CONFIG_REMAPPR_HID) || defined(CONFIG_REMAPPR_HID_AUX)
 #include <remappr/hid.h>
-#else
+#endif
+#if !defined(CONFIG_REMAPPR_HID)
 #include <remappr/usbd.h>
 #endif
 #if defined(CONFIG_REMAPPR_HID_GAMEPAD)
@@ -83,6 +84,12 @@ int node_usb_start(void)
 #else
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 	err = remappr_hid_mouse_register();
+	if (err) {
+		return err;
+	}
+#endif
+#if defined(CONFIG_REMAPPR_HID_AUX)
+	err = remappr_hid_aux_register();
 	if (err) {
 		return err;
 	}

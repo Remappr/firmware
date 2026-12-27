@@ -1062,6 +1062,27 @@ ZTEST(host_link, test_gamepad_neutral_on_switch)
 	zassert_mem_equal(rec[1].last_gamepad, pad, sizeof(pad));
 }
 
+/* A mouse with media keys and no USB keyboard: a keyboard report (the engine
+ * sends one on each new config) is dropped there, and nothing is owed. */
+ZTEST(host_link, test_keyboard_report_on_a_link_without_keyboard)
+{
+	static const struct remappr_hid_sink mouse_media = {
+		.name = "USB mouse", .priority = REMAPPR_XPORT_USB,
+		.ready = mock0_ready, .mouse = mock0_mouse, .consumer = mock0_consumer,
+	};
+	struct remappr_kbd_state s = {0};
+
+	zassert_ok(remappr_host_link_register(&mouse_media));
+	rec[0].ready = true;
+	zassert_ok(remappr_host_link_submit(&s));
+	remappr_kbd_set_key(&s, 0x04, true);
+	zassert_ok(remappr_host_link_submit(&s));
+	k_msleep(2 * CONFIG_REMAPPR_HOST_LINK_REPLAY_MS);
+	zassert_false(remappr_host_link_replay_due());
+	remappr_host_link_consumer(0xE9);
+	zassert_equal(rec[0].last_consumer, 0xE9);
+}
+
 /* A gamepad-only sink (the joystick's USB) registers like a pointer-only one. */
 ZTEST(host_link, test_register_gamepad_only_sink)
 {

@@ -3,7 +3,8 @@
  * what still reaches the host, through the real host-link arbiter and the real
  * keyboard interface (subsys/remappr/hid/hid.c) over stubbed HID devices. The
  * same cases run with every interface on and with NKRO, or media and system
- * control, or all three off (testcase.yaml).
+ * control, or all three off, and on a mouse with media keys but no keyboard
+ * interface (testcase.yaml).
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
@@ -16,11 +17,13 @@
 
 #include <remappr/function.h>
 #include <remappr/hid.h>
+#include <remappr/hid_mouse.h>
 #include <remappr/host_link.h>
 #include <remappr/usbd.h>
 
 LOG_MODULE_REGISTER(remappr_usbd, CONFIG_REMAPPR_HID_LOG_LEVEL);
 
+#define HAVE_KEYBOARD IS_ENABLED(CONFIG_REMAPPR_HID)
 #define HAVE_NKRO     DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(hid_nkro))
 #define HAVE_CONSUMER DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(hid_consumer))
 #define HAVE_SYSCTRL  DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(hid_sysctrl))
@@ -54,6 +57,19 @@ int hid_device_register(const struct device *dev, const uint8_t *const rdesc, co
 	return 0;
 }
 
+static bool suspended;
+static unsigned int wakeups;
+static bool reading = true; /* the host polls the interfaces */
+
+static void host_read(const struct device *dev)
+{
+	for (size_t i = 0; i < dev_count; i++) {
+		if (devs[i] == dev && dev_ops[i]->input_report_done != NULL) {
+			dev_ops[i]->input_report_done(dev, NULL);
+		}
+	}
+}
+
 int hid_device_submit_report(const struct device *dev, const uint16_t size,
 			     const uint8_t *const report)
 {
@@ -61,6 +77,9 @@ int hid_device_submit_report(const struct device *dev, const uint16_t size,
 	sent[sent_count].iface = dev->name;
 	sent[sent_count].len = size;
 	memcpy(sent[sent_count++].data, report, size);
+	if (reading) {
+		host_read(dev);
+	}
 	return 0;
 }
 
@@ -71,7 +90,7 @@ int remappr_usbd_start(void)
 
 bool remappr_usbd_suspended(void)
 {
-	return false;
+	return suspended;
 }
 
 bool remappr_usbd_reachable(void)
@@ -81,8 +100,23 @@ bool remappr_usbd_reachable(void)
 
 int remappr_usbd_wakeup(void)
 {
+	wakeups++;
 	return 0;
 }
+
+#if defined(CONFIG_REMAPPR_HID_AUX)
+/* The pointer whose sink the media keys ride. */
+bool remappr_hid_mouse_ready(void)
+{
+	return remappr_usbd_reachable();
+}
+
+int remappr_hid_mouse_submit(const struct remappr_radio_mouse *m)
+{
+	ARG_UNUSED(m);
+	return 0;
+}
+#endif
 
 int remappr_usbd_hid_get_report_nop(const struct device *dev, uint8_t type, uint8_t id,
 				    uint16_t len, uint8_t *buf)
@@ -125,13 +159,14 @@ static void press(struct remappr_kbd_state *st, uint8_t usage, bool pressed)
 
 ZTEST(hid_interfaces, test_only_enabled_interfaces_register)
 {
-	zassert_equal(dev_count, 1U + HAVE_NKRO + HAVE_CONSUMER + HAVE_SYSCTRL);
-	zassert_true(remappr_hid_ready());
-	zassert_equal(REMAPPR_FUNCTION_BITS, REMAPPR_FN_KBD |
+	zassert_equal(dev_count, HAVE_KEYBOARD + HAVE_NKRO + HAVE_CONSUMER + HAVE_SYSCTRL);
+	zassert_true(remappr_host_link_own_ready());
+	zassert_equal(REMAPPR_FUNCTION_BITS, (HAVE_KEYBOARD ? REMAPPR_FN_KBD : REMAPPR_FN_POINTER) |
 						     (HAVE_CONSUMER ? REMAPPR_FN_CONSUMER : 0U) |
 						     (HAVE_SYSCTRL ? REMAPPR_FN_SYSCTRL : 0U));
 }
 
+#if defined(CONFIG_REMAPPR_HID)
 ZTEST(hid_interfaces, test_6kro_uses_the_boot_keyboard)
 {
 	struct remappr_kbd_state st = {0};
@@ -169,6 +204,18 @@ ZTEST(hid_interfaces, test_nkro_falls_back_to_the_boot_keyboard)
 	expect_settled(2);
 }
 
+#else
+/* The engine reports "every key up" on each new config: dropped, not owed. */
+ZTEST(hid_interfaces, test_keyboard_report_is_dropped)
+{
+	struct remappr_kbd_state st = {0};
+
+	press(&st, 0x04, true);
+	press(&st, 0x04, false);
+	expect_settled(0);
+}
+#endif
+
 /* A media or system key without its interface is dropped, its release too, and
  * the keyboard goes on. */
 static void aux_key(void (*send)(uint16_t usage), uint16_t usage, bool have, const char *iface)
@@ -184,8 +231,10 @@ static void aux_key(void (*send)(uint16_t usage), uint16_t usage, bool have, con
 	}
 	expect_settled(n);
 	press(&st, 0x04, true);
-	expect(n, "Remappr Keyboard", (const uint8_t[8]){0, 0, 0x04}, 8);
-	expect_settled(n + 1U);
+	if (HAVE_KEYBOARD) {
+		expect(n, "Remappr Keyboard", (const uint8_t[8]){0, 0, 0x04}, 8);
+	}
+	expect_settled(n + HAVE_KEYBOARD);
 }
 
 ZTEST(hid_interfaces, test_media_key)
@@ -198,9 +247,51 @@ ZTEST(hid_interfaces, test_system_key)
 	aux_key(remappr_host_link_sysctrl, 0x82, HAVE_SYSCTRL, "Remappr System Control");
 }
 
+/* A release while the host sleeps asks it to wake, and goes out once it has. */
+ZTEST(hid_interfaces, test_release_waits_for_resume)
+{
+	if (!HAVE_CONSUMER) {
+		ztest_test_skip();
+	}
+	remappr_host_link_consumer(0xE9);
+	suspended = true;
+	wakeups = 0U;
+	remappr_host_link_consumer(0U);
+	zassert_equal(wakeups, 1U);
+	zassert_equal(sent_count, 1U);
+	zassert_true(remappr_host_link_replay_due());
+	suspended = false;
+	remappr_host_link_consumer(0U);
+	expect(1, "Remappr Consumer", (const uint8_t[2]){0}, 2);
+	zassert_false(remappr_host_link_replay_due());
+}
+
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+/* A host that stops reading never blocks a key; the release waits for it. */
+ZTEST(hid_interfaces, test_host_that_stops_reading)
+{
+	reading = false;
+	remappr_host_link_consumer(0xE9);
+	remappr_host_link_consumer(0xEA);
+	remappr_host_link_consumer(0U); /* both buffers are in flight */
+	zassert_equal(sent_count, 2U);
+	zassert_true(remappr_host_link_replay_due());
+	reading = true;
+	host_read(DEVICE_DT_GET(DT_NODELABEL(hid_consumer)));
+	host_read(DEVICE_DT_GET(DT_NODELABEL(hid_consumer)));
+	remappr_host_link_consumer(0U);
+	expect(2, "Remappr Consumer", (const uint8_t[2]){0}, 2);
+	zassert_false(remappr_host_link_replay_due());
+}
+#endif
+
 static void *setup(void)
 {
+#if defined(CONFIG_REMAPPR_HID)
 	zassert_ok(remappr_hid_init());
+#else
+	zassert_ok(remappr_hid_aux_register());
+#endif
 	for (size_t i = 0; i < dev_count; i++) {
 		dev_ops[i]->iface_ready(devs[i], true);
 	}
@@ -214,7 +305,9 @@ static void before_each(void *fixture)
 	static const struct remappr_kbd_state none;
 
 	ARG_UNUSED(fixture);
+#if defined(CONFIG_REMAPPR_HID)
 	remappr_hid_set_nkro(false);
+#endif
 	(void)remappr_host_link_submit(&none);
 	sent_count = 0U;
 }

@@ -2,7 +2,9 @@
 
 zephyr_library()
 zephyr_library_sources(usbd.c)
-zephyr_library_sources_ifdef(CONFIG_REMAPPR_HID hid.c)
+if(CONFIG_REMAPPR_HID OR CONFIG_REMAPPR_HID_AUX)
+	zephyr_library_sources(hid.c)
+endif()
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_HID_MOUSE mouse.c)
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_HID_GAMEPAD gamepad.c)
 

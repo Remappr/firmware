@@ -88,9 +88,18 @@ config REMAPPR_HID
 	  (zephyr_udc0) in devicetree, so enable it per-board rather than in a
 	  shared prj.conf (native_sim has no UDC).
 
+config REMAPPR_HID_AUX
+	bool "Remappr USB media / system-control interfaces without a keyboard"
+	depends on REMAPPR && !REMAPPR_HID
+	select REMAPPR_USBD
+	help
+	  The hid_consumer and hid_sysctrl interfaces, each where the devicetree
+	  enables it, on a device with no hid_kbd (a mouse with media keys).
+	  With REMAPPR_HID they come with the keyboard interface instead.
+
 config REMAPPR_HID_SUBMIT_NONBLOCKING
 	bool "Non-blocking, credit-metered HID report submit"
-	depends on REMAPPR_HID
+	depends on REMAPPR_HID || REMAPPR_HID_AUX
 	help
 	  By default Zephyr's usbd_hid submit blocks the calling thread on an
 	  internal semaphore until the host drains the interrupt IN endpoint: the
