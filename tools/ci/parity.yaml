@@ -29,6 +29,7 @@ skip:
   app.remappr.keyboard.nrf52840dk.matrix: no config store (REMAPPR_NO_CONFIG_STORE), a build variant; JSON gives a keyboard its config slots (the .radio pair covers this device)
   app.remappr.keyboard.nucleo_u5a5.radio_spi: radio coprocessor link; no catalog device declares board.radioLink
   app.remappr.keyboard.nucleo_u5a5.bench14.node_bus_main: test variant (node-bus coordinator with an onboard button snippet)
+  app.remappr.keyboard.nucleo_u5a5.bench14.node_bus_positions: test variant (the same, taking members' raw positions)
   app.remappr.keyboard.nucleo_u5a5.bench14.no_families: test variant (behavior families off through extra_configs)
   app.remappr.keyboard.nucleo_u5a5.bench14.hid_mouse: test variant (remappr-hid-mouse on a keyboard)
   app.remappr.keyboard.nucleo_u5a5.failover_election: test variant (node-bus coordinator with the failover-election snippet)

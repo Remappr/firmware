@@ -1865,12 +1865,13 @@ own reports (`remappr_coord_kbd`, `_consumer`, `_sysctrl`) and provides the
 pointer: a queue to the run loop, the members' buttons and motion, and the held
 move and scroll directions (`kb_pointer.c`). Only the keyboard turns it on.
 
-**Mode A stays in the keyboard** for now: the resolve
-(`app/remappr/src/node/keyboard/kb_node_bus.c`, behind
-`remappr_coord_raw_input()`) and the placement (`kb_config.c` over the pure
-toolkit in `lib/config_blob/decode_cluster.c`). The mouse is mode B only (ruling
-8), and mode A works on keyboard positions, encoders and sliders, so it has one
-caller. Mode A's raw position cache stays there too, behind two forwarder hooks
+**Mode A** is the service's too (`subsys/remappr/cluster/cluster_place.c`): the
+cluster map from the config or from what members declare, their places in it
+(over the pure toolkit in `lib/config_blob/decode_cluster.c`), and the resolve of
+their raw positions. The image hands it the config (`remappr_coord_map_apply`),
+says what inputs the node has, and queues a resolved position, detent or slider
+move for its engine. The mouse is mode B only (ruling 8). A follower's own raw
+position cache stays in the keyboard, behind two forwarder hooks
 (`remappr_cluster_fwd_raw_retry` / `_raw_clear`).
 
 ### 9.2 New input kinds

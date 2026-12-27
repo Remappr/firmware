@@ -123,6 +123,10 @@
   "used_ram": 84736,
   "used_rom": 215040
  },
+ "app.remappr.keyboard.nucleo_u5a5.bench14.node_bus_positions@nucleo_u5a5zj_q/stm32u5a5xx": {
+  "used_ram": 92928,
+  "used_rom": 223232
+ },
  "app.remappr.keyboard.nucleo_u5a5.bench14.trackball@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 64256,
   "used_rom": 193536
