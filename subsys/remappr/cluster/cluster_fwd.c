@@ -365,6 +365,8 @@ void remappr_cluster_fwd_pointer(uint8_t op, uint8_t code, bool pressed)
 
 void remappr_cluster_fwd_reset(void)
 {
+	/* Now, not with the caches: the bus may advertise them before the run loop comes. */
+	remappr_node_bus_forget_held();
 	atomic_set(&fwd_reset, 1);
 #if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
 	atomic_set(&mfwd_reset, 1);

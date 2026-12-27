@@ -252,6 +252,19 @@ int remappr_node_bus_submit_input(const struct remappr_input_event *ev);
 int remappr_node_bus_submit_input_aged(const struct remappr_input_event *ev, uint32_t age_us);
 
 /**
+ * Forget which keys this node has sent upstream as held: their owner dropped its own
+ * record of them and will send no release, so the §5.2 snapshot would press them again
+ * for good. A key relayed for a member below is let go early too. Any thread.
+ */
+#if defined(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
+void remappr_node_bus_forget_held(void);
+#else
+static inline void remappr_node_bus_forget_held(void)
+{
+}
+#endif
+
+/**
  * Drive a port's presence-detect state by index, for transports without a
  * detect GPIO (cluster simulator / unit tests). Ports that declare detect-gpios
  * ignore this and follow the hardware line. @return 0 or -EINVAL on a bad index.
