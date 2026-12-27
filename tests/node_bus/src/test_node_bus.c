@@ -1444,6 +1444,25 @@ ZTEST(node_bus_main, test_baud_switch_reapply_same_baud_keeps_handshake)
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH */
 
+/* A relayed reply chain (cluster_relay.c member_send) waits for TX room: a burst
+ * from a thread above the node bus fills the queue, which then drains. */
+ZTEST(node_bus_main, test_tx_room_ends_and_comes_back)
+{
+	const uint8_t payload[69] = {0};
+	int n = 0;
+
+	while (remappr_node_bus_tx_room() && n <= CONFIG_REMAPPR_NODE_BUS_TX_DEPTH) {
+		zassert_ok(remappr_node_bus_broadcast_control(REMAPPR_PKT_RUCP_RELAY, payload,
+							      sizeof(payload)));
+		n++;
+	}
+	zassert_true(n > 0 && n <= CONFIG_REMAPPR_NODE_BUS_TX_DEPTH, "%d frames fit", n);
+	for (int ms = 0; ms < 50 && !remappr_node_bus_tx_room(); ms++) {
+		k_msleep(1);
+	}
+	zassert_true(remappr_node_bus_tx_room(), "the node-bus thread drained a slot");
+}
+
 ZTEST_SUITE(node_bus_main, NULL, nb_setup, NULL, NULL, NULL);
 #endif /* CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH */
 

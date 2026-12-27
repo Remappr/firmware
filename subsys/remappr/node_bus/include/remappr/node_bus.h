@@ -113,6 +113,10 @@ int remappr_node_bus_send_control(uint8_t type, uint16_t dst,
  */
 int remappr_node_bus_broadcast_control(uint8_t type, const uint8_t *payload, uint16_t len);
 
+/** Whether every port's TX queue can take one more frame. A CONTROL frame sent
+ *  to a full queue is dropped, so a sender of a burst waits for this. */
+bool remappr_node_bus_tx_room(void);
+
 /**
  * Cluster-synced wall clock in milliseconds (§9 root domain) — a phase reference
  * every node shares, so time-driven downstream effects (RGB render) stay in

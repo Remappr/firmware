@@ -2188,6 +2188,17 @@ int remappr_node_bus_broadcast_control(uint8_t type, const uint8_t *payload, uin
 	return nb_originate_control(type, REMAPPR_CTRL_BROADCAST, payload, len, true);
 }
 
+bool remappr_node_bus_tx_room(void)
+{
+	/* No lock: the count is one 16-bit read, and only a hint to the caller. */
+	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		if (nb_ports[i].txq.count >= CONFIG_REMAPPR_NODE_BUS_TX_DEPTH) {
+			return false;
+		}
+	}
+	return true;
+}
+
 uint32_t remappr_node_bus_cluster_now_us(void)
 {
 	/* The cluster clock is the ROOT's 1 MHz counter (§9/§23): a synced child

@@ -119,9 +119,17 @@ static int relay_send(uint16_t target, uint8_t kind, const uint8_t *frame, size_
 	return remappr_node_bus_broadcast_control(REMAPPR_PKT_RUCP_RELAY, payload, (uint16_t)n);
 }
 
-/* Member side: each frame of this node's reply goes back to its origin. */
+/* How long a reply frame waits for a TX slot, in ms. */
+#define MEMBER_SEND_WAIT_MS 50
+
+/* Member side: each frame of this node's reply goes back to its origin. This
+ * thread outranks the node-bus thread, so a long chain fills the TX queue
+ * before anything leaves: wait for a slot rather than lose a frame. */
 static int member_send(const uint8_t *frame, size_t len)
 {
+	for (int i = 0; i < MEMBER_SEND_WAIT_MS && !remappr_node_bus_tx_room(); i++) {
+		k_msleep(1);
+	}
 	return relay_send(serve_origin, REMAPPR_RUCP_RELAY_REPLY, frame, len);
 }
 

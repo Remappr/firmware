@@ -18,6 +18,11 @@ tests:
     tags: control_auth crypto
     extra_configs:
       - CONFIG_REMAPPR_CONTROL_NS_CLUSTER=y
+  remappr.device_runtime.manifest:
+    # Every namespace and verb built in: GET_MANIFEST still fits the reply.
+    extra_args:
+      - EXTRA_CONF_FILE=manifest.conf
+      - DTC_OVERLAY_FILE=../screen/app.overlay
   remappr.device_runtime.factory_reset:
     # F7-Q8: FACTORY_RESET's settings wipe, on the simulated flash.
     extra_configs:

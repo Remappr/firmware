@@ -77,14 +77,27 @@ static void esb_rx(const uint8_t *frame, size_t len)
 	k_sem_give(&nb_wake);
 }
 
+/* How long a chunk waits for room in the radio's queue, in ms. */
+#define ESB_SEND_WAIT_MS 20
+
+/* A relayed reply chain (§7.3) is more chunks than the queue holds: wait for
+ * room, the radio drains it from a higher-priority thread. */
 static int esb_send(const uint8_t *chunk, size_t len)
 {
-	return (remappr_phy_get_role() == REMAPPR_PHY_ROLE_HUB)
-		       ? remappr_peer_hub_send_ctrl(chunk, len)
-		       : remappr_radio_send_ctrl_reply(chunk, len);
+	int err;
+
+	for (int i = 0;; i++) {
+		err = (remappr_phy_get_role() == REMAPPR_PHY_ROLE_HUB)
+			      ? remappr_peer_hub_send_ctrl(chunk, len)
+			      : remappr_radio_send_ctrl_reply(chunk, len);
+		if (err != -EAGAIN || i == ESB_SEND_WAIT_MS) {
+			return err;
+		}
+		k_msleep(1);
+	}
 }
 
-/* Hands every chunk over at once, so the frame has left when this returns. A
+/* Hands every chunk over, so the frame has left when this returns. A
  * chunk the radio cannot take drops the rest of the frame: the CRC above drops
  * the frame and the node bus repeats what must arrive, as on a noisy UART. */
 /* A sealed chunk must fit an ACK payload with the container's flags byte

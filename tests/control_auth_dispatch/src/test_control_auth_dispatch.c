@@ -1192,7 +1192,7 @@ ZTEST(control_auth_dispatch, test_universal_handshake_then_sealed_push)
 
 /* As uni_sealed_status(), but hands back the opened reply plaintext (UCH ||
  * inner response) and the on-wire reply length. The reply buffer is the
- * keyboard_node dispatch buffer's size (CONTROL_DISPATCH_CAP, 320 B), not one
+ * device_runtime dispatch buffer's size (DISPATCH_CAP, 456 B), not one
  * frame: the CORE must keep a direct sealed reply inside one transport frame,
  * because the transport would §9.2-fragment anything longer as if its bytes 1..8
  * were a UCH — stamping FRAG flags/seq into the AEAD counter and ciphertext. */
@@ -1203,7 +1203,7 @@ static size_t uni_sealed_xfer(uint8_t ns, uint8_t request_id, uint8_t cmd,
 	uint8_t plain[64];
 	uint8_t env[96];
 	uint8_t frame[100];
-	uint8_t resp[320];
+	uint8_t resp[456];
 
 	zassert_true(12U + arg_len <= sizeof(plain));
 	plain[0] = REMAPPR_UCH_VERSION;
