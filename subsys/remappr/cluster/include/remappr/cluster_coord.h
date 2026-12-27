@@ -76,9 +76,9 @@ void remappr_coord_motion(int32_t dx, int32_t dy, int32_t wheel, int32_t hwheel)
 #endif
 
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-/** Provided by the image. §N4c mode A: take a key, encoder or slider event of a member that sends raw
- *  positions. On the node-bus thread. @return false when the member resolves its
- *  own input (mode B). */
+/** Provided by the image. §N4c mode A: take a key, encoder or slider event of a
+ *  member that sends raw positions. On the node-bus thread. @return false when the
+ *  member resolves its own input (mode B). */
 bool remappr_coord_raw_input(const struct remappr_input_event *ev);
 #endif
 
