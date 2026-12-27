@@ -34,6 +34,19 @@
 		remappr,led-strip = &count_strip;
 	};
 
+	/* The USB interfaces trace.c stands in for that a board can turn off. */
+	hid_consumer: hid_consumer {
+		compatible = "zephyr,hid-device";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
+
+	hid_sysctrl: hid_sysctrl {
+		compatible = "zephyr,hid-device";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
+
 	kbd_matrix: kbd-matrix {
 		compatible = "remappr,kbd-matrix";
 		/* A scan takes no time, so it moves nothing in the recordings. */

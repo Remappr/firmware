@@ -36,6 +36,16 @@ config REMAPPR_HID_MOUSE
 config REMAPPR_HID_GAMEPAD
 	default y if $(dt_nodelabel_enabled,hid_gamepad) && $(DT_UDC)
 
+# A keyboard counts media keys and system control as reaching a host (lib/behavior)
+# unless its board turned that USB interface off and no other link carries them.
+# Then GET_BEHAVIORS reports the output missing and a push that uses it is refused,
+# as on a mouse (engine/Kconfig).
+config REMAPPR_BEHAVIOR_OUTPUT_CONSUMER
+	default n if REMAPPR_NODE_KEYBOARD && REMAPPR_HID && !$(dt_nodelabel_enabled,hid_consumer) && !REMAPPR_BLE_CONSUMER && !REMAPPR_RADIO_LINK_SVC && !REMAPPR_NODE_BUS
+
+config REMAPPR_BEHAVIOR_OUTPUT_SYSCTRL
+	default n if REMAPPR_NODE_KEYBOARD && REMAPPR_HID && !$(dt_nodelabel_enabled,hid_sysctrl) && !REMAPPR_BLE_SYSCTRL && !REMAPPR_RADIO_LINK_SVC && !REMAPPR_NODE_BUS
+
 # Opt-in for a mouse or joystick image without its pointer/gamepad USB
 # interface (native_sim smoke build): it boots and logs, nothing more. Without
 # it such an image is a configure error (boards-and-config-plan D6).

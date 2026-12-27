@@ -113,8 +113,8 @@ output through an option:
 | Option | Default |
 | --- | --- |
 | `CONFIG_REMAPPR_BEHAVIOR_OUTPUT_KEYBOARD` | on |
-| `CONFIG_REMAPPR_BEHAVIOR_OUTPUT_CONSUMER` | on |
-| `CONFIG_REMAPPR_BEHAVIOR_OUTPUT_SYSCTRL` | on |
+| `CONFIG_REMAPPR_BEHAVIOR_OUTPUT_CONSUMER` | on, unless the board turned `hid_consumer` off and no dongle link, BLE report or node bus carries it |
+| `CONFIG_REMAPPR_BEHAVIOR_OUTPUT_SYSCTRL` | on, unless the board turned `hid_sysctrl` off and no dongle link, BLE report or node bus carries it |
 | `CONFIG_REMAPPR_BEHAVIOR_OUTPUT_POINTER` | on with a mouse interface or the node bus (a follower forwards pointer edges) |
 | `CONFIG_REMAPPR_BEHAVIOR_OUTPUT_LIGHTING` | on with RGB LEDs |
 

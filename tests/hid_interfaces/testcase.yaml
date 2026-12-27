@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags: remappr hid keyboard
+tests:
+  remappr.hid_interfaces: {}
+  # A board turns interfaces off with status = "disabled".
+  remappr.hid_interfaces.no_nkro:
+    extra_dtc_overlay_files: [app.overlay, no_nkro.overlay]
+  remappr.hid_interfaces.no_aux:
+    extra_dtc_overlay_files: [app.overlay, no_aux.overlay]
+  remappr.hid_interfaces.boot_only:
+    extra_dtc_overlay_files: [app.overlay, no_nkro.overlay, no_aux.overlay]
