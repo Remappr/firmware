@@ -3,7 +3,7 @@ common:
     - native_sim
   integration_platforms:
     - native_sim
-  tags: remappr kb_coordinator
+  tags: remappr cluster
 
 tests:
-  remappr.kb_coordinator: {}
+  remappr.cluster_coord: {}

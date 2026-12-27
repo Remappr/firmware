@@ -83,6 +83,14 @@ config REMAPPR_CLUSTER_FWD
 	  function reports (keyboard, consumer, system control, pointer edges,
 	  pointer motion) upstream to its coordinator (cluster_fwd.c).
 
+config REMAPPR_CLUSTER_COORD
+	bool
+	help
+	  docs/plans/universal-device-model.md §9.1: this node can be the cluster's
+	  coordinator. What its members send is merged with its own reports
+	  onto its host link (cluster_coord.c). Set by an image that hands the
+	  service its reports: the keyboard.
+
 config REMAPPR_CLUSTER_MOTION
 	bool
 	help

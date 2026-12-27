@@ -36,6 +36,10 @@ config REMAPPR_CLUSTER_LATE_US
 	  on the link counts in capture order. The default is the wired
 	  budget (< 2 ms added p99).
 
+# A keyboard on the node bus can be the cluster's coordinator.
+config REMAPPR_CLUSTER_COORD
+	default y if REMAPPR_HID && REMAPPR_CLUSTER
+
 # A coordinator with the HID mouse interface takes a mouse member's motion,
 # scroll and buttons into its pointer report and advertises cap 13 (D5,
 # docs/plans/universal-device-model.md §9.3 ruling 6).

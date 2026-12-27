@@ -5,7 +5,8 @@ The main Remappr device image. It scans a key matrix (and encoders), runs the
 behavior engine, and sends HID reports to the best available host link: USB,
 then the 2.4 GHz dongle, then BLE. The same image is also the node-bus
 **coordinator** or **follower** of a clustered keyboard, chosen at runtime by
-the config and the link negotiation.
+the config and the link negotiation. What its members send is merged in
+`subsys/remappr/cluster/cluster_coord.c`.
 
 The keymap, behaviors, combos, macros, RGB, encoders, cluster map, link
 profile, 2.4 GHz radio settings and autocorrect all come from the stored RMBC

@@ -197,23 +197,9 @@ static inline uint8_t kb_num_encoders(void)
  * cluster slider index, the position 0..255 in value. */
 #define REMAPPR_KB_SLIDER_BASE 0xD000U
 
-/* A follower-forwarded §F pointer edge: one reserved code; value packs
- * op << 16 | code << 8 | pressed (KB_POINTER_EVT_* below). */
+/* A member's §F pointer edge: one reserved code, the value as the coordinator packed
+ * it (remappr_coord_run()). */
 #define REMAPPR_KB_POINTER_CODE 0xFFFFU
-#define KB_POINTER_EVT_PACK(op, code, pressed)                                 \
-	((int32_t)(((uint32_t)(op) << 16) | ((uint32_t)(code) << 8) |          \
-		   ((pressed) ? 1U : 0U)))
-#define KB_POINTER_EVT_OP(v)      ((uint8_t)(((uint32_t)(v) >> 16) & 0xFFU))
-#define KB_POINTER_EVT_CODE(v)    ((uint8_t)(((uint32_t)(v) >> 8) & 0xFFU))
-#define KB_POINTER_EVT_PRESSED(v) (((uint32_t)(v) & 1U) != 0U)
-#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
-/* With D5's per-source buttons the edge also carries its source short id in
- * the top byte. */
-#define KB_POINTER_EVT_PACK_SRC(src, op, code, pressed)                        \
-	((int32_t)(((uint32_t)(src) << 24) |                                   \
-		   (uint32_t)KB_POINTER_EVT_PACK(op, code, pressed)))
-#define KB_POINTER_EVT_SRC(v) ((uint8_t)((uint32_t)(v) >> 24))
-#endif
 
 /* §15 TBL_MOUSE pointer settings from the active blob (owned by kb_config.c).
  * An absent table reads as all-zero = keep the built-in ramp; NULL on a board
@@ -236,20 +222,6 @@ void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitud
 void kb_pointer_tick(void);
 /* True while a move/scroll direction is held: the run loop then ticks. */
 bool kb_pointer_busy(void);
-#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
-struct remappr_input_event;
-/* D5 (§9.2): a member's pointer edge, on the run-loop thread. A button is held
- * per source, so another source's release never clears it; a move / scroll
- * direction goes to kb_pointer_action. */
-void kb_pointer_remote_edge(uint8_t src, uint8_t op, uint8_t code, bool pressed);
-/* A member's MOTION or SCROLL record, on the node_bus RX thread: summed under a
- * spinlock and taken by the run loop's next kb_pointer_tick(), never queued. */
-void kb_pointer_remote_motion(const struct remappr_input_event *ev);
-/* A runtime role change (the §N5a observer, node_bus thread): drop the members'
- * pending motion now, and have the run loop release every member's held button
- * and send the report, as a departure's synthesized releases would. */
-void kb_pointer_reset_remote(void);
-#endif
 #else
 static inline void kb_pointer_action(uint8_t op, uint8_t code, bool pressed,
 				     uint16_t magnitude)
@@ -432,8 +404,6 @@ static inline void kb_config_sync_poll(void) {}
  * subsys/remappr/cluster (cluster_fwd.c, cluster_uplink.c). */
 #include <remappr/cluster_fwd.h>
 
-/* A follower that forwards its input itself, not through the arbiter: a
- * node-bus build without the cluster uplink. */
 /* Pointer edges are forwarded as edges, not through the arbiter: on a follower
  * while coordinated (or always, without the uplink). */
 static inline bool kb_pointer_forwards(void)
@@ -461,33 +431,12 @@ static inline bool kb_positions_forward(void)
 #endif
 }
 
-#define KB_FOLLOWER_FORWARDS()                                                   \
-	(IS_ENABLED(CONFIG_REMAPPR_NODE_BUS) && !IS_ENABLED(CONFIG_REMAPPR_CLUSTER_UPLINK) && \
-	 !remappr_node_bus_is_main())
-
-/* ---- Node-bus HID forwarding (P7 universal node; owned by kb_node_bus.c) ----
+/* ---- The node bus (owned by kb_node_bus.c) ---------------------------------
  *
- * A follower forwards its settled keyboard report UPSTREAM as per-key input
- * events (resolved HID usage in input_id); engine_report calls
- * remappr_cluster_fwd_kbd (<remappr/cluster_fwd.h>) instead of a local host link. The master registers an upstream input sink that
- * drives each forwarded key onto the shared USB report. kb_node_bus_start() inits
- * the bus and arms the role-appropriate half. */
+ * kb_node_bus_start() inits it. What the members send, and which way this node's own
+ * reports go, is the coordinator's (<remappr/cluster_coord.h>). */
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 int kb_node_bus_start(void);
-/* Both role halves are declared in every node-bus build; the active role is a
- * runtime choice (remappr_node_bus_is_main) made per-report in engine_report.
- *
- * Coordinator side (owned by kb_sinks.c; called from the node_bus RX thread):
- * merge a follower-forwarded key into the report + re-drive the active host link, */
-void kb_coordinator_apply_remote(uint8_t src, uint8_t usage, bool pressed);
-/* and apply a follower-forwarded Consumer-page usage (0 = release): the last
- * press owns the channel, and only its source's release clears it. */
-void kb_coordinator_apply_remote_consumer(uint8_t src, uint16_t usage);
-/* and likewise a follower-forwarded GD System Control usage (0 = release). */
-void kb_coordinator_apply_remote_sysctrl(uint8_t src, uint16_t usage);
-/* This node's own usage (0 = release), merged with the followers' on the same link. */
-void kb_coordinator_apply_local_consumer(uint16_t usage);
-void kb_coordinator_apply_local_sysctrl(uint16_t usage);
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode A: forward one raw local position edge upstream (the run loop calls
  * it while remappr_node_bus_position_mode_active()), stamped with its capture
@@ -496,11 +445,6 @@ void kb_coordinator_apply_local_sysctrl(uint16_t usage);
  * refused cancel. */
 void kb_node_bus_forward_position(uint16_t pos, bool pressed, uint32_t time_us);
 #endif
-/* §N5a role failover: clear the merge buffer (kb_sinks.c) on a runtime role
- * change, with the forward edge-cache (remappr_cluster_fwd_reset), so a rejoined
- * follower re-syncs its upstream forwarding and a freshly-degraded node starts
- * from a clean report. */
-void kb_coordinator_reset_remote(void);
 #endif
 /* The keyboard's own engine sinks (struct node_engine_desc sinks). */
 void kb_engine_sinks(struct remappr_engine *e);

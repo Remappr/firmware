@@ -52,9 +52,10 @@ if(CONFIG_REMAPPR_NODE_MOUSE)
 	target_compile_definitions(app PRIVATE CONFIG_BT_PERIPHERAL_PREF_MIN_INT=6)
 endif()
 if(CONFIG_REMAPPR_NODE_BUS)
-	# The node bus and the cluster service are built as in an image, but for the
-	# uplink, which needs the host-link arbiter's symbol.
+	# The node bus and the cluster service are built as in an image, but for what
+	# needs the symbols of the host-link arbiter and the uplink.
 	target_sources(app PRIVATE src/member.c
+		${FW_DIR}/subsys/remappr/cluster/cluster_coord.c
 		${FW_DIR}/subsys/remappr/cluster/cluster_uplink.c)
 	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_CLUSTER_UPLINK=1)
 endif()

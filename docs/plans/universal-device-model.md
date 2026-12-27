@@ -1265,8 +1265,7 @@ through one owner of the ESB driver (`remappr_phy_esb_set_role()`).
   link only, each one carries a trailing `u16` capture age in µs (the time from
   capture to TX). The dongle never sees a peer packet (another address and
   bond), so its decoder is unchanged. The coordinator diffs each member's state
-  into the per-source merge the node bus feeds in mode B: keys and usages through
-  `kb_coordinator_apply_remote*`, mouse through the D5 pointer path.
+  into the per-source merge the node bus feeds in mode B (`cluster_coord.c`, §9.1).
 - *Node-bus control* (HELLO, NODE_INFO, HEARTBEAT, MEMBER_INFO, CONFIG_SYNC,
   ROUTE_UPDATE, RUCP relay) rides CTRL as a byte pipe behind
   `remappr_clink_ops`: the COBS stream is cut into CTRL payloads tagged `0xE3`
@@ -1855,16 +1854,24 @@ owns nothing cluster-side but its run-loop calls (`..._uplink_poll`,
 are `CONFIG_REMAPPR_CLUSTER_FWD_KBD`): buttons as POINTER edges, motion and
 scroll summed into MOTION / SCROLL records at report pace (§9.2).
 
-The **coordinator side stays in the keyboard**
-(`app/remappr/src/node/keyboard/kb_node_bus.c`): the node-bus input sink, the
-mode-B merge (`kb_sinks.c`) and the mode-A resolve and placement (`kb_config.c`
-over the pure toolkit in `lib/config_blob/decode_cluster.c`). The keyboard is
-the only coordinator, the mouse is mode B only (ruling 8), and mode A works on
-keyboard positions, encoders and sliders, so it has one caller. Mode A's raw
-position cache stays there too, behind two forwarder hooks
-(`remappr_cluster_fwd_raw_retry` / `_raw_clear`). Part 3 added the MOTION and
-SCROLL cases to that sink, into the pointer accumulator (`kb_pointer.c`) with
-per-source button tracking (`CONFIG_REMAPPR_CLUSTER_MOTION`, §9.2).
+The **coordinator side** followed for resolved input (mode B), as a service that
+needs no keyboard: `cluster_coord.c` (`CONFIG_REMAPPR_CLUSTER_COORD`,
+`subsys/remappr/cluster/include/remappr/cluster_coord.h`). It is the node-bus input
+sink. It keeps what each member holds (keys, the consumer and system-control
+usages, buttons) apart per short-id, merges it with the node's own reports onto
+the host-link arbiter, sums members' motion (`CONFIG_REMAPPR_CLUSTER_MOTION`,
+§9.2), and lets go of all of it on a role change. The image hands it the node's
+own reports (`remappr_coord_kbd`, `_consumer`, `_sysctrl`) and provides the
+pointer: a queue to the run loop, the members' buttons and motion, and the held
+move and scroll directions (`kb_pointer.c`). Only the keyboard turns it on.
+
+**Mode A stays in the keyboard** for now: the resolve
+(`app/remappr/src/node/keyboard/kb_node_bus.c`, behind
+`remappr_coord_raw_input()`) and the placement (`kb_config.c` over the pure
+toolkit in `lib/config_blob/decode_cluster.c`). The mouse is mode B only (ruling
+8), and mode A works on keyboard positions, encoders and sliders, so it has one
+caller. Mode A's raw position cache stays there too, behind two forwarder hooks
+(`remappr_cluster_fwd_raw_retry` / `_raw_clear`).
 
 ### 9.2 New input kinds
 
@@ -1928,10 +1935,10 @@ Rulings (2026-11-26):
 - **Parent check** (ruling 6): the mouse's uplink is ready only while
   `remappr_node_bus_upstream_caps()` has cap 13, so under a parent without it
   the member types alone through the same hysteresis as a lost link.
-- **Coordinator** (`kb_node_bus.c`, `kb_pointer.c`, hidden
+- **Coordinator** (`cluster_coord.c`, `kb_pointer.c`, hidden
   `CONFIG_REMAPPR_CLUSTER_MOTION` = HID mouse interface + keyboard HID +
   cluster): MOTION and SCROLL are summed under a spinlock on the node_bus RX
-  thread, the run loop is woken, and the next `kb_pointer_tick` adds the sum to
+  thread, the run loop is woken, and the next `remappr_coord_tick` adds the sum to
   the pointer accumulator unshaped. They never take an input queue entry, so a
   motion flood cannot drop a key release. Pointer edges carry their source id
   through the input queue, and buttons are held per source (the coordinator's own
@@ -1990,7 +1997,7 @@ bit 13 only when its image builds the HID mouse interface; without it the bit
 stays clear and a mouse member runs alone on its own host link. Since D5 part
 3 a node with `CONFIG_REMAPPR_CLUSTER_MOTION` sets bit 13 in its HELLO; nobody
 sets bit 14, and the coordinator drops kinds it does not handle
-(`kb_node_bus.c`).
+(`cluster_coord.c`).
 
 ROSTER_SYNC carries only the coordinator's id: its old reserved byte becomes a
 flags byte, and bit 0 (`REMAPPR_ROSTER_FLAG_CLUSTER`) says `u64 cluster_id, u8

@@ -17,7 +17,9 @@
 #include <string.h>
 
 #include <remappr/behavior_table.h>
+#include <remappr/cluster_coord.h>
 #include <remappr/cluster_fwd.h>
+#include <remappr/host_link.h>
 #include <remappr/hid_sink.h>
 #include <remappr/mouse.h>
 #include <remappr/node_bus.h>
@@ -149,30 +151,24 @@ uint32_t now_us(void)
 	return 0U;
 }
 
-/* The coordinator's key merge: only the releases matter here. */
-static uint32_t remote_key_releases;
+/* The coordinator's key merge: only that a release reports matters here. */
+static uint32_t key_reports;
 
-void kb_coordinator_apply_remote(uint8_t src, uint8_t usage, bool pressed)
+int remappr_host_link_submit(const struct remappr_kbd_state *state)
 {
-	ARG_UNUSED(src);
-	ARG_UNUSED(usage);
-	remote_key_releases += pressed ? 0U : 1U;
+	ARG_UNUSED(state);
+	key_reports++;
+	return 0;
 }
 
-void kb_coordinator_apply_remote_consumer(uint8_t src, uint16_t usage)
+void remappr_host_link_consumer(uint16_t usage)
 {
-	ARG_UNUSED(src);
-	ARG_UNUSED(usage);
-}
-
-void kb_coordinator_apply_remote_sysctrl(uint8_t src, uint16_t usage)
-{
-	ARG_UNUSED(src);
 	ARG_UNUSED(usage);
 }
 
-void kb_coordinator_reset_remote(void)
+void remappr_host_link_sysctrl(uint16_t usage)
 {
+	ARG_UNUSED(usage);
 }
 
 /* ---- Harness ---- */
@@ -203,9 +199,7 @@ static void coord_pass(void)
 	while (k_msgq_get(&node_input_msgq, &ev, K_NO_WAIT) == 0) {
 		zassert_equal(ev.route, NODE_INPUT_REMOTE);
 		zassert_equal(ev.code, REMAPPR_KB_POINTER_CODE);
-		kb_pointer_remote_edge(KB_POINTER_EVT_SRC(ev.value), KB_POINTER_EVT_OP(ev.value),
-				       KB_POINTER_EVT_CODE(ev.value),
-				       KB_POINTER_EVT_PRESSED(ev.value));
+		remappr_coord_run(ev.value);
 	}
 	kb_pointer_tick();
 }
@@ -258,7 +252,7 @@ static void before(void *f)
 	memset(sent, 0, sizeof(sent));
 	sent_pressed_new_kind = false;
 	alone_reports = 0U;
-	remote_key_releases = 0U;
+	key_reports = 0U;
 }
 
 ZTEST(cluster_mouse, test_motion_carries_remainder)
@@ -383,7 +377,7 @@ ZTEST(cluster_mouse, test_motion_flood_keeps_key_releases)
 	send_remote(KBD_SRC, REMAPPR_INPUT_POINTER, (REMAPPR_MOUSE_KEY << 8) | 0U, true);
 	send_remote(KBD_SRC, REMAPPR_INPUT_KEY, 0x04U, false);
 	send_remote(KBD_SRC, REMAPPR_INPUT_POINTER, (REMAPPR_MOUSE_KEY << 8) | 0U, false);
-	zassert_equal(remote_key_releases, 1U);
+	zassert_equal(key_reports, 1U);
 	zassert_equal(k_msgq_num_used_get(&node_input_msgq), 2U);
 
 	coord_pass();
