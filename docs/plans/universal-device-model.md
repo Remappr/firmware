@@ -305,7 +305,7 @@ refuses a pointer and a gamepad without a keyboard. With several functions:
 | `joystick` | `app/joystick` (landed in D2 as `src/node/joystick/`; old dir deleted) | GAMEPAD | |
 | `dongle` | `app/dongle` (landed in D2; old dir deleted) | (host side of the radio) | `src/dongle/` |
 | `coproc` | `app/radio_coprocessor` (landed in D2; old dir deleted) | — | `src/coproc/` |
-| `sim` | `app/cluster_node` (landed in D2 as `src/sim/`; old dir deleted) | per scenario | native_sim; used by `tools/cluster_sim`; role fragments `main_sim.conf`, `election_sim.conf`, `config_sync_sim.conf` |
+| `sim` | `app/cluster_node` (landed in D2 as `src/sim/`; old dir deleted) | per scenario | native_sim; used by `tools/cluster_sim`; role fragments `main_sim.conf`, `election_sim.conf`, `config_sync_sim.conf`, `fn_report_sim.conf` |
 
 `app/cluster_node` was a simulator harness, and `tools/cluster_sim` its only
 user. It became the one `sim` preset: each scenario is that preset plus a role
@@ -1970,6 +1970,36 @@ Rulings (2026-11-26):
   host-link arbiter, as a mouse and as a keyboard with a pointer: what goes to
   the coordinator, and what goes down the member's own USB cable.
 
+**Function reports** (`REMAPPR_PKT_FN_REPORT` 0x28, 2026-12-28). A gamepad is
+a whole state, not a stream of edges, so a member sends its 17-byte report in one
+CONTROL packet instead of input records (ruling 5's gap; AXIS stays unused).
+
+- **Payload**: `u8 fn` (the number of the function's `REMAPPR_FN_*` bit, 4 =
+  gamepad), `u8 instance` (only 0 so far), `u8 seq` (diagnosis), the report.
+  38 bytes on the wire, 380 us at 1 Mbaud. `src` is the member's cluster
+  short-id; the coordinator takes a report only through the port it granted that
+  id on, from a child that shows cap 21.
+- **Order**: a report never enters a TX queue. The newest state of each source
+  waits beside it and leaves only when the queue is empty, so a key waits for
+  one report on the wire at most, per hop, and the heartbeat, time sync and
+  config sync always go first.
+- **Rate**: changes of axes alone are 2 ms apart; buttons and the hat go at
+  once. While anything is held the state is repeated every 250 ms.
+- **Power** (§5.8): a repeat is not input, or a throttle left off centre would
+  keep the cluster awake. A relay and the coordinator remember, per member, the
+  state that last counted, and count a report when a button or the hat differs
+  from it or an axis moved more than 1/32 of its half travel. So a state whose
+  first report was lost counts when its repeat arrives, and the jitter of a
+  parked axis never does. (An axis off its rest still holds the level at IDLE,
+  by the member's HELD flag, as it does on a joystick alone.)
+- **Relay**: passes the newest report of up to four members on under their own
+  ids. The frame is broadcast with hop limit 0, so a node that does not know
+  the packet drops it.
+- **Build**: `CONFIG_REMAPPR_NODE_BUS_FN_REPORT`
+  (`subsys/remappr/node_bus/node_bus_fn_report.c`), wired links only and off in
+  every device image until the coordinator and the member use it. Tests:
+  `tests/fn_report` on a modelled wire, and two `cluster_sim` scenarios.
+
 Resolved keyboard usages (tap B) ride the record's 16-bit `input_id`, so the
 international and LANG usages 0x78..0xA7 already fit. The coordinator sends them
 on its own host link through the KBD_EXT path (§2.3), and CLUSTER_UPLINK carries
@@ -1989,6 +2019,8 @@ Caps bits are taken through bit 12 (`REMAPPR_NODE_CAP_SLIDERS = 1u << 12`,
 | 17 | RUCP_RELAY | accepts `PKT_RUCP_RELAY` (§7.3) |
 | 18 | EVENT_STAMP | INPUT_EVENT records carry a coordinator-time capture stamp (§5.10) |
 | 19 | POWER_LEVEL | HEARTBEAT carries a power byte after the status tail: level (bits 0–1), HELD (bit 2) (§5.8) |
+| 20 | SIDE_STATUS | HEARTBEAT carries the side tail (`REMAPPR_NODE_CAP_SIDE_STATUS`, §5.2) |
+| 21 | FN_REPORT | to a child: function reports (§9.2) reach a coordinator that takes them; to a parent: this node may send them (`REMAPPR_NODE_CAP_FN_REPORT`) |
 
 **Member records ride HELLO, not the roster** (ruling 2026-11-19). A per-entry
 roster tail (uid, side, function bits, version, battery: 17 bytes) does not fit:
@@ -2014,6 +2046,15 @@ its pointer reports still go out on the radio, and the coordinator drops them.
 Since D5 part 3 a node with `CONFIG_REMAPPR_CLUSTER_MOTION` sets bit 13 in its HELLO; nobody
 sets bit 14, and the coordinator drops kinds it does not handle
 (`cluster_coord.c`).
+
+**Who sets FN_REPORT.** The coordinator, while something takes the reports.
+A member sees only its parent, so a relay repeats its own parent's answer to its
+children: cap 21 and, of the function bits, the gamepad's. When the answer
+changes it sends each joined child that has the bit a new HELLO, at most one per
+100 ms. The child's HEARTBEAT flags name the answer it holds (bits 1 and 2), and
+the parent greets again while that is another one: a lost HELLO heals, also when
+the child's own HELLO crossed it. A relay without the packet shows no bit, so
+nothing is sent through it.
 
 ROSTER_SYNC carries only the coordinator's id: its old reserved byte becomes a
 flags byte, and bit 0 (`REMAPPR_ROSTER_FLAG_CLUSTER`) says `u64 cluster_id, u8

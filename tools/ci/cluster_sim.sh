@@ -52,3 +52,9 @@ run three_node_failover --bin main="$(img election_main)" --bin mid="$(img elect
 run two_node_config --bin main="$(img config_main)" --bin kbd="$(img config_mid)" --duration 15
 run three_node_config --bin main="$(img config_main)" --bin mid="$(img config_mid)" \
 	--bin leaf="$(img config_leaf)" --duration 20
+
+# §9.2 function reports: with 2 % loss, and two hops through a relay.
+run two_node_fn_report --bin main="$(img fn_main)" --bin pad="$(img fn_mid)" \
+	--drop 0.02 --duration 30
+run three_node_fn_report --bin main="$(img fn_main)" --bin mid="$(img fn_mid)" \
+	--bin leaf="$(img fn_leaf)" --duration 30

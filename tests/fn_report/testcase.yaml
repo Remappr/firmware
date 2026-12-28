@@ -1,0 +1,35 @@
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags: remappr node_bus
+
+tests:
+  # A member that sends its own reports and passes on its child's.
+  remappr.fn_report.member:
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=n
+      - CONFIG_REMAPPR_NODE_BUS_FN_REPORT=y
+      - CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC=y
+      - CONFIG_REMAPPR_POWER=y
+      - CONFIG_REMAPPR_POWER_BATTERY_ONLY=y
+      - CONFIG_REMAPPR_POWER_IDLE_MS=300
+      - CONFIG_REMAPPR_POWER_SLEEP_MS=600
+      - CONFIG_REMAPPR_POWER_OFF_MS=0
+  remappr.fn_report.coordinator:
+    extra_args: "DTC_OVERLAY_FILE=app.overlay;coordinator.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=y
+      - CONFIG_REMAPPR_NODE_BUS_FN_REPORT=y
+      - CONFIG_REMAPPR_POWER=y
+      - CONFIG_REMAPPR_POWER_BATTERY_ONLY=y
+      - CONFIG_REMAPPR_POWER_IDLE_MS=300
+      - CONFIG_REMAPPR_POWER_SLEEP_MS=600
+      - CONFIG_REMAPPR_POWER_OFF_MS=0
+  # A relay built without the packet, as every image before it.
+  remappr.fn_report.old_relay:
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=n

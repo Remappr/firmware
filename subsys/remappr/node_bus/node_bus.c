@@ -234,6 +234,13 @@ uint16_t nb_alloc_short_id(struct nb_port *via)
 	return 0U; /* every id is held by a live member */
 }
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+bool nb_fnr_owns(const struct nb_port *p, uint16_t id)
+{
+	return id <= NB_SID_MAX && nb_sid_owned_by(p, id);
+}
+#endif
+
 /* Hand one id back: free it, drop it from the roster and forget its mode-A
  * identity (whose departure observer then releases its cluster range). @return
  * true if the roster changed, so a batch of drops floods the table once. */
@@ -997,6 +1004,12 @@ static void nb_kick_tx(struct nb_port *p)
 						 sizeof(p->tx_active), NULL);
 			p->tx_busy = (n > 0);
 		}
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+		else if (!p->tx_busy) {
+			n = nb_fnr_take(p, p->tx_active, sizeof(p->tx_active));
+			p->tx_busy = (n > 0);
+		}
+#endif
 	}
 	if (n <= 0) {
 		return;
@@ -1177,6 +1190,9 @@ void nb_send_hello(struct nb_port *p)
 		}
 	}
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+	nb_fnr_hello_fill(p, &hello);
+#endif
 	n = remappr_hello_encode(&hello, payload, sizeof(payload));
 	if (n > 0) {
 		nb_send_control(p, REMAPPR_PKT_HELLO, REMAPPR_CTRL_BROADCAST,
@@ -1225,6 +1241,9 @@ static void nb_send_heartbeat(struct nb_port *p)
 	payload[NB_HB_BASE_LEN + 3U] = nb_busy ? REMAPPR_NODE_HB_FLAG_BUSY : 0U;
 #else
 	payload[NB_HB_BASE_LEN + 3U] = 0U; /* flags */
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+	payload[NB_HB_BASE_LEN + 3U] |= nb_fnr_heartbeat_flags(p);
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER)
 	payload[len++] = nb_power_tx_byte(); /* §5.8, caps POWER_LEVEL */
@@ -1461,6 +1480,9 @@ static void nb_port_departed(struct nb_port *p, uint32_t now)
 	p->peer_flags = 0U;      /* a BUSY grace belonged to the departed peer */
 	p->peer_status_seen = false; /* its role too: re-learned from its heartbeat */
 	nb_power_departed(p);    /* §5.8: its hold and its level go with it */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+	nb_fnr_departed(p);
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 	remappr_cluster_on_peer_side((uint8_t)(p - nb_ports), NULL, false); /* §5.2 */
 #endif
@@ -1919,6 +1941,9 @@ static void nb_thread_fn(void *a, void *b, void *c)
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
 			nb_service_baud(p, now);
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+			nb_fnr_service(p, now);
+#endif
 			nb_kick_tx(p);
 		}
 
@@ -1969,7 +1994,11 @@ static void nb_thread_fn(void *a, void *b, void *c)
 		}
 #endif
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+		k_sem_take(&nb_wake, nb_fnr_timeout(K_MSEC(NB_TICK_MS)));
+#else
 		k_sem_take(&nb_wake, K_MSEC(NB_TICK_MS));
+#endif
 	}
 }
 

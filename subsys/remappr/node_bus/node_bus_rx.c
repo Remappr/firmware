@@ -83,6 +83,9 @@ static void nb_rx_peer_status(struct nb_port *p, const uint8_t *payload,
 	p->peer_term = term;
 	p->peer_flags = flags;
 	p->peer_status_seen = true;
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+	nb_fnr_on_heartbeat(p, flags);
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER)
 	/* §5.8: the power byte follows the status tail. */
 	if ((p->peer_caps & REMAPPR_NODE_CAP_POWER_LEVEL) &&
@@ -461,6 +464,13 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 	}
 #endif
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+	if (h->type == REMAPPR_PKT_FN_REPORT) {
+		nb_fnr_on_report(p, h, payload);
+		return;
+	}
+#endif
+
 	/* Role is per-PORT, not per-node: a downstream port faces children, so it
 	 * runs the parent side of the join (assign short-id, serve time-sync +
 	 * config); an upstream port faces the parent, so it runs the child side.
@@ -614,6 +624,9 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			}
 			p->peer_caps = remote.caps; /* §N4b-2: gate the HB tail */
 			p->peer_positions = (uint16_t)(remote.rows * remote.cols);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+			p->fnr_peer_functions = remote.function_bits;
+#endif
 			nb_cluster_on_hello(&remote);
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 			/* §5.9 same-major rule. shortcut: the parent's major stands for
@@ -659,6 +672,9 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				 * seeds the offset outright. */
 				remappr_timesync_init(&p->ts);
 				p->sync_pending = false;
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+				nb_fnr_rejoined();
+#endif
 				LOG_INF("%s: assigned short-id %u", p->name,
 					p->my_short_id);
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)

@@ -1,0 +1,13 @@
+{
+  "description": "3-node line (main-mid-leaf) function reports (§9.2): the relay repeats the main's FN_REPORT capability to the leaf and passes the leaf's reports on under the leaf's own short-id, beside its own.",
+  "nodes": [
+    {"name": "main", "role": "main"},
+    {"name": "mid", "role": "node"},
+    {"name": "leaf", "role": "node"}
+  ],
+  "links": [
+    {"a": "main:port_dn", "b": "mid:port_up"},
+    {"a": "mid:port_dn", "b": "leaf:port_up"}
+  ],
+  "success": {"node": "main", "contains": "buttons=0x00000004 let go n=10"}
+}
