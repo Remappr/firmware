@@ -14,11 +14,12 @@
 # named here (`tests` means all). The exit code is 0 only if everything passed.
 #
 # Builds of all checkouts share one lock and run one at a time, on the CPU threads that
-# are free at that moment less four. Only a small job, at most 8 configurations, does not
-# wait for a big one: it runs beside it with 2 jobs, one small job at a time. A call that
-# has to wait says what it waits for: run it in the background. Nothing is deleted:
-# twister renames the last output, <ws>/testBuilds/gate/<checkout>_<stage> (with _small
-# after it for a job that ran beside another), to .1, .2 and so on.
+# are free at that moment less four, and on a quarter of all threads at least. Only a small
+# job, at most 8 configurations, does not wait for a big one: it runs beside it with 2
+# jobs, one small job at a time. A call that has to wait says what it waits for: run it in
+# the background. Nothing is deleted: twister renames the last output,
+# <ws>/testBuilds/gate/<checkout>_<stage> (with _small after it for a job that ran beside
+# another), to .1, .2 and so on.
 set -euo pipefail
 
 die() {
@@ -104,7 +105,11 @@ sleep 2
 read -r busy1 all1 < <(cpu)
 # Two threads stay free for the user, and two for a small job that may start later.
 jobs=$(($(nproc) - 4 - $(nproc) * (busy1 - busy0) / (all1 - all0)))
-((jobs >= 2)) || jobs=2
+# This is one short reading: a burst elsewhere must not cripple a run of many minutes.
+# A quarter of the threads is safe, builds give way to everything else.
+min=$(($(nproc) / 4))
+((min >= 2)) || min=2
+((jobs >= min)) || jobs=$min
 # A name of its own: the big run beside it may be this checkout's, with the same stage.
 [[ $GATE_LOCKED == small ]] && jobs=2 out+=_small
 run=(nice -n 19)

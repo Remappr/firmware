@@ -120,7 +120,8 @@ the change can reach are needed. The hardware images are not built on a PR: run
 
 All checkouts of a workspace share one build lock. A call that has to wait says
 what it waits for, so start it in the background. It then uses the CPU threads
-that are free, less four: two for you and two for a small job. A small job, one
+that are free, less four: two for you and two for a small job. It uses at least
+a quarter of all threads, at the lowest priority. A small job, one
 for which twister selects at most 8 configurations, does not wait for the build
 that has the lock: it runs beside it with 2 jobs. A second small job waits for
 the first. The compiler cache in `<ws>/.ccache` is shared between worktrees.

@@ -96,6 +96,7 @@ def test_small_runs_beside_big_and_a_second_small_waits(ws):
     folders = {line[1]: line[2] for line in ws.log()}
     assert len(set(folders.values())) == 3
     assert {line[3] for line in ws.log() if line[1] != "big"} == {"2"}
+    assert all(int(line[3]) >= max(2, os.cpu_count() // 4) for line in ws.log() if line[1] == "big")
 
 
 @pytest.mark.parametrize("n", [9, "?"])
