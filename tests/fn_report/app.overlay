@@ -1,0 +1,56 @@
+/*
+ * Three node-bus ports: port 0 faces the parent, ports 1 and 2 a child each. A
+ * coordinator (coordinator.overlay) turns port 0 to face a child too.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */
+
+/ {
+	uart_a: uart-emul-a {
+		compatible = "zephyr,uart-emul";
+		status = "okay";
+		current-speed = <0>;
+		rx-fifo-size = <256>;
+		tx-fifo-size = <256>;
+	};
+
+	uart_b: uart-emul-b {
+		compatible = "zephyr,uart-emul";
+		status = "okay";
+		current-speed = <0>;
+		rx-fifo-size = <256>;
+		tx-fifo-size = <256>;
+	};
+
+	uart_c: uart-emul-c {
+		compatible = "zephyr,uart-emul";
+		status = "okay";
+		current-speed = <0>;
+		rx-fifo-size = <256>;
+		tx-fifo-size = <256>;
+	};
+
+	port_a: port_a {
+		compatible = "remappr,node-bus-port";
+		uart = <&uart_a>;
+		direction = "upstream";
+		label = "up";
+		status = "okay";
+	};
+
+	port_b: port_b {
+		compatible = "remappr,node-bus-port";
+		uart = <&uart_b>;
+		direction = "downstream";
+		label = "dn";
+		status = "okay";
+	};
+
+	port_c: port_c {
+		compatible = "remappr,node-bus-port";
+		uart = <&uart_c>;
+		direction = "downstream";
+		label = "dn2";
+		status = "okay";
+	};
+};

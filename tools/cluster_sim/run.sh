@@ -6,7 +6,7 @@
 # Usage: tools/cluster_sim/run.sh [scenario.json] [extra cluster_sim args...]
 #
 # Every scenario in scenarios/ is known here: two_node, two_node_cluster_id,
-# two_node_config and the four three-node ones. Each node gets the image its
+# two_node_config, two_node_fn_report and the five three-node ones. Each node gets the image its
 # README section describes (role conf files and node-id). Images go to $OUT
 # (default build/cluster_sim).
 # SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
@@ -67,6 +67,17 @@ three_node_config)
     image mid cmid -DEXTRA_CONF_FILE=config_sync_sim.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=1
     image leaf cleaf -DEXTRA_CONF_FILE=config_sync_sim.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=2
     DEFAULTS=(--duration 20)
+    ;;
+two_node_fn_report)
+    image main fmain "-DEXTRA_CONF_FILE=main_sim.conf;fn_report_sim.conf"
+    image pad fmid -DEXTRA_CONF_FILE=fn_report_sim.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=1
+    DEFAULTS=(--drop 0.02 --duration 30)
+    ;;
+three_node_fn_report)
+    image main fmain "-DEXTRA_CONF_FILE=main_sim.conf;fn_report_sim.conf"
+    image mid fmid -DEXTRA_CONF_FILE=fn_report_sim.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=1
+    image leaf fleaf -DEXTRA_CONF_FILE=fn_report_sim.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=2
+    DEFAULTS=(--duration 30)
     ;;
 *)
     echo "run.sh: no image recipe for $SCENARIO; build the images and call" \

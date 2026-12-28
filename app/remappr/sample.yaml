@@ -750,6 +750,30 @@ tests:
     integration_platforms: [native_sim]
     extra_conf_files: [config_sync_sim.conf]
     extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=2]
+  # §9.2 function reports: children with a gamepad, one of them behind a relay.
+  app.remappr.sim.fn_main:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [main_sim.conf, fn_report_sim.conf]
+  app.remappr.sim.fn_mid:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [fn_report_sim.conf]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=1]
+  app.remappr.sim.fn_leaf:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [fn_report_sim.conf]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=2]
   # node_bus over uart1 + RGB (WS2812/spi2) + haptics (PWM) + OLED (SSD1306/i2c1):
   # the §7 downstream-verb drivers.
   app.remappr.sim.nrf52840dk.ui:

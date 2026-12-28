@@ -197,6 +197,14 @@ struct nb_port {
 	uint8_t  baud_phase;     /* enum nb_baud_phase (node_bus.c)                  */
 	uint8_t  baud_retries;   /* REQ attempts made without an ACK                 */
 #endif
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+	/* --- §9.2 function reports (node_bus_fn_report.c) --- */
+	uint32_t fnr_peer_functions; /* child: the parent's HELLO function bits */
+	uint32_t fnr_said_ms;    /* parent: when the last HELLO went to the child */
+	uint8_t  fnr_said;       /* parent: the answer it carried */
+	bool     fnr_heard;      /* parent: the child has greeted since */
+#endif
 };
 
 /* §N4b-2: length of the config-ident base that precedes the HEARTBEAT status
@@ -257,6 +265,24 @@ static inline bool nb_ckey_hold_election(uint32_t now)
 }
 #endif
 extern int nb_upstream;
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+/* §9.2 function reports (node_bus_fn_report.c), node_bus thread only. */
+/* The next report for @p p into @p frame, asked only when its TX queue is empty.
+ * @return the frame's length, 0 = none. */
+int nb_fnr_take(const struct nb_port *p, uint8_t *frame, size_t cap);
+/* The thread's sleep: @p tick, or less when a report is due before it. */
+k_timeout_t nb_fnr_timeout(k_timeout_t tick);
+void nb_fnr_on_report(struct nb_port *p, const struct remappr_ctrl_header *h,
+		      const uint8_t *payload);
+/* Main: whether @p id was minted through @p p (node_bus.c). */
+bool nb_fnr_owns(const struct nb_port *p, uint16_t id);
+void nb_fnr_departed(const struct nb_port *p);
+/* Our parent gave us an id (again): it does not know our state. */
+void nb_fnr_rejoined(void);
+void nb_fnr_hello_fill(struct nb_port *p, struct remappr_hello *hello);
+void nb_fnr_service(struct nb_port *p, uint32_t now);
+#endif
 
 /* ---- core helpers shared with the split TUs (defined in node_bus.c) ------- */
 /* Frame + queue one CONTROL frame on @p p. @return 0, REMAPPR_NP_EFULL when the

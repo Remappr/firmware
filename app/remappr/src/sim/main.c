@@ -18,6 +18,10 @@
 #include <remappr/node_bus.h>
 #include <remappr/role_mgr_svc.h>
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+#include <remappr/byte_order.h>
+#endif
+
 #if IS_ENABLED(CONFIG_REMAPPR_RGB_LED)
 #include <remappr/rgb_led.h>
 #endif
@@ -58,6 +62,36 @@ static void on_input(const struct remappr_input_event *ev, void *user)
 	LOG_INF("INPUT src=%u id=0x%04x p=%d", ev->src, ev->input_id,
 		ev->pressed);
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+/* The main: every function report, and how often each member let go of what it
+ * held, which is what a scenario waits for. */
+static void on_fn_report(uint8_t src, const struct remappr_fn_report *r)
+{
+	static uint32_t held[UINT8_MAX + 1];
+	static uint32_t let_go[UINT8_MAX + 1];
+	const uint32_t buttons = rd_u32(r->data);
+
+	LOG_INF("FN_REPORT src=%u seq=%u buttons=0x%08x x=%d", src, r->seq, buttons,
+		(int16_t)rd_u16(&r->data[REMAPPR_FN_REPORT_GAMEPAD_KEYS_LEN]));
+	if (buttons == 0U && held[src] != 0U) {
+		LOG_INF("FN_REPORT buttons=0x%08x let go n=%u", held[src], ++let_go[src]);
+	}
+	held[src] = buttons;
+}
+
+/* A child: a gamepad whose button tells its node, and whose stick moves with it. */
+static void play_pad(bool pressed)
+{
+	uint8_t pad[REMAPPR_FN_REPORT_GAMEPAD_LEN] = {[4] = 8U /* hat centred */};
+
+	if (pressed) {
+		wr_u32(&pad[0], BIT(CONFIG_REMAPPR_NODE_BUS_NODE_ID % 32));
+		wr_u16(&pad[REMAPPR_FN_REPORT_GAMEPAD_KEYS_LEN], 1000U);
+	}
+	(void)remappr_node_bus_fn_report(REMAPPR_FN_REPORT_GAMEPAD, pad, sizeof(pad));
+}
+#endif
 
 static bool any_port_ready(void)
 {
@@ -118,6 +152,9 @@ int main(void)
 		IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_MAIN) ? "main" : "node");
 
 	remappr_node_bus_set_input_sink(on_input, NULL);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+	remappr_node_bus_set_fn_report_sink(on_fn_report);
+#endif
 
 	/* §5 one-model/two-transports: the radio link observes the role itself
 	 * (subsys/remappr/radio_link/radio_link_role.c), so a live election
@@ -237,11 +274,17 @@ int main(void)
 			};
 
 			(void)remappr_node_bus_submit_input(&ev);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+			play_pad(true);
+#endif
 			LOG_INF("submit press id=0x%04x seq=%u", ev.input_id, seq);
 			k_sleep(K_MSEC(50));
 
 			ev.pressed = false;
 			(void)remappr_node_bus_submit_input(&ev);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+			play_pad(false);
+#endif
 			seq++;
 		}
 		k_sleep(K_MSEC(500));

@@ -1,0 +1,11 @@
+{
+  "description": "2-node function reports (§9.2): the child holds a gamepad button and lets go of it, over and over. Ten complete holds at the main prove that reports get through; run it with --drop, since a lost release only heals with the next hold.",
+  "nodes": [
+    {"name": "main", "role": "main"},
+    {"name": "pad", "role": "node"}
+  ],
+  "links": [
+    {"a": "main:port_dn", "b": "pad:port_up"}
+  ],
+  "success": {"node": "main", "contains": "buttons=0x00000002 let go n=10"}
+}

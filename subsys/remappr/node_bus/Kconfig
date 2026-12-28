@@ -355,6 +355,17 @@ config REMAPPR_NODE_BUS_INPUT_REFRESH_MS
 	  this long. An empty snapshot is still sent, so a coordinator releases a
 	  key the follower no longer holds even when nothing is currently down.
 
+config REMAPPR_NODE_BUS_FN_REPORT
+	bool "Function reports: a member's gamepad state (caps FN_REPORT)"
+	depends on !REMAPPR_CLUSTER_PEER
+	help
+	  docs/plans/universal-device-model.md §9.2: the node sends, takes and
+	  relays FN_REPORT packets, the whole state of a member's gamepad. The
+	  newest report of a member waits beside the TX queue and leaves only
+	  when the queue is empty, so it never holds up a key by more than one
+	  frame. A relay between a gamepad member and its coordinator needs it
+	  too. Wired links only. Default off.
+
 config REMAPPR_NODE_BUS_POSITION_FWD
 	bool "N4c mode-A: negotiate physical-position forwarding semantics"
 	help

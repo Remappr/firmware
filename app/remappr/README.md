@@ -16,7 +16,7 @@ and options. Sysbuild names the image `remappr`, so image-scoped arguments are
 | `mouse` | [mouse](src/node/mouse/README.md) | `src/node/mouse/` | 2.4 GHz: `-Dremappr_SNIPPET=remappr-radio-local` |
 | `joystick` | [joystick](src/node/joystick/README.md) | `src/node/joystick/` | 2.4 GHz: `-Dremappr_SNIPPET=remappr-radio-local` |
 | `keyboard` | [keyboard](src/node/keyboard/README.md) | `src/node/keyboard/` | 2.4 GHz: snippet `remappr-radio-local`; election: `election_keyboard.conf` |
-| `sim` | [cluster simulator node](src/sim/README.md) | `src/sim/` | test harness for `tools/cluster_sim`; role fragments `main_sim.conf`, `election_sim.conf`, `config_sync_sim.conf`; demo services `rgb_sim.conf`, `haptic_sim.conf`, `oled_sim.conf` |
+| `sim` | [cluster simulator node](src/sim/README.md) | `src/sim/` | test harness for `tools/cluster_sim`; role fragments `main_sim.conf`, `election_sim.conf`, `config_sync_sim.conf`, `fn_report_sim.conf`; demo services `rgb_sim.conf`, `haptic_sim.conf`, `oled_sim.conf` |
 
 The keyboard, mouse and joystick are functions of one node runtime,
 `src/node/`. Its `main.c` is the only `main()` of these images: it boots through

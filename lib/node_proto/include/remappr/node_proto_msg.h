@@ -110,6 +110,12 @@ enum remappr_pkt_type {
 	 *  member forgets its cluster key, side and id (and mints a new id). Best
 	 *  effort: the coordinator drops the member's bond either way. */
 	REMAPPR_PKT_CLUSTER_REMOVED     = 0x27,
+	/** docs/plans/universal-device-model.md §9.2: the whole state of one member
+	 *  function (a gamepad), member -> coordinator (struct remappr_fn_report).
+	 *  Header src = the member's cluster short-id. Sent only to a parent with
+	 *  REMAPPR_NODE_CAP_FN_REPORT, one hop at a time: broadcast with hop_limit
+	 *  0, so a node that does not know the type never passes it on. */
+	REMAPPR_PKT_FN_REPORT           = 0x28,
 };
 
 /** REMAPPR_PKT_CLUSTER_KEY payload length: u32 epoch + 16-byte key. */
@@ -491,7 +497,50 @@ enum remappr_node_cap {
 	 * byte, or after the status tail without one (REMAPPR_NODE_HB_SIDE_LEN). Set
 	 * only by an image with CONFIG_REMAPPR_CLUSTER. */
 	REMAPPR_NODE_CAP_SIDE_STATUS = 1u << 20,
+	/* §9.2 function reports (REMAPPR_PKT_FN_REPORT). To a child: the reports
+	 * reach a coordinator that takes them (a relay repeats its own parent's
+	 * answer). To a parent: this node may send them, its own or a relayed one. */
+	REMAPPR_NODE_CAP_FN_REPORT = 1u << 21,
 };
+
+/*
+ * §9.2 function report payload (CONTROL type REMAPPR_PKT_FN_REPORT):
+ *
+ *   u8 fn        which function: the number of its REMAPPR_FN_* bit
+ *   u8 instance  which of the member's functions of that kind (only 0 so far)
+ *   u8 seq       counts the reports the member sent; for diagnosis
+ *   report       the function's whole state, of a fixed length per fn
+ *
+ * GAMEPAD: the 17-byte HID report (lib/joystick): u32 buttons, u8 hat (8 =
+ * centred), six i16 axes.
+ */
+#define REMAPPR_FN_REPORT_HDR_LEN     3U
+#define REMAPPR_FN_REPORT_GAMEPAD     4U
+#define REMAPPR_FN_REPORT_GAMEPAD_LEN 17U
+/** Bytes of a gamepad report before its axes: the buttons and the hat. */
+#define REMAPPR_FN_REPORT_GAMEPAD_KEYS_LEN 5U
+/** Largest report of any function, and its payload. */
+#define REMAPPR_FN_REPORT_LEN_MAX  REMAPPR_FN_REPORT_GAMEPAD_LEN
+#define REMAPPR_FN_REPORT_WIRE_MAX (REMAPPR_FN_REPORT_HDR_LEN + REMAPPR_FN_REPORT_LEN_MAX)
+
+/** A function report; @c data points into the decoded buffer. */
+struct remappr_fn_report {
+	uint8_t        fn;       /**< REMAPPR_FN_REPORT_* */
+	uint8_t        instance;
+	uint8_t        seq;
+	uint8_t        len;      /**< must be the length @c fn has */
+	const uint8_t *data;
+};
+
+/** Serialize @p r into @p out. @return the payload length or negative err. */
+int remappr_fn_report_encode(const struct remappr_fn_report *r, uint8_t *out, size_t out_cap);
+
+/** Deserialize a function report (@p in, @p len) into @p r. An unknown function
+ *  or instance, or a length the function does not have, is REMAPPR_NP_EINVAL. */
+int remappr_fn_report_decode(const uint8_t *in, size_t len, struct remappr_fn_report *r);
+
+/** Whether a gamepad report says nothing is held: no button, hat and axes centred. */
+bool remappr_fn_report_gamepad_at_rest(const uint8_t data[REMAPPR_FN_REPORT_GAMEPAD_LEN]);
 
 /*
  * §7.3 RUCP relay payload (CONTROL type REMAPPR_PKT_RUCP_RELAY), little-endian:

@@ -14,6 +14,7 @@ if(CONFIG_REMAPPR_NODE_BUS_ROSTER)
 endif()
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC node_bus_config_sync.c)
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_CLUSTER_POWER node_bus_power.c)
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_NODE_BUS_FN_REPORT node_bus_fn_report.c)
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_CLUSTER_ESB_PEER node_bus_esb.c)
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_CLUSTER_BLE_PEER node_bus_ble.c)
 

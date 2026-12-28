@@ -181,3 +181,18 @@ python3 $S/cluster_sim.py $S/scenarios/three_node_input.json \
   carries the parent's then-current sync error.
 - Short-IDs saturate at 254 (the `src` field is one byte); a cluster never
   approaches that, but ids are not reclaimed when a node departs.
+
+## Function report scenarios (§9.2)
+
+Build each image with `fn_report_sim.conf`. Every child then plays a gamepad
+beside its key: a button that tells its node-id (`0x2` for node 1, `0x4` for
+node 2) is held for 50 ms and let go. The main logs each report and counts the
+complete holds (`FN_REPORT buttons=.. let go n=..`).
+
+- `two_node_fn_report.json` runs with 2 % loss.
+- `three_node_fn_report.json` waits for the leaf's reports through the relay.
+
+```sh
+tools/cluster_sim/run.sh tools/cluster_sim/scenarios/two_node_fn_report.json
+tools/cluster_sim/run.sh tools/cluster_sim/scenarios/three_node_fn_report.json
+```

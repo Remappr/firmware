@@ -251,6 +251,31 @@ int remappr_node_bus_submit_input(const struct remappr_input_event *ev);
  */
 int remappr_node_bus_submit_input_aged(const struct remappr_input_event *ev, uint32_t age_us);
 
+#if defined(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+/**
+ * Hand over the whole state of this node's gamepad (@p fn
+ * REMAPPR_FN_REPORT_GAMEPAD, its @p len byte report) for its coordinator
+ * (docs/plans/universal-device-model.md §9.2). The newest state wins: one that has
+ * not left yet is replaced. It leaves behind every queued frame, a change of axes
+ * alone no sooner than 2 ms after the last report, and is repeated every 250 ms
+ * while anything is held. Forgotten when the parent goes or stops taking reports:
+ * submit again after that. Whether the coordinator has a gamepad interface is for
+ * the caller to check. Thread-safe.
+ * @return 0, -EINVAL, -ENODEV (this node is the coordinator, or has no upstream
+ * port), -EAGAIN (not joined) or -ENOTSUP (the parent does not take reports).
+ */
+int remappr_node_bus_fn_report(uint8_t fn, const uint8_t *data, uint8_t len);
+
+/** A member's function report, on the coordinator. @p src is a short-id granted
+ *  through the port it came in on; @p r is valid for the call. node_bus thread. */
+typedef void (*remappr_node_bus_fn_report_cb)(uint8_t src, const struct remappr_fn_report *r);
+
+/** Take the members' function reports (NULL: no more). While one is set and this
+ *  node is the coordinator, its HELLO shows REMAPPR_NODE_CAP_FN_REPORT; joined
+ *  children are told when that changes. */
+void remappr_node_bus_set_fn_report_sink(remappr_node_bus_fn_report_cb cb);
+#endif
+
 /**
  * Forget which keys this node has sent upstream as held: their owner dropped its own
  * record of them and will send no release, so the §5.2 snapshot would press them again

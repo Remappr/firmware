@@ -24,4 +24,5 @@ target_sources(app PRIVATE
 	src/test_cluster_id.c
 	src/test_cluster_latency.c
 	src/test_rucp_relay.c
+	src/test_fn_report.c
 )
