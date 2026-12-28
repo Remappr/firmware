@@ -183,6 +183,17 @@ ZTEST(node_sinks, test_a_verb_nothing_does_is_refused)
 			  REMAPPR_CTRL_OK);
 }
 
+/* A direct action on a button the node does not have. */
+ZTEST(node_sinks, test_an_action_past_the_buttons_is_refused)
+{
+	blob_begin();
+	bb_actions_begin(&b, 1, 255);
+	bb_action(&b, 200, REMAPPR_ACT_CONSUMER, 0xE9, 0, 0);
+	bb_actions_end(&b);
+	node_blob_end(&b, ++version);
+	zassert_not_equal(node_push(&b), REMAPPR_CTRL_OK);
+}
+
 /* A config labelled for a keyboard: the node takes one it can apply, runs it
  * after a restart too, and stays what it is (composable-node plan §3.6). */
 ZTEST(node_sinks, test_a_config_with_a_keyboard_label)

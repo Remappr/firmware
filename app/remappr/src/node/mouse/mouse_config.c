@@ -440,7 +440,6 @@ static const struct remappr_config_shared_rules shared_rules = {
 		  (IS_ENABLED(CONFIG_REMAPPR_RADIO_LINK_SVC) ? REMAPPR_SHARED_TBL_RADIO : 0U),
 	.accel_points = ACCEL_POINTS_MAX,
 	.action_cap = REMAPPR_MOUSE_BUTTONS,
-	.action_positions = REMAPPR_MOUSE_BUTTONS,
 };
 
 static int check(const uint8_t *blob, size_t len)

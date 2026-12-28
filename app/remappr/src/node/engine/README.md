@@ -42,7 +42,9 @@ built-in one, from the devicetree) that runs whenever the config's does not, and
 the buttons of a pointer in the same node have one; its own sinks
 (`kb_engine_sinks()`) merge with followers or forward upstream; direct actions exist
 only with `CONFIG_REMAPPR_PERSONALITY_ADAPTER`, which a pointer selects; and a combo
-that names a directly bound key is not refused, it just cannot complete.
+that names a directly bound position (a key, a button of the same node, a cluster
+member's) is refused in a push only: a stored or synced config that has one still
+runs, and that combo just cannot complete.
 
 ## Positions, encoders and sliders
 

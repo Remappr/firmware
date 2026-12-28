@@ -1416,7 +1416,8 @@ struct remappr_action_binding {
  * @p out_count / @p out_num_positions to 0 and returns OK. Re-validates framing,
  * the record count against @p out_cap (ERR_BOUNDS), and each position against the
  * table's declared num_positions (ERR_REFERENCE). Action kind/code are passed
- * through verbatim for the resolver to judge (forward-compat, §19).
+ * through verbatim for the resolver to judge (forward-compat, §19). A NULL
+ * @p out checks the same and writes no record.
  *
  * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
  */
@@ -1538,7 +1539,6 @@ struct remappr_config_shared_rules {
 	uint8_t  tables;           /**< REMAPPR_SHARED_TBL_* the image reads     */
 	uint8_t  accel_points;     /**< TBL_MOUSE accel points it holds          */
 	uint16_t action_cap;       /**< TBL_ACTION_BINDING records it holds      */
-	uint16_t action_positions; /**< positions a binding may name (0 = any)   */
 };
 
 /**
@@ -1546,9 +1546,8 @@ struct remappr_config_shared_rules {
  *
  * @return REMAPPR_CONFIG_OK (an absent table passes), or the first failing
  *         table's negative remappr_config_result; REMAPPR_CONFIG_ERR_BOUNDS
- *         for more accel points or bindings than the image holds, or a binding
- *         past @p rules->action_positions; REMAPPR_CONFIG_ERR_CAPABILITY when
- *         @p rules asks for a check this build has not
+ *         for more accel points or bindings than the image holds;
+ *         REMAPPR_CONFIG_ERR_CAPABILITY when @p rules asks for a check this build has not
  *         (CONFIG_REMAPPR_CONFIG_CHECK_* off), whatever the blob holds.
  */
 int remappr_config_check_shared(const uint8_t *buf, size_t len,

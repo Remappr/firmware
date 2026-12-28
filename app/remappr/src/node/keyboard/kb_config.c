@@ -634,11 +634,36 @@ static int kb_config_check(const uint8_t *blob, size_t len)
 	return rc;
 }
 
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+/* Set @p direct for each position with a direct action. kb_config_check() has
+ * checked the table's framing, not its positions against this image's. */
+static void kb_mark_direct(const uint8_t *blob, size_t len, bool *direct)
+{
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+
+	if (!remappr_blob_find_table(blob, len, REMAPPR_TBL_ACTION_BINDING, &ver, &data, &dlen)) {
+		return;
+	}
+	const uint8_t *rec = &data[REMAPPR_ACTION_TBL_HDR_LEN];
+
+	for (uint16_t n = sys_get_le16(data); n > 0U; n--, rec += REMAPPR_ACTION_TBL_REC_LEN) {
+		const uint16_t pos = sys_get_le16(rec);
+
+		if (pos < REMAPPR_BEHAVIOR_POSITIONS_MAX) {
+			direct[pos] = true;
+		}
+	}
+}
+#endif
+
 /* A host's new config may use only the behaviors and families this build has,
  * only behaviors whose host outputs it counts (lib/behavior/Kconfig), and only
- * macro calls the player makes (config_check.c). A
- * stored or synced one still loads without this: the keys bound to a missing
- * behavior do nothing (kb_log_inert(), GET_BEHAVIORS). */
+ * macro calls the player makes (config_check.c). A combo may not name a position
+ * with a direct action: the engine never sees that key. A stored or synced config
+ * still loads without this: the keys bound to a missing behavior do nothing
+ * (kb_log_inert(), GET_BEHAVIORS), and such a combo never completes. */
 static int kb_config_check_push(const uint8_t *blob, size_t len)
 {
 	int rc = remappr_config_check_families(blob, len);
@@ -652,7 +677,20 @@ static int kb_config_check_push(const uint8_t *blob, size_t len)
 #endif
 	/* Every bound and reference the commit's decode checks, at the pools'
 	 * capacities, before activation and without touching the live pools. */
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+	bool direct[REMAPPR_BEHAVIOR_POSITIONS_MAX] = {false};
+	const struct remappr_input_bounds bounds = {
+		.max_positions = ARRAY_SIZE(direct),
+		.max_layers = UINT8_MAX,
+		.direct = direct,
+	};
+
+	kb_mark_direct(blob, len, direct);
+	return (rc != 0) ? rc
+			 : remappr_config_check_input_keymap(blob, len, node_engine_pools(), &bounds);
+#else
 	return (rc != 0) ? rc : remappr_config_check_keymap(blob, len, node_engine_pools());
+#endif
 }
 
 /* Count the cells whose behavior this build lacks: the engine skips them. */

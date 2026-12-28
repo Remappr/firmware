@@ -205,6 +205,50 @@ TRACE(direct_action_first, cfg_direct)
 	wait(20);
 }
 
+/* A combo of key 0 and the ball's left button, a direct action on another one. */
+static void put_combo_and_direct(struct bb *b, uint16_t button)
+{
+	static const uint16_t two[] = {0, LEFT};
+
+	put_pointer(b);
+	put_keymap(b, KEYS);
+	bb_combos_begin(b, 1);
+	bb_combo(b, two, 2, 50, 0xFF, B_ONE);
+	bb_combos_end(b);
+	bb_actions_begin(b, 1, KEYS);
+	bb_action(b, button, REMAPPR_ACT_CONSUMER, 0xE9, 0, 0);
+	bb_actions_end(b);
+}
+
+static void cfg_combo_on_direct(struct bb *b)
+{
+	put_combo_and_direct(b, LEFT);
+}
+
+static void cfg_combo_beside_direct(struct bb *b)
+{
+	put_combo_and_direct(b, RIGHT);
+}
+
+/* The ball's buttons are positions like the keys: no combo on one with a direct
+ * action. */
+static void ball_combo_parts(void)
+{
+	boot();
+	push(cfg_combo_on_direct);
+	push(cfg_combo_beside_direct);
+	down(0);
+	wait(10);
+	down(LEFT);
+	wait(80);
+	up(0);
+	up(LEFT);
+	wait(20);
+	tap(RIGHT, 30);
+}
+
+TRACE_PARTS(combo_and_direct, ball_combo_parts)
+
 /* A cluster member's mouse shares the report too, and a config does not end its hold. */
 static void ball_and_member(void)
 {

@@ -1,0 +1,21 @@
+      0  > member 0: 2 x 5 keys, 0 encoders, 0 sliders, side 255
+      0  > member 0 is plugged in
+     60  node asks member 0 for usages
+   1000  > push a config
+   4000  > config answered 5
+   4000  > push a config
+   5650  keys mods 00
+   5650  keys mods 00
+   5670  node asks member 0 for positions
+   7000  > config answered 0
+   7000  > key 5 down
+   7010  > member 0 position 3 down
+   7010  keys mods 00 : x28
+   7040  > key 5 up
+   7040  > member 0 position 3 up
+   7040  keys mods 00
+   7100  > member 0 position 4 down
+   7100  media 0e9
+   7160  > member 0 position 4 up
+   7160  media 000
+   8180  end
