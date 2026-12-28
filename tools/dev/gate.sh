@@ -44,7 +44,7 @@ done
 
 case $stage in
 nat) args=(-p native_sim) ;;
-# Warnings are nat's to catch (ci.yml says why). The node_traces suites need minutes here.
+# Warnings are nat's to catch (ci.yml says why). Sanitized suites are slow on a busy PC.
 san) args=(-p native_sim --enable-asan --enable-ubsan --disable-warnings-as-errors --timeout-multiplier 4) ;;
 hw) args=(--all --build-only --disable-warnings-as-errors --enable-size-report) ;;
 *) die "usage: gate.sh nat|san|hw [folder...] [-- twister args]" ;;
