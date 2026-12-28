@@ -453,6 +453,162 @@ ZTEST(cluster_gamepad, test_a_stick_that_springs_home_takes_nothing)
 	}
 }
 
+/* What a poll catches of a stick let go: it springs through its centre, swings to the
+ * other side by up to a fifth of its travel, and rests. */
+static void let_go(uint8_t src, int a, const int *way, size_t n, int32_t step_ms, int must_show)
+{
+	for (size_t i = 0; i < n; i++) {
+		axis(src, a, way[i]);
+		zassert_equal(shown.axis[a], must_show, "at %d, step %zu", way[i], i);
+		loop_ms(step_ms);
+		zassert_equal(shown.axis[a], must_show, "after %d, step %zu", way[i], i);
+	}
+	hold(600, B, 0U);
+	zassert_equal(shown.axis[a], must_show, "when it had come to rest");
+}
+
+ZTEST(cluster_gamepad, test_a_released_stick_overshoots)
+{
+	static const int fine[] = {15000, 9000, 3000, -2500, -6000, -6500, -4000,
+				   -1200, 1500, 1100, 300,  0};
+	static const int through_0[] = {12000, 0, -5000, -6500, 0, 1800, 0};
+	static const int one_jump[] = {-6500, 0};
+	static const int dead_zone[] = {0, 0, 0, -6500, -3000, 0, 0, 1500, 0};
+	static const struct {
+		const int *way;
+		size_t n;
+	} ways[] = {{fine, ARRAY_SIZE(fine)},
+		    {through_0, ARRAY_SIZE(through_0)},
+		    {one_jump, ARRAY_SIZE(one_jump)},
+		    {dead_zone, ARRAY_SIZE(dead_zone)}};
+
+	for (size_t w = 0; w < ARRAY_SIZE(ways); w++) {
+		for (int side = -1; side <= 1; side += 2) {
+			int way[16];
+
+			for (size_t i = 0; i < ways[w].n; i++) {
+				way[i] = side * ways[w].way[i];
+			}
+			axis(A, X, side * 25000);
+			hold(500, A, B);
+			/* B has the axis, by a push of its own, over on either side. */
+			axis(B, X, -side * 10000);
+			hold(500, A, B);
+			axis(B, X, -side * 30000);
+			hold(500, A, B);
+			let_go(A, X, way, ways[w].n, 5, -side * 30000);
+			axis(B, X, 0);
+			hold(500, A, B);
+		}
+	}
+}
+
+/* Two let go at once under a third that is held: each has its own way home. */
+ZTEST(cluster_gamepad, test_two_released_sticks_overshoot)
+{
+	static const int way[] = {8000, 0, -5000, -3000, 0};
+
+	axis(A, X, 25000);
+	hold(500, A, 0U);
+	axis(0U, X, 25000);
+	hold(500, A, 0U);
+	axis(B, X, -30000);
+	hold(500, A, B);
+	for (size_t i = 0; i < ARRAY_SIZE(way); i++) {
+		axis(A, X, way[i]);
+		axis(0U, X, way[i]);
+		loop_ms(5);
+		zassert_equal(shown.axis[X], -30000, "at %d", way[i]);
+	}
+}
+
+/* The owner's own swing is followed, as if it were alone, and the held one gets the
+ * axis once, after it. */
+ZTEST(cluster_gamepad, test_the_owners_overshoot)
+{
+	static const int way[] = {15000, 4000, -5000, -6500, -2000, 1500, 0};
+
+	axis(B, X, -30000);
+	hold(500, B, 0U);
+	axis(A, X, 25000);
+	hold(500, A, B);
+	for (size_t i = 0; i < ARRAY_SIZE(way); i++) {
+		axis(A, X, way[i]);
+		zassert_equal(shown.axis[X], way[i]);
+		loop_ms(5);
+		zassert_equal(shown.axis[X], way[i], "taken in the middle of the swing");
+	}
+	reports = 0;
+	hold(1000, B, 0U);
+	zassert_equal(shown.axis[X], -30000);
+	zassert_equal(reports, 1, "it went back and forth");
+}
+
+/* Across on purpose: at once, also with a value of the swing's size on the way. */
+ZTEST(cluster_gamepad, test_a_flick_across_is_a_move)
+{
+	axis(A, X, 25000);
+	hold(500, A, 0U);
+	axis(B, X, 30000);
+	hold(500, A, B);
+	axis(A, X, -9000);
+	zassert_equal(shown.axis[X], -9000);
+
+	hold(500, A, B);
+	axis(B, X, 10000);
+	hold(500, A, B);
+	axis(A, X, 5000);
+	axis(A, X, 0);
+	axis(A, X, 4000);
+	zassert_equal(shown.axis[X], 10000);
+	axis(A, X, 12000);
+	zassert_equal(shown.axis[X], 12000);
+}
+
+/* Moved gently to the other side and left there: a move, after the wait. */
+ZTEST(cluster_gamepad, test_a_gentle_move_across)
+{
+	int64_t from;
+
+	axis(A, X, 25000);
+	hold(500, A, 0U);
+	axis(B, X, 30000);
+	hold(500, A, B);
+	from = k_uptime_get();
+	axis(A, X, 0); /* a poll may catch it here */
+	axis(A, X, -5000);
+	zassert_equal(shown.axis[X], 30000);
+	loop_ms(400);
+	zassert_equal(shown.axis[X], -5000);
+	zassert_within(shown_ms - from, 252, 4, "after %lld ms", shown_ms - from);
+
+	/* From rest there is no swing: a small push is one at once. */
+	axis(A, X, 0);
+	hold(1000, A, B);
+	zassert_equal(shown.axis[X], 30000);
+	axis(A, X, -5000);
+	zassert_equal(shown.axis[X], -5000);
+}
+
+/* It lets go while the owner is still moving, and swings after it stopped. */
+ZTEST(cluster_gamepad, test_an_overshoot_after_the_owner_stopped)
+{
+	axis(A, X, 25000);
+	hold(500, A, 0U);
+	axis(B, X, -20000);
+	hold(500, A, B);
+	axis(B, X, -30000);
+	loop_ms(245);
+	axis(A, X, 0); /* the owner is not still yet */
+	zassert_equal(shown.axis[X], -30000);
+	loop_ms(10);
+	axis(A, X, -5000);
+	zassert_equal(shown.axis[X], -30000, "it is still on its way home");
+	axis(A, X, 0);
+	hold(500, A, B);
+	zassert_equal(shown.axis[X], -30000);
+}
+
 /* A throttle has no spring: pulled back and left there, it was moved. */
 ZTEST(cluster_gamepad, test_a_throttle_pulled_back_takes_the_axis)
 {
@@ -465,10 +621,6 @@ ZTEST(cluster_gamepad, test_a_throttle_pulled_back_takes_the_axis)
 	zassert_equal(shown.axis[X], -20000);
 	loop_ms(260);
 	zassert_equal(shown.axis[X], 20000);
-	/* Through the centre to the other side is a move at once. */
-	hold(500, A, B);
-	axis(A, X, 5000);
-	zassert_equal(shown.axis[X], 5000);
 }
 
 /* A stick that started back, went out again and later springs home: a new way back. */
@@ -644,6 +796,20 @@ ZTEST(cluster_gamepad, test_a_new_member_holds_the_same)
 	zassert_equal(wakes, 1, "the same state in the same place, and still news");
 	loop_ms(1);
 	zassert_equal(shown.axis[X], 20000);
+}
+
+/* Nor is the new one on the way home that the old one was. */
+ZTEST(cluster_gamepad, test_a_new_member_is_not_on_its_way_home)
+{
+	axis(A, X, 25000);
+	hold(500, A, 0U);
+	axis(0U, X, -30000);
+	hold(500, A, 0U);
+	axis(A, X, 0);
+	remappr_coord_gamepad_left(A);
+	loop_ms(1);
+	axis(9U, X, 5000);
+	zassert_equal(shown.axis[X], 5000);
 }
 
 /* ---- silence -------------------------------------------------------------- */

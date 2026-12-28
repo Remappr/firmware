@@ -49,6 +49,10 @@ LOG_MODULE_DECLARE(remappr_cluster, LOG_LEVEL_INF);
  * lose it there. */
 #define STILL_MS 250U
 
+/* A stick that is let go springs through its centre and swings out on the other side, by
+ * 5 to 20 % of its half travel. Within a quarter of it a value there may be that swing. */
+#define SWING 8192
+
 /* While something is held, look at least this often: for silence and a host that
  * changed. */
 #define LOOK_MS 250U
@@ -162,10 +166,10 @@ static uint8_t merged[REMAPPR_JOY_REPORT_LEN] = {[4] = REMAPPR_JOY_HAT_CENTRED};
 static struct {
 	uint8_t owner; /* source, or NOBODY */
 	uint32_t moved_ms;
-	uint8_t inward; /* a source on its way back to the centre, or NOBODY */
-	uint32_t inward_ms;
+	uint8_t homing; /* sources on their way back to the centre, one bit each */
+	uint32_t homing_ms[SOURCES];
 	int16_t mark[SOURCES]; /* where each source last counted as moved */
-} axes[REMAPPR_GAMEPAD_AXES] = {[0 ... REMAPPR_GAMEPAD_AXES - 1] = {.owner = NOBODY, .inward = NOBODY}};
+} axes[REMAPPR_GAMEPAD_AXES] = {[0 ... REMAPPR_GAMEPAD_AXES - 1] = {.owner = NOBODY}};
 
 static uint8_t seen[MEMBERS]; /* whose marks and axes those of a member's place are */
 static uint32_t last_ms;      /* the last pass */
@@ -185,40 +189,59 @@ static int distance(int16_t a, int16_t b)
 	return abs((int)a - (int)b);
 }
 
-/* Whether source @p s, away from its mark on axis @p a, moved it. A stick that springs
- * home did not: it would centre the axis under one that is held. One that is still over
- * after a while did, a throttle pulled back. */
-static bool is_a_move(int a, uint8_t s, int16_t v, uint32_t now)
+static bool is_homing(int a, uint8_t s)
+{
+	return (axes[a].homing & BIT(s)) != 0U;
+}
+
+static void set_homing(int a, uint8_t s, bool on, uint32_t now)
+{
+	WRITE_BIT(axes[a].homing, s, on);
+	axes[a].homing_ms[s] = now;
+}
+
+/* Whether source @p s, away from its mark on axis @p a, moved it, the owner being
+ * @p still. A stick that springs home did not, swing included: it would take the axis
+ * from one that is held. One that is still off centre after a while did: a throttle
+ * pulled back, a stick moved gently to the other side. */
+static bool is_a_move(int a, uint8_t s, int16_t v, bool still, uint32_t now)
 {
 	const int mark = axes[a].mark[s];
+	/* It went through the centre, where the mark is now. */
+	const bool through = is_homing(a, s) && mark == 0;
+	const bool swing = abs((int)v) <= SWING;
+	const bool back = (through && swing) ||
+			  (abs((int)v) < abs(mark) && ((mark > 0) == (v > 0) || swing));
 
-	const bool back = (mark > 0) == (v > 0) && abs((int)v) < abs(mark);
-
-	if (v == 0) {
-		axes[a].mark[s] = 0; /* let go */
+	if (!still) {
+		axes[a].mark[s] = v; /* too late: this move is spent */
+		set_homing(a, s, back, now);
 		return false;
 	}
 	if (!back) {
 		return true;
 	}
-	if (axes[a].inward != s) {
-		axes[a].inward = s;
-		axes[a].inward_ms = now;
+	if (!is_homing(a, s)) {
+		set_homing(a, s, true, now);
 	}
 
-	const uint32_t since = now - axes[a].inward_ms;
+	const uint32_t since = now - axes[a].homing_ms[s];
 
 	if (since < STILL_MS) {
 		due_in(now, STILL_MS - since);
+	} else if (v != 0) {
+		return true;
 	}
-	return since >= STILL_MS;
+	if (v == 0) {
+		axes[a].mark[s] = 0; /* let go */
+	}
+	return false;
 }
 
 static void give(int a, uint8_t to, const int16_t *v, uint32_t moved_ms)
 {
 	axes[a].owner = to;
 	axes[a].moved_ms = moved_ms;
-	axes[a].inward = NOBODY;
 	memcpy(axes[a].mark, v, sizeof(axes[a].mark)); /* the next to move starts from here */
 }
 
@@ -254,15 +277,10 @@ static int16_t merge_axis(int a, const int16_t *v, uint32_t now)
 	for (uint8_t s = 0U; s < SOURCES; s++) {
 		const int d = distance(v[s], axes[a].mark[s]);
 
-		if (axes[a].inward == s && (d <= MOVED || !still)) {
-			axes[a].inward = NOBODY; /* it turned round: the next way back is another */
+		if (d <= MOVED && axes[a].mark[s] != 0) {
+			WRITE_BIT(axes[a].homing, s, 0); /* it turned round */
 		}
-		if (s == owner || d <= MOVED) {
-			continue;
-		}
-		if (!still) {
-			axes[a].mark[s] = v[s]; /* too late: this move is spent */
-		} else if (is_a_move(a, s, v[s], now) && d > far) {
+		if (s != owner && d > MOVED && is_a_move(a, s, v[s], still, now) && d > far) {
 			far = d;
 			mover = s;
 		}
@@ -325,6 +343,7 @@ static void merge(uint32_t now)
 		seen[i] = m[i].src; /* gone, or somebody else: nothing is inherited */
 		for (int a = 0; a < REMAPPR_GAMEPAD_AXES; a++) {
 			axes[a].mark[1 + i] = 0;
+			WRITE_BIT(axes[a].homing, 1 + i, 0);
 			if (axes[a].owner == 1 + i) {
 				axes[a].owner = NOBODY;
 			}

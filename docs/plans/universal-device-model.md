@@ -2010,8 +2010,9 @@ its own.
 - **An axis** belongs to the gamepad that moved it last (by more than 1/32 of its half
   travel, so jitter never takes it) and follows that one exactly. An owner keeps it
   until it has been still for 250 ms, so two sticks moved at once do not flicker. A
-  stick that is let go takes nothing; one that moves towards the centre takes the axis
-  only if it is still off centre 250 ms later (so a throttle pulled back on a second
+  stick that is let go takes nothing, nor does its swing through the centre (up to a
+  quarter of the half travel on the other side; further is a move at once). One on such
+  a way takes the axis only if it is still off centre 250 ms later (so a throttle pulled back on a second
   gamepad moves the host's axis 250 ms late the first time, then at once). An owner at exactly 0 for 250 ms gives
   the axis to another that is off centre (ruling 2026-12-28).
 - **Leaving**: a member that departs, or a role change, lets go of what it held; its
