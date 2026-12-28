@@ -1591,6 +1591,29 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 		     "negotiated position mode must be active after join");
 #endif
 
+#if !IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* A parent that greets again tells a joined child what it takes now (§9.3). */
+	static const uint32_t caps[] = {REMAPPR_NODE_CAP_MOTION, 0U};
+
+	for (size_t i = 0U; i < ARRAY_SIZE(caps); i++) {
+		const struct remappr_hello again = {
+			.proto_min = REMAPPR_NODE_PROTO_VERSION,
+			.proto_max = REMAPPR_NODE_PROTO_VERSION,
+			.caps = caps[i],
+			.port_count = 1,
+			.max_baud = 1000000,
+		};
+		uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD];
+		const int pn = remappr_hello_encode(&again, pl, sizeof(pl));
+
+		zassert_true(pn > 0);
+		inject_control(REMAPPR_PKT_HELLO, 0, pl, (uint16_t)pn);
+		k_sleep(K_MSEC(40));
+		zassert_equal(remappr_node_bus_upstream_caps(), caps[i]);
+		zassert_true(remappr_node_bus_port_ready(0), "a greeting took the link down");
+	}
+#endif
+
 	/* Local input is framed and forwarded upstream, stamped with our id. */
 	struct remappr_input_event local = {
 		.kind = REMAPPR_INPUT_KEY,

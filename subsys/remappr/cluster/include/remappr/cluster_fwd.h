@@ -54,7 +54,9 @@ struct remappr_radio_mouse;
  *  edge (op REMAPPR_MOUSE_KEY), its motion and scroll added to the carried sums
  *  that leave as at most one MOTION and one SCROLL record per pass. What is
  *  left goes out from remappr_cluster_fwd_retry(), which keeps
- *  remappr_cluster_fwd_pending() true until it is gone. */
+ *  remappr_cluster_fwd_pending() true until it is gone. From a keyboard with a
+ *  pointer nothing is sent, or kept but the buttons held, while the coordinator
+ *  does not advertise cap 13 (MOTION). */
 void remappr_cluster_fwd_mouse(const struct remappr_radio_mouse *report);
 #endif
 

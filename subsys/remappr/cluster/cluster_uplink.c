@@ -15,7 +15,9 @@
  * A keyboard's uplink takes the keyboard, consumer and system-control reports
  * (CONFIG_REMAPPR_CLUSTER_FWD_KBD); a mouse member's takes the pointer report
  * (CONFIG_REMAPPR_CLUSTER_FWD_MOUSE, D5) and is ready only under a parent that
- * advertises cap 13 (MOTION), so under any other the mouse types alone.
+ * advertises cap 13 (MOTION), so under any other the mouse types alone. A keyboard
+ * with a pointer (CONFIG_REMAPPR_CLUSTER_FWD_COMPOSITE) types through any parent; the
+ * forwarder holds its pointer back from one without the cap.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
@@ -105,9 +107,9 @@ static bool uplink_ready(void)
 	const bool in = mode != REMAPPR_CLUSTER_MODE_ALONE &&
 			remappr_node_bus_my_short_id() != 0U &&
 			remappr_cluster_coordinator_major_ok()
-#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE) && !defined(CONFIG_REMAPPR_CLUSTER_FWD_COMPOSITE)
 			/* D5 ruling 6: motion goes only to a parent that takes it;
-			 * otherwise this member runs alone on its own host link. */
+			 * otherwise a mouse runs alone on its own host link. */
 			&& (remappr_node_bus_upstream_caps() & REMAPPR_NODE_CAP_MOTION) != 0U
 #endif
 			;
