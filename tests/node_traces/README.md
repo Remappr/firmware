@@ -52,6 +52,14 @@ can notice.
 - `remappr.node_traces.gamepad` adds a stick, a d-pad and two gamepad buttons to that
   (`gamepad.overlay`, `src/test_gamepad.c`, `golden/gamepad/`).
 
+- `remappr.node_traces.cluster_gamepad` is that keyboard as the coordinator of two
+  members that have a gamepad too (`src/test_cluster_gamepad.c`,
+  `golden/cluster_gamepad/`).
+
+- `remappr.node_traces.members_gamepad` is a coordinator with the gamepad interface but
+  no gamepad controls of its own (`src/test_members_gamepad.c`,
+  `golden/members_gamepad/`).
+
 - `remappr.node_traces.cluster` is the keyboard as the coordinator of two members
   (`cluster.overlay`, `src/test_cluster.c`, `golden/cluster/`). The node bus is the
   real one; `src/member.c` plays the members in the frames a follower sends. The

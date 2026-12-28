@@ -87,7 +87,7 @@ void slide(uint8_t percent);
 /* Motion from a device that is no encoder of the board. */
 void motion(int dx, int dy);
 
-#if defined(CONFIG_REMAPPR_HID_GAMEPAD)
+#if defined(CONFIG_REMAPPR_NODE_JOYSTICK)
 /* The stick's wipers, 0 to 100 % of their travel; 50 is at rest. */
 void stick(uint8_t x, uint8_t y);
 #endif
@@ -110,6 +110,10 @@ void member_pointer(unsigned int member, uint8_t op, uint8_t code, bool pressed)
 void member_button(uint8_t button, bool pressed);
 void member_motion(int8_t dx, int8_t dy);
 void member_scroll(int8_t wheel, int8_t hwheel);
+#if defined(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+/* What a member's gamepad holds now. The member repeats it, as the bus does. */
+void member_pad(unsigned int member, uint32_t buttons, uint8_t hat, int16_t x, int16_t y);
+#endif
 /* Any input record, unrecorded, made @p age_ms ago (0 = it does not say when). */
 void member_sends(unsigned int member, uint8_t kind, uint16_t id, bool pressed, uint32_t age_ms);
 /* The list of held keys a member repeats, which repairs a lost edge. */

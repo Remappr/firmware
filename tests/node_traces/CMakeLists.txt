@@ -21,8 +21,14 @@ if(CONFIG_REMAPPR_NODE_MOUSE) # a trackball: scripts and golden files of its own
 	list(APPEND function_sources ${mouse_sources})
 	if(CONFIG_REMAPPR_NODE_JOYSTICK) # and gamepad controls
 		file(GLOB joystick_sources CONFIGURE_DEPENDS ${NODE_DIR}/joystick/*.c)
-		list(APPEND function_sources ${joystick_sources} src/test_gamepad.c)
-		string(APPEND golden /gamepad)
+		list(APPEND function_sources ${joystick_sources})
+		if(CONFIG_REMAPPR_NODE_BUS_FN_REPORT) # that takes its members' gamepads
+			list(APPEND function_sources src/test_cluster_gamepad.c)
+			string(APPEND golden /cluster_gamepad)
+		else()
+			list(APPEND function_sources src/test_gamepad.c)
+			string(APPEND golden /gamepad)
+		endif()
 	else()
 		list(APPEND function_sources src/test_composite.c)
 		string(APPEND golden /composite)
@@ -30,6 +36,9 @@ if(CONFIG_REMAPPR_NODE_MOUSE) # a trackball: scripts and golden files of its own
 elseif(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) # a coordinator that takes positions
 	list(APPEND function_sources src/test_cluster_positions.c)
 	string(APPEND golden /cluster_positions)
+elseif(CONFIG_REMAPPR_NODE_BUS_FN_REPORT) # one with only its members' gamepads
+	list(APPEND function_sources src/test_members_gamepad.c)
+	string(APPEND golden /members_gamepad)
 elseif(CONFIG_REMAPPR_NODE_BUS) # a cluster's coordinator
 	list(APPEND function_sources src/test_cluster.c)
 	string(APPEND golden /cluster)
@@ -64,8 +73,12 @@ if(CONFIG_REMAPPR_NODE_BUS)
 	if(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 		target_sources(app PRIVATE ${FW_DIR}/subsys/remappr/cluster/cluster_place.c)
 	endif()
+	if(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+		target_sources(app PRIVATE ${FW_DIR}/subsys/remappr/cluster/cluster_gamepad.c)
+		zephyr_compile_definitions(CONFIG_REMAPPR_CLUSTER_GAMEPAD=1) # cluster.c too
+	endif()
 endif()
-if(CONFIG_REMAPPR_NODE_JOYSTICK)
+if(CONFIG_REMAPPR_NODE_JOYSTICK OR CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
 	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_HID_GAMEPAD=1)
 endif()
 target_sources(native_simulator INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/host.c)

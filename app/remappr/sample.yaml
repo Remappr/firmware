@@ -536,6 +536,19 @@ tests:
       - remappr_CONFIG_REMAPPR_NODE_JOYSTICK=y
       - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/trackball/nucleo_u5a5zj_q.overlay;../../tests/rigs/gamepad/nucleo_u5a5zj_q.overlay"
       - REMAPPR_FLASHMAP=nucleo_u5a5zj_q
+  # The same as a cluster's coordinator: it takes its members' gamepads into its own.
+  app.remappr.keyboard.nucleo_u5a5.bench14.gamepad_main:
+    build_only: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    required_snippets: [remappr-node-bus-main]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_bench14
+      - remappr_CONFIG_REMAPPR_NODE_MOUSE=y
+      - remappr_CONFIG_REMAPPR_NODE_JOYSTICK=y
+      - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/trackball/nucleo_u5a5zj_q.overlay;../../tests/rigs/gamepad/nucleo_u5a5zj_q.overlay"
+      - REMAPPR_FLASHMAP=nucleo_u5a5zj_q
   # Every optional behavior family built out on a keyboard with a config store:
   # a host push that uses one is refused, a stored or synced config still loads.
   app.remappr.keyboard.nucleo_u5a5.bench14.no_families:

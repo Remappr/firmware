@@ -1,0 +1,53 @@
+   boot  gamepad buttons 0 hat 8 axes 0 0 0
+      0  # each plays alone
+      0  > member 0 gamepad buttons 1 hat 8 axes 0 0
+      0  gamepad buttons 1 hat 8 axes 0 0 0
+     30  > member 0 gamepad buttons 0 hat 8 axes 0 0
+     30  gamepad buttons 0 hat 8 axes 0 0 0
+     60  > member 1 gamepad buttons 0 hat 2 axes 500 0
+     60  gamepad buttons 0 hat 2 axes 500 0 0
+     90  > member 1 gamepad buttons 0 hat 8 axes 0 0
+     90  gamepad buttons 0 hat 8 axes 0 0 0
+    120  > key 26 down
+    120  gamepad buttons 1 hat 8 axes 0 0 0
+    150  > key 26 up
+    150  gamepad buttons 0 hat 8 axes 0 0 0
+    180  # all hold one button, and the hat's directions add up
+    180  > member 0 gamepad buttons 1 hat 8 axes 0 0
+    180  gamepad buttons 1 hat 8 axes 0 0 0
+    190  > key 26 down
+    200  > member 1 gamepad buttons 1 hat 2 axes 0 0
+    200  gamepad buttons 1 hat 2 axes 0 0 0
+    210  > key 28 down
+    210  gamepad buttons 1 hat 1 axes 0 0 0
+    220  > member 0 gamepad buttons 0 hat 8 axes 0 0
+    230  > key 26 up
+    240  > member 1 gamepad buttons 0 hat 8 axes 0 0
+    240  gamepad buttons 0 hat 0 axes 0 0 0
+    250  > key 28 up
+    250  gamepad buttons 0 hat 8 axes 0 0 0
+    550  # a stick has the axis until another one moves
+    550  > member 0 gamepad buttons 0 hat 8 axes 20000 0
+    550  gamepad buttons 0 hat 8 axes 20000 0 0
+    850  > stick at 0 % 50 %
+    860  gamepad buttons 0 hat 8 axes -32767 0 0
+   1150  > member 1 gamepad buttons 0 hat 8 axes 600 0
+   1450  > member 1 gamepad buttons 0 hat 8 axes 9000 0
+   1450  gamepad buttons 0 hat 8 axes 9000 0 0
+   1750  # back at the centre it gives the axis to one that is over
+   1750  > member 1 gamepad buttons 0 hat 8 axes 0 0
+   1750  gamepad buttons 0 hat 8 axes 0 0 0
+   2000  gamepad buttons 0 hat 8 axes -32767 0 0
+   2050  > member 0 gamepad buttons 0 hat 8 axes 0 0
+   2350  > stick at 50 % 50 %
+   2360  gamepad buttons 0 hat 8 axes 0 0 0
+   2650  # typing goes on
+   2650  > member 0 gamepad buttons 2 hat 8 axes 7000 0
+   2650  gamepad buttons 2 hat 8 axes 7000 0 0
+   2660  > key 0 down
+   2660  keys mods 00 : a
+   2690  > key 0 up
+   2690  keys mods 00
+   2720  > member 0 gamepad buttons 0 hat 8 axes 0 0
+   2720  gamepad buttons 0 hat 8 axes 0 0 0
+   4020  end

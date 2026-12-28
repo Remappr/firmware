@@ -33,6 +33,7 @@ CONFIG_REMAPPR_CLUSTER_FWD_KBD     ^remappr_cluster_fwd_kbd$
 CONFIG_REMAPPR_CLUSTER_FWD_MOUSE   ^remappr_cluster_fwd_mouse$
 CONFIG_REMAPPR_CLUSTER_COORD       ^remappr_coord_(start|kbd)$
 CONFIG_REMAPPR_CLUSTER_MOTION      ^remappr_coord_(run|tick|held|motion)$
+CONFIG_REMAPPR_CLUSTER_GAMEPAD     ^remappr_coord_gamepad
 CONFIG_REMAPPR_NODE_BUS_POSITION_FWD ^remappr_coord_(map_apply|raw_input)$
 CONFIG_REMAPPR_CLUSTER_UPLINK      ^remappr_cluster_uplink_(register|poll|active)$
 CONFIG_REMAPPR_CLUSTER_ESB_PEER    ^(remappr_peer_(esb_set_role|esb_pairing_hub|bond_side|hub_(start|stop|pair|send_ctrl|linked|heard_within)|input_(rx|diff))|remappr_node_bus_esb_(member|input)|remappr_radio_beacon_time|nb_esb_(ops|time_sample))$      # source

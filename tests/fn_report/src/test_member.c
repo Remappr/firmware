@@ -341,6 +341,69 @@ ZTEST(fn_report_member, test_heartbeat_says_what_the_parent_told_us)
 	}
 }
 
+/* A button held while configs are pulled without a pause from a parent that answers at
+ * once. A repeat waits for a gap in the requests, which is short: on a wire at a tenth
+ * of our speed it is less than 100 ms late. The coordinator waits for repeats 500 ms
+ * longer than the bus waits for a sign of life (cluster_gamepad.c, SILENT_MS). */
+static void pull_while_held(uint32_t us_per_byte, uint32_t late_us)
+{
+	static uint8_t body[CONFIG_REMAPPR_NODE_BUS_CONFIG_MAX_BYTES];
+	const struct pad held = pad(1, 0);
+	uint32_t asked = 0, worst = 0;
+
+	for (size_t i = 0; i < sizeof(body); i++) {
+		body[i] = (uint8_t)i;
+	}
+	wire_us_per_byte = us_per_byte;
+	zassert_ok(submit(&held));
+	for (int i = 0; i < 3000; i++) {
+		const struct sent *req = wire_nth(UP, REMAPPR_PKT_CONFIG_SYNC, asked);
+
+		if (i % 100 == 0) {
+			rx_heartbeat(UP, 100U + (uint32_t)i, 0x1234U + (uint32_t)i);
+		}
+		if (req != NULL) {
+			struct remappr_cfgsync_req r;
+
+			zassert_ok(remappr_cfgsync_req_decode(req->pl, req->h.len, &r));
+			asked++;
+			if (r.offset < sizeof(body)) {
+				const struct remappr_cfgsync_chunk c = {
+					.version = r.version, .offset = r.offset,
+					.total_len = sizeof(body),
+					.blob_crc = 0x1234U + r.version - 100U,
+					.len = (uint16_t)MIN(sizeof(body) - r.offset, 40U),
+					.data = &body[r.offset],
+				};
+				uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD];
+
+				rx_control(UP, REMAPPR_PKT_CONFIG_SYNC, 0, pl,
+					   (uint16_t)remappr_cfgsync_chunk_encode(&c, pl,
+										  sizeof(pl)));
+			}
+		}
+		k_sleep(K_MSEC(1));
+	}
+	zassert_true(asked > 20U, "nothing was pulled (%u requests)", asked);
+	zassert_true(reports() >= 10U);
+	for (size_t i = 1; i < reports(); i++) {
+		worst = MAX(worst, report(i)->at_us - report(i - 1)->at_us);
+	}
+	TC_PRINT("%u us a byte: %u requests, a repeat after %u us at most\n", us_per_byte, asked,
+		 worst);
+	zassert_true(worst < 250000U + late_us, "a repeat came after %u us", worst);
+}
+
+ZTEST(fn_report_member, test_a_config_pull_holds_no_repeat_back)
+{
+	pull_while_held(10U, 100000U);
+}
+
+ZTEST(fn_report_member, test_a_config_pull_on_a_slow_wire)
+{
+	pull_while_held(100U, 100000U);
+}
+
 /* Reports that ask for all of a slow wire: everything else still goes on time, and
  * a config is pulled and adopted meanwhile. */
 ZTEST(fn_report_member, test_a_stream_starves_nothing)
