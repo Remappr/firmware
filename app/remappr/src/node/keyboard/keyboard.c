@@ -181,7 +181,7 @@ static enum remappr_slider_result kb_slider_bind(const struct remappr_slider_mov
 	struct remappr_cluster_side_range own;
 	struct remappr_slider_move at = *mv;
 
-	kb_own_range(&own);
+	remappr_coord_own_range(&own);
 	at.slider = (uint8_t)(at.slider + own.slider_base);
 	return kb_slider_bind_engine(&at, level);
 #else
@@ -216,7 +216,7 @@ static bool kb_input_encoder(uint8_t index, int32_t dir)
 	struct remappr_cluster_side_range own;
 
 	/* §5.3: our encoders sit at our side's range of the cluster space. */
-	kb_own_range(&own);
+	remappr_coord_own_range(&own);
 	taken = kb_encoder((uint8_t)(index + own.encoder_base), dir);
 	/* Mode A: a follower ALSO forwards the raw detent upstream — the
 	 * coordinator fires the whole-cluster encoder table. Direction rides
@@ -274,7 +274,7 @@ static bool kb_input_edge(uint16_t pos, bool pressed, uint32_t time_us)
 	struct remappr_cluster_side_range own;
 
 	/* §5.3: our keys sit at our side's range of the cluster keymap. */
-	kb_own_range(&own);
+	remappr_coord_own_range(&own);
 	kb_engine_position((uint16_t)(pos + own.position_base), pressed, time_us);
 	/* §N4c mode-A: a follower on a negotiated position link ALSO forwards the
 	 * RAW position upstream — the coordinator resolves the whole-cluster keymap.
@@ -296,7 +296,7 @@ void kb_native(uint16_t pos, bool pressed)
 	struct remappr_cluster_side_range own;
 
 	/* A member's button is native on the member, which sends its report here. */
-	kb_own_range(&own);
+	remappr_coord_own_range(&own);
 	if (pos < own.position_base) {
 		return;
 	}

@@ -1,0 +1,9 @@
+      0  leds 800000 800000 800000 800000
+      0  > member 0: 3 x 10 keys, 0 encoders, 0 sliders, side 255
+      0  > member 0 is plugged in
+   1000  > member 0 position 0 down
+   1020  node asks member 0 for usages
+   1200  node 0 side 255 from 0
+   1200  member 0 side 255 from -1
+   1200  inputs dropped: 1 of no place, 0 out of range
+   2200  end

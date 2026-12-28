@@ -43,21 +43,6 @@
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-/* Guards the cluster map across the main loop (COMMIT) and the node_bus thread
- * (RX resolve, placement, release). A k_mutex is recursive for its owner. */
-static K_MUTEX_DEFINE(kb_cluster_mtx);
-
-void kb_cluster_lock(void)
-{
-	(void)k_mutex_lock(&kb_cluster_mtx, K_FOREVER);
-}
-
-void kb_cluster_unlock(void)
-{
-	(void)k_mutex_unlock(&kb_cluster_mtx);
-}
-#endif
 
 /* A config that can tune the matrix needs the matrices as parts: without the
  * part subsystem its tuning would be dropped without a word. */
@@ -115,11 +100,12 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 #include <remappr/config_blob.h>
 #include <remappr/cluster_id.h>
 #if defined(CONFIG_REMAPPR_CLUSTER)
-#include <remappr/cluster.h> /* own side (§5.3), synced config (§5.5) */
+#include <remappr/cluster.h> /* synced config (§5.5) */
+#include <remappr/cluster_coord.h> /* the members' places */
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_APP_LOOP)
 #include <remappr/app_loop.h>
-#include <remappr/cluster_ns.h> /* REMAPPR_CLUSTER_BASE_UNKNOWN */
+#include <remappr/cluster_ns.h> /* REMAPPR_CLUSTER_REFUSE_* */
 #endif
 #include <remappr/device_config.h> /* the store, the gate and COMMIT (D1) */
 #include <app_version.h>
@@ -433,379 +419,6 @@ static void kb_apply_link_profile(const uint8_t *buf, size_t len)
 	kb_link_profile_live = true;
 }
 
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-/* §N4c mode-A: apply the config-declared input-forwarding mode (personality
- * fwd_mode byte) to the node bus, beside kb_apply_role. A mode-A node then
- * advertises REMAPPR_NODE_CAP_POSITION so each hop negotiates position semantics;
- * absent/mode-B keeps today's resolved-HID forwarding. */
-static void kb_apply_fwd_mode(const uint8_t *buf, size_t len)
-{
-	uint8_t fwd_mode = REMAPPR_FWD_MODE_RESOLVED;
-
-	if (remappr_config_decode_fwd_mode(buf, len, &fwd_mode) != REMAPPR_CONFIG_OK) {
-		return; /* malformed table: keep the default (mode B) */
-	}
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FWD_PHYSICAL_BOOT)
-	/* A config with no explicit fwd_mode (decode returns RESOLVED for an absent
-	 * TBL_PERSONALITY — e.g. the auto-seeded built-in DT keymap) must NOT pull a
-	 * FWD_PHYSICAL_BOOT follower back to mode B: keep the PHYSICAL boot default so
-	 * mode-A survives across reboots without a pushed personality blob. */
-	{
-		uint16_t pver;
-		const uint8_t *pdata;
-		uint32_t pdlen;
-
-		if (fwd_mode == REMAPPR_FWD_MODE_RESOLVED &&
-		    !remappr_blob_find_table(buf, len, REMAPPR_TBL_PERSONALITY, &pver,
-					     &pdata, &pdlen)) {
-			fwd_mode = REMAPPR_FWD_MODE_PHYSICAL;
-		}
-	}
-#endif
-	(void)remappr_node_bus_set_fwd_mode(fwd_mode);
-	if (fwd_mode == REMAPPR_FWD_MODE_PHYSICAL) {
-		LOG_INF("Config selects mode-A physical-position forwarding");
-	}
-}
-
-/* §N4c mode-A coordinator map. Decoded from the active blob's TBL_CLUSTER and
- * held here (must outlive the node-bus RX path — file-static). */
-#define KB_CFG_CLUSTER_NODES_CAP 16 /* a cluster is a handful of boards */
-static struct remappr_cluster_node cfg_cluster_nodes[KB_CFG_CLUSTER_NODES_CAP];
-static struct remappr_cluster_config cfg_cluster;
-static bool cfg_cluster_active;
-
-/* §5.3 side map: the config's TBL_CLUSTER v2 one, else derived from this
- * build (same-image split: every side is as big as this node). */
-static struct remappr_cluster_side cfg_cluster_sides[CONFIG_REMAPPR_KB_CLUSTER_SIDES];
-static uint8_t cfg_cluster_side_count;
-
-/* §N4c mode-A: (re)decode the coordinator's TBL_CLUSTER address map from a freshly
- * activated blob and gate it against this node's loaded keymap (§21 final map
- * check — the live caller of remappr_cluster_validate). Mirrors kb_apply_role /
- * kb_apply_action_bindings: a pure per-table re-decode on boot load + every COMMIT.
- *
- * The map is ACTIVATED (kb_cluster_config() non-NULL) only when it decodes AND
- * every node fits @p num_positions with no cross-node overlap. Otherwise the node
- * degrades to mode B: it RETRACTS the position capability (set_fwd_mode RESOLVED,
- * so each follower negotiates resolved-HID and never emits a raw position the
- * coordinator cannot place) and leaves kb_cluster_config() NULL — a bad map never
- * resolves a live event, never a dead key. An absent table is plain mode B with
- * the capability left as the blob's fwd_mode set it (no cluster was declared). */
-/* Cluster keymap size the map is gated against — kept from the last apply so the
- * §N4c self-describing placement below can bound a runtime assignment by the same
- * keymap the static entries were validated against. */
-static uint16_t cfg_cluster_positions;
-
-/* How many of the pool's entries came from the blob. Placements append after
- * them and only placements are ever released, so this prefix is the config's. */
-static uint8_t cfg_cluster_static_count;
-
-/* The side map of the config, or the one this build implies. */
-static int kb_apply_cluster_sides(const uint8_t *buf, size_t len)
-{
-	int rc = remappr_config_decode_cluster_sides(buf, len, cfg_cluster_sides,
-						     ARRAY_SIZE(cfg_cluster_sides),
-						     &cfg_cluster_side_count);
-
-	if (rc != REMAPPR_CONFIG_OK || cfg_cluster_side_count != 0U) {
-		return rc;
-	}
-	for (uint8_t s = 0; s < ARRAY_SIZE(cfg_cluster_sides); s++) {
-		cfg_cluster_sides[s] = (struct remappr_cluster_side){
-			.side = s,
-			.rows = KB_GEOM_ROWS,
-			.cols = KB_GEOM_COLS,
-			.encoder_count = kb_num_encoders(),
-			.slider_count = remappr_slider_local_count(),
-		};
-	}
-	cfg_cluster_side_count = ARRAY_SIZE(cfg_cluster_sides);
-	return REMAPPR_CONFIG_OK;
-}
-
-static void kb_apply_cluster(const uint8_t *buf, size_t len, uint16_t num_positions)
-{
-	cfg_cluster_active = false;
-	cfg_cluster_positions = num_positions;
-	cfg_cluster_static_count = 0U;
-
-	int rc = kb_apply_cluster_sides(buf, len);
-
-#if defined(CONFIG_REMAPPR_CLUSTER)
-	/* §5.2: a half infers its side only against a side map. */
-	remappr_cluster_set_side_count((rc == REMAPPR_CONFIG_OK) ? cfg_cluster_side_count : 0U);
-#endif
-	if (rc == REMAPPR_CONFIG_OK) {
-		rc = remappr_config_decode_cluster(buf, len, cfg_cluster_nodes,
-						   ARRAY_SIZE(cfg_cluster_nodes), &cfg_cluster);
-	}
-	if (rc != REMAPPR_CONFIG_OK) {
-		LOG_WRN("Cluster map (§N4c) decode failed (%d); mode B", rc);
-		(void)remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_RESOLVED);
-		return;
-	}
-	if (cfg_cluster.node_count == 0U) {
-		/* §N4c self-describing join: no static map, but a keymap with room
-		 * beyond this node's own keys is a cluster waiting to be filled —
-		 * activate it EMPTY so followers can be placed from what they declare
-		 * at join (kb_cluster_place). Without that headroom there is nowhere to
-		 * place anyone, so this stays plain mode B with the capability
-		 * untouched, exactly as before. */
-		if (num_positions > KB_NUM_POSITIONS) {
-			/* The decode leaves nodes NULL for an empty table; point it at
-			 * the pool so a placement has somewhere to append. */
-			cfg_cluster.nodes = cfg_cluster_nodes;
-			cfg_cluster_active = true;
-			LOG_INF("Cluster open (§N4c self-describing): %u position(s) "
-				"free for followers to claim",
-				num_positions - KB_NUM_POSITIONS);
-		}
-		return;
-	}
-
-	uint8_t bad = 0U;
-	enum remappr_cluster_validate_status vs =
-		remappr_cluster_validate(&cfg_cluster, num_positions, &bad);
-
-	if (vs != REMAPPR_CLUSTER_VALIDATE_OK) {
-		LOG_WRN("Cluster map invalid (%s at node %u vs %u positions); mode B",
-			vs == REMAPPR_CLUSTER_VALIDATE_OVERLAP ? "overlap" : "OOB",
-			bad, num_positions);
-		(void)remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_RESOLVED);
-		return;
-	}
-
-	cfg_cluster_active = true;
-	cfg_cluster_static_count = cfg_cluster.node_count;
-	LOG_INF("Cluster map active (§N4c mode-A): %u node(s), %u positions",
-		cfg_cluster.node_count, num_positions);
-}
-
-const struct remappr_cluster_config *kb_cluster_config(void)
-{
-	return cfg_cluster_active ? &cfg_cluster : NULL;
-}
-
-static uint8_t kb_own_side(void)
-{
-#if defined(CONFIG_REMAPPR_CLUSTER)
-	struct remappr_cluster_ident me;
-
-	remappr_cluster_ident_get(&me);
-	return me.side;
-#else
-	return REMAPPR_SIDE_NONE;
-#endif
-}
-
-/* Where a follower of @p side with @p span keys goes (§5.3). Side numbering is
- * on while this node's own side is in the map: a follower of another mapped
- * side that fits its range gets that range (true); one of no side, an unmapped
- * side, our own side or too big goes first fit above the map (false, @p r holds
- * the floors). With side numbering off, first fit above this node's own
- * inputs, as before. */
-static bool kb_follower_slot(uint8_t side, uint32_t span, struct remappr_cluster_side_range *r)
-{
-	const uint8_t own = kb_own_side();
-
-	if (!remappr_cluster_side_range(cfg_cluster_sides, cfg_cluster_side_count, own, r)) {
-		*r = (struct remappr_cluster_side_range){
-			.position_base = KB_NUM_POSITIONS,
-			.encoder_base = kb_num_encoders(),
-			.slider_base = remappr_slider_local_count(),
-		};
-		return false;
-	}
-	if (side != own &&
-	    remappr_cluster_side_range(cfg_cluster_sides, cfg_cluster_side_count, side, r) &&
-	    span <= r->position_span) {
-		return true;
-	}
-	if (side != REMAPPR_SIDE_NONE) {
-		LOG_WRN("Follower of side %u (%u keys) does not fit a side of its own; "
-			"placing it above the side map", side, span);
-	}
-	(void)remappr_cluster_side_range(cfg_cluster_sides, cfg_cluster_side_count,
-					 REMAPPR_SIDE_NONE, r);
-	return false;
-}
-
-/* The side map's end in every address space: the floor above it. */
-static void kb_map_end(struct remappr_cluster_side_range *r)
-{
-	(void)remappr_cluster_side_range(cfg_cluster_sides, cfg_cluster_side_count,
-					 REMAPPR_SIDE_NONE, r);
-}
-
-void kb_own_range(struct remappr_cluster_side_range *out)
-{
-	if (!remappr_cluster_side_range(cfg_cluster_sides, cfg_cluster_side_count,
-					kb_own_side(), out) ||
-	    (uint32_t)out->position_base + out->position_span > cfg_cluster_positions) {
-		/* No side, or a keymap of this node's keys only: nothing to shift. */
-		*out = (struct remappr_cluster_side_range){0};
-	}
-}
-
-bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count,
-			      uint8_t side)
-{
-	struct remappr_cluster_side_range r;
-	bool fixed = kb_follower_slot(side, (uint32_t)node->rows * node->cols, &r);
-
-	if (fixed && slider_count > r.slider_count) {
-		kb_map_end(&r); /* more than its side holds: above the map */
-		fixed = false;
-	}
-	if (!remappr_cluster_place_sliders(&cfg_cluster, node, slider_count,
-					   remappr_slider_cluster_max(), r.slider_base)) {
-		return false;
-	}
-	/* A side's range is fixed: first fit from its base must land on it. */
-	if (fixed && slider_count != 0U && node->slider_base != r.slider_base) {
-		node->slider_count = 0U;
-		return false;
-	}
-	return true;
-}
-
-static bool kb_cluster_place_encoders(struct remappr_cluster_node *node,
-				      uint16_t encoder_count, uint8_t side)
-{
-	struct remappr_cluster_side_range r;
-	bool fixed = kb_follower_slot(side, (uint32_t)node->rows * node->cols, &r);
-
-	if (fixed && encoder_count > r.encoder_count) {
-		kb_map_end(&r); /* more than its side holds: above the map */
-		fixed = false;
-	}
-	if (!remappr_cluster_place_encoders(&cfg_cluster, node, encoder_count, UINT8_MAX + 1,
-					    r.encoder_base)) {
-		return false;
-	}
-	return !fixed || encoder_count == 0U || node->encoder_base == r.encoder_base;
-}
-
-bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
-		      uint16_t encoder_count, uint8_t slider_count, uint8_t side)
-{
-	const struct remappr_cluster_node *placed = NULL;
-	struct remappr_cluster_side_range r;
-	const bool fixed = kb_follower_slot(side, (uint32_t)rows * cols, &r);
-
-	/* The address arithmetic lives in the pure cluster toolkit beside
-	 * find/resolve/validate; this node supplies the floor (its side's base, or
-	 * the end of what is reserved below) and the keymap the range must fit. */
-	enum remappr_cluster_place_status st = remappr_cluster_place(
-		&cfg_cluster, (uint8_t)ARRAY_SIZE(cfg_cluster_nodes), uid, uid_len,
-		rows, cols, cfg_cluster_positions, r.position_base, &placed);
-
-	if (st == REMAPPR_CLUSTER_PLACE_OK && fixed && placed->position_base != r.position_base) {
-		/* Another node holds its side's range: above the map instead. */
-		LOG_WRN("Side %u's range is taken; placing the follower above the side map",
-			side);
-		(void)remappr_cluster_unplace(&cfg_cluster, uid, uid_len);
-		kb_map_end(&r);
-		side = REMAPPR_SIDE_NONE;
-		st = remappr_cluster_place(&cfg_cluster, (uint8_t)ARRAY_SIZE(cfg_cluster_nodes),
-					   uid, uid_len, rows, cols, cfg_cluster_positions,
-					   r.position_base, &placed);
-	}
-	if (!fixed) {
-		side = REMAPPR_SIDE_NONE; /* its encoders and sliders follow its keys */
-	}
-
-	switch (st) {
-	case REMAPPR_CLUSTER_PLACE_OK: {
-		struct remappr_cluster_node *n = &cfg_cluster_nodes[cfg_cluster.node_count - 1U];
-
-		cfg_cluster_active = true; /* a placed follower activates an empty map */
-		/* §4a: give it a slice of the cluster ENCODER space too. One that does
-		 * not fit would land its detents on someone else's encoders, so refuse
-		 * the whole placement. */
-		if (!kb_cluster_place_encoders(n, encoder_count, side)) {
-			LOG_WRN("Cannot place follower's %u encoder(s); dropping it",
-				encoder_count);
-			(void)remappr_cluster_unplace(&cfg_cluster, uid, uid_len);
-			return false;
-		}
-		/* Its sliders too: one that does not fit only loses its sliders
-		 * (their moves drop), the keys still land. */
-		if (!kb_cluster_place_sliders(n, slider_count, side)) {
-			LOG_WRN("Cannot place follower's %u slider(s)", slider_count);
-		}
-		LOG_INF("Placed follower (%ux%u, side %u) at cluster position base %u "
-			"(%u node(s))", rows, cols, side, placed->position_base,
-			cfg_cluster.node_count);
-		return true;
-	}
-	case REMAPPR_CLUSTER_PLACE_PRESENT:
-		return true; /* a re-join keeps the range it already holds */
-	case REMAPPR_CLUSTER_PLACE_FULL:
-		LOG_WRN("Cluster full (%u nodes); cannot place a new follower",
-			cfg_cluster.node_count);
-		return false;
-	case REMAPPR_CLUSTER_PLACE_NO_SPACE:
-		LOG_WRN("Cannot place follower (%ux%u vs %u cluster positions)",
-			rows, cols, cfg_cluster_positions);
-		return false;
-	default:
-		return false; /* nothing to place, or a UID we cannot key on */
-	}
-}
-
-#if defined(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
-/* GET_MEMBERS position_base (§5.3): this node's side base (0 as a coordinator
- * with no side), or where a member was placed. */
-static uint16_t kb_member_base(const uint8_t *uid)
-{
-	struct remappr_cluster_side_range r;
-	uint16_t base = REMAPPR_CLUSTER_BASE_UNKNOWN;
-
-	if (uid == NULL) {
-		if (remappr_cluster_side_range(cfg_cluster_sides, cfg_cluster_side_count,
-					       kb_own_side(), &r)) {
-			return r.position_base;
-		}
-		return remappr_node_bus_is_main() ? 0U : REMAPPR_CLUSTER_BASE_UNKNOWN;
-	}
-	kb_cluster_lock();
-	const struct remappr_cluster_node *n =
-		remappr_cluster_find(kb_cluster_config(), uid, 8U);
-
-	if (n != NULL) {
-		base = n->position_base;
-	}
-	kb_cluster_unlock();
-	return base;
-}
-#endif
-
-void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
-{
-	/* A follower we PLACED has gone for good: hand its range back so the next
-	 * module to arrive can claim it. A statically mapped node is left alone —
-	 * its entry belongs to the config, which re-decodes it on the next load, and
-	 * dropping it here would silently edit the user's map.
-	 *
-	 * The blob's entries occupy the front of the pool (the decode fills it) and
-	 * placements only ever append, so an index below the static count is the
-	 * config's; releases never disturb that prefix. */
-	kb_cluster_lock();
-
-	const struct remappr_cluster_node *n =
-		remappr_cluster_find(&cfg_cluster, uid, uid_len);
-
-	if (n != NULL && (size_t)(n - cfg_cluster_nodes) >= cfg_cluster_static_count &&
-	    remappr_cluster_unplace(&cfg_cluster, uid, uid_len)) {
-		LOG_INF("Released departed follower's cluster range (%u node(s) left)",
-			cfg_cluster.node_count);
-	}
-	kb_cluster_unlock();
-}
-#endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
-
 /* No config: every cluster setting back to what a node boots with. A cluster
  * map is validated against the keymap it came with, so it must not outlive it
  * (the engine is on the built-in keymap when this runs after a failed COMMIT). */
@@ -822,17 +435,7 @@ static void kb_cluster_defaults(void)
 	remappr_cluster_uplink_set_power(REMAPPR_CLUSTER_POWER_AUTO);
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-	kb_cluster_lock();
-	(void)remappr_node_bus_set_fwd_mode(
-		IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FWD_PHYSICAL_BOOT) ? REMAPPR_FWD_MODE_PHYSICAL
-								      : REMAPPR_FWD_MODE_RESOLVED);
-	cfg_cluster_active = false;
-	cfg_cluster.node_count = 0U;
-	cfg_cluster_static_count = 0U;
-	cfg_cluster_positions = 0U; /* no keymap: own range unshifted */
-	(void)remappr_node_bus_set_cluster_resolvable(false);
-	kb_cluster_unlock();
-	(void)remappr_node_bus_request_rehello();
+	remappr_coord_map_clear();
 #endif
 }
 
@@ -929,9 +532,6 @@ static void kb_apply_cluster_tables(const uint8_t *buf, size_t len)
 	const struct remappr_keymap *km = node_engine_config_keymap();
 	const uint16_t num_positions = (km != NULL) ? km->num_positions : 0U;
 
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) && defined(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
-	remappr_cluster_set_base_fn(kb_member_base); /* idempotent, every load */
-#endif
 #if defined(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC) && defined(CONFIG_REMAPPR_CLUSTER)
 	remappr_node_bus_set_config_src(&kb_sync_src); /* idempotent, every load */
 #endif
@@ -961,18 +561,7 @@ static void kb_apply_cluster_tables(const uint8_t *buf, size_t len)
 	remappr_cluster_uplink_apply_power(buf, len);
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-	kb_cluster_lock();
-	kb_apply_fwd_mode(buf, len); /* §N4c: config-declared mode-A/B forwarding */
-	/* §N4c: decode + §21-gate the cluster map against the keymap just decoded;
-	 * a bad map degrades to mode B (retracts the capability). Followers placed
-	 * under the previous map are placed again on their next event. */
-	kb_apply_cluster(buf, len, num_positions);
-	/* §6 N5b: publish whether we hold a resolvable cluster map so a mode-A main
-	 * that lacks one retracts CAP_POSITION (promote->mode-B). */
-	(void)remappr_node_bus_set_cluster_resolvable(kb_cluster_config() != NULL);
-	kb_cluster_unlock();
-	/* A COMMIT may change what this node advertises: peers re-negotiate. */
-	(void)remappr_node_bus_request_rehello();
+	remappr_coord_map_apply(buf, len, num_positions); /* §N4c: mode A, members' places */
 #else
 	ARG_UNUSED(num_positions);
 #endif
@@ -1217,50 +806,6 @@ int kb_boot_config_load(const uint8_t **blob, size_t *len)
 #endif
 	return -ENOENT; /* no config store on this board */
 }
-
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-#include <remappr/config_blob.h> /* struct remappr_cluster_side_range (kb_own_range) */
-
-/* §N4c mode-A: with no config store there is no pushed cluster map, so the RX path
- * always sees mode B (NULL). */
-const struct remappr_cluster_config *kb_cluster_config(void)
-{
-	return NULL;
-}
-
-bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count,
-			      uint8_t side)
-{
-	ARG_UNUSED(node);
-	ARG_UNUSED(slider_count);
-	ARG_UNUSED(side);
-	return false;
-}
-
-bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
-		      uint16_t encoder_count, uint8_t slider_count, uint8_t side)
-{
-	ARG_UNUSED(slider_count);
-	ARG_UNUSED(uid);
-	ARG_UNUSED(uid_len);
-	ARG_UNUSED(rows);
-	ARG_UNUSED(cols);
-	ARG_UNUSED(encoder_count);
-	ARG_UNUSED(side);
-	return false; /* nothing to place into */
-}
-
-void kb_own_range(struct remappr_cluster_side_range *out)
-{
-	*out = (struct remappr_cluster_side_range){0}; /* no config: no side map */
-}
-
-void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
-{
-	ARG_UNUSED(uid);
-	ARG_UNUSED(uid_len);
-}
-#endif
 
 #if defined(CONFIG_REMAPPR_HID_MOUSE) && !defined(CONFIG_REMAPPR_NODE_MOUSE)
 /* No config store on this board, so TBL_MOUSE can never arrive — but the §F

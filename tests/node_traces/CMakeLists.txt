@@ -27,6 +27,9 @@ if(CONFIG_REMAPPR_NODE_MOUSE) # a trackball: scripts and golden files of its own
 		list(APPEND function_sources src/test_composite.c)
 		string(APPEND golden /composite)
 	endif()
+elseif(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) # a coordinator that takes positions
+	list(APPEND function_sources src/test_cluster_positions.c)
+	string(APPEND golden /cluster_positions)
 elseif(CONFIG_REMAPPR_NODE_BUS) # a cluster's coordinator
 	list(APPEND function_sources src/test_cluster.c)
 	string(APPEND golden /cluster)
@@ -58,6 +61,9 @@ if(CONFIG_REMAPPR_NODE_BUS)
 		${FW_DIR}/subsys/remappr/cluster/cluster_coord.c
 		${FW_DIR}/subsys/remappr/cluster/cluster_uplink.c)
 	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_CLUSTER_UPLINK=1)
+	if(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+		target_sources(app PRIVATE ${FW_DIR}/subsys/remappr/cluster/cluster_place.c)
+	endif()
 endif()
 if(CONFIG_REMAPPR_NODE_JOYSTICK)
 	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_HID_GAMEPAD=1)

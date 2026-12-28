@@ -265,70 +265,11 @@ void kb_native(uint16_t pos, bool pressed);
 #endif
 
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-/* §N4c mode-A: an absolute whole-cluster position the coordinator RX path
- * (kb_node_bus.c) resolved from a follower's raw event is queued as
+/* §N4c mode-A: an absolute whole-cluster position the coordinator service
+ * (cluster_place.c) resolved from a follower's raw event is queued as
  * REMAPPR_KB_CLUSTER_POS_BASE + position (NODE_INPUT_REMOTE). The engine
  * bounds-checks it against the loaded cluster keymap's num_positions. */
 #define REMAPPR_KB_CLUSTER_POS_BASE 0x8000U
-
-/* §N4c mode-A: the coordinator's decoded + validated cluster address map
- * (TBL_CLUSTER), or NULL when this node declares no cluster or its map failed the
- * §21 keymap-fit/overlap gate (degraded to mode B). Owned by kb_config.c
- * (decoded at config-load beside the keymap); the node-bus RX path reads it to
- * resolve a mode-A follower's raw position against the whole-cluster keymap. */
-struct remappr_cluster_config; /* fwd-decl: consumers pull <remappr/config_blob.h> */
-const struct remappr_cluster_config *kb_cluster_config(void);
-
-/* §N4c self-describing join: PLACE a follower the static map never mentioned. Given
- * what the follower declared about itself in its HELLO (its UID and the matrix it
- * scans), assign it a range in this node's cluster address space — after this
- * node's own key space and after every range already claimed — and activate the
- * map. Idempotent per UID (a re-join keeps the range it already holds), so the
- * coordinator needs no per-follower config: plug a node in and its keys resolve.
- *
- * @return true when the follower holds a range afterwards; false when it declares
- * no key space, when the cluster table is full, or when the range would not fit
- * the loaded cluster keymap (§21) — the caller then retracts mode A so the
- * follower self-resolves to HID rather than forwarding positions that cannot land.
- */
-/* §5.3: a follower whose @p side (REMAPPR_SIDE_*, from its HELLO) is in the side
- * map is placed at that side's range in every address space, so the numbering
- * does not depend on who coordinates. */
-bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
-		      uint16_t encoder_count, uint8_t slider_count, uint8_t side);
-
-struct remappr_cluster_node; /* <remappr/config_blob.h> */
-
-/* Slider cluster proposal A2: give a placed (or statically mapped) follower a
- * range of the cluster slider space for the @p slider_count sliders its HELLO
- * declared: its @p side's range, else above the side map (above this node's
- * own when side numbering is off). @return true when it holds one afterwards
- * (or declared none). */
-bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count,
-			      uint8_t side);
-
-/* §5.3: where THIS node's own inputs sit in the cluster keymap: its side's
- * range while side numbering is on and the active keymap covers that range,
- * else all zero (its own keymap, unshifted). Run-loop thread. */
-struct remappr_cluster_side_range; /* <remappr/config_blob.h> */
-void kb_own_range(struct remappr_cluster_side_range *out);
-
-/* §N4c: release the range a departed follower was PLACED in (node-bus departure
- * observer), so swapping modules does not slowly exhaust the cluster address
- * space. A statically mapped node is left alone — its entry is the config's. */
-void kb_cluster_release(const uint8_t *uid, uint8_t uid_len);
-
-/* §N4c mode-A per-reason RX drop counters (owned by kb_node_bus.c): NO_NODE (a
- * source absent from the cluster map) and OOB (a position past the follower's
- * rows*cols). Read by the GET_CLUSTER_DIAG source so a bench sees why a mode-A key
- * did not resolve. Either out pointer may be NULL. */
-void kb_cluster_modea_drops(uint32_t *no_node, uint32_t *oob);
-
-/* The cluster map is written on the main loop (a COMMIT re-decodes it) and read
- * on the node_bus thread (the mode-A RX resolve, placement, release). Hold this
- * lock around either; it is recursive, so a resolve may place under it. */
-void kb_cluster_lock(void);
-void kb_cluster_unlock(void);
 #endif
 
 /* ---- Stored config (owned by kb_config.c) --------------------------------

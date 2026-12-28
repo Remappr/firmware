@@ -106,13 +106,38 @@ void member_pointer(unsigned int member, uint8_t op, uint8_t code, bool pressed)
 void member_button(uint8_t button, bool pressed);
 void member_motion(int8_t dx, int8_t dy);
 void member_scroll(int8_t wheel, int8_t hwheel);
-/* Any input record, unrecorded. */
-void member_sends(unsigned int member, uint8_t kind, uint16_t id, bool pressed);
+/* Any input record, unrecorded, made @p age_ms ago (0 = it does not say when). */
+void member_sends(unsigned int member, uint8_t kind, uint16_t id, bool pressed, uint32_t age_ms);
 /* The list of held keys a member repeats, which repairs a lost edge. */
 void member_lists_held(unsigned int member, const uint8_t *usages, uint8_t count);
 
 /* Another node wins the election, or the node wins it back. */
 void rival_coordinator(bool present);
+#endif
+
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* What a member that sends positions says of itself when it joins. */
+struct member_inputs {
+	uint8_t rows;
+	uint8_t cols;
+	uint8_t encoders;
+	uint8_t sliders;
+	uint8_t side; /* REMAPPR_SIDE_* */
+};
+
+/* From its next join on, the member sends its own positions, not usages. */
+void member_has(unsigned int member, struct member_inputs has);
+void member_position(unsigned int member, uint16_t pos, bool pressed);
+/* The same, pressed or let go @p age_ms before it arrives. */
+void member_late(unsigned int member, uint16_t pos, bool pressed, uint32_t age_ms);
+void member_turns(unsigned int member, uint8_t encoder, bool clockwise);
+void member_slides(unsigned int member, uint8_t slider, uint8_t to);
+
+/* Which half the node is (REMAPPR_SIDE_*), over the control interface. */
+void set_side(uint8_t side);
+/* Record where the app is told each node's positions start, and how many inputs
+ * found no place. */
+void show_places(void);
 #endif
 
 /* The host stops, or starts again, taking reports. */

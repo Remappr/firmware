@@ -1,0 +1,60 @@
+      0  leds 800000 800000 800000 800000
+      0  > member 0: 2 x 4 keys, 0 encoders, 0 sliders, side 255
+      0  > member 0 is plugged in
+   1000  node 0 side 255 from 0
+   1000  member 0 side 255 from -1
+   1000  inputs dropped: 0 of no place, 0 out of range
+   1000  > member 0 position 0 down
+   1000  keys mods 00 : r
+   1060  > member 0 position 0 up
+   1060  keys mods 00
+   1080  node 0 side 255 from 0
+   1080  member 0 side 255 from 17
+   1080  inputs dropped: 0 of no place, 0 out of range
+   1080  > member 0 position 7 down
+   1080  keys mods 00 : y
+   1140  > member 0 position 7 up
+   1140  keys mods 00
+   1160  # the node's layer key, a member's key
+   1160  > key 3 down
+   1180  > member 0 position 2 down
+   1180  media 0e9
+   1240  > member 0 position 2 up
+   1240  media 000
+   1260  > member 0 position 0 down
+   1260  keys mods 00 : r
+   1320  > member 0 position 0 up
+   1320  keys mods 00
+   1340  > key 3 up
+   1360  # the member's shift, the node's key
+   1360  > member 0 position 1 down
+   1562  keys mods 02
+   1610  > key 0 down
+   1610  keys mods 02 : a
+   1630  > key 0 up
+   1630  keys mods 02
+   1650  > member 0 position 1 up
+   1650  keys mods 00
+   1670  > member 0 position 1 down
+   1730  > member 0 position 1 up
+   1730  keys mods 00 : s
+   1730  keys mods 00
+   1750  # a combo of both
+   1750  > key 5 down
+   1760  > member 0 position 3 down
+   1760  keys mods 00 : x28
+   1790  > key 5 up
+   1790  > member 0 position 3 up
+   1790  keys mods 00
+   1850  # a key is timed from its press, not from its arrival
+   1850  > member 0 position 1 down, 150 ms ago
+   1902  keys mods 02
+   1950  > member 0 position 1 up
+   1950  keys mods 00
+   1970  # it has no such key
+   1970  > member 0 position 8 down
+   2030  > member 0 position 8 up
+   2050  node 0 side 255 from 0
+   2050  member 0 side 255 from 17
+   2050  inputs dropped: 0 of no place, 2 out of range
+   3050  end

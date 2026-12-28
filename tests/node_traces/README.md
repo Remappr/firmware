@@ -57,6 +57,10 @@ can notice.
   real one; `src/member.c` plays the members in the frames a follower sends. The
   composite and the gamepad keyboard have the same bus.
 
+- `remappr.node_traces.cluster_positions` is that coordinator built to take the
+  members' positions instead of their usages, on a keymap of the whole cluster
+  (`src/test_cluster_positions.c`, `golden/cluster_positions/`).
+
 ## Times
 
 The first column is milliseconds from the start of the script. `>` is an input,

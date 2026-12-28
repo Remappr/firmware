@@ -33,6 +33,8 @@
 #include <remappr/node_proto.h>
 #include <remappr/node_roster.h>
 
+#include "cluster_place.h"
+
 LOG_MODULE_DECLARE(remappr_cluster, LOG_LEVEL_INF);
 
 /* A slot's member is its short-id, for nothing is kept once it left. No member has 0. */
@@ -405,4 +407,7 @@ REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE(cluster_coord, on_role);
 void remappr_coord_start(void)
 {
 	remappr_node_bus_set_input_sink(on_input, NULL);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	remappr_coord_place_start();
+#endif
 }

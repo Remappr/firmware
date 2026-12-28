@@ -67,6 +67,7 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 #include <remappr/device_runtime.h> /* the control transports + §19 auth */
 #include <remappr/node_proto.h>
 #if defined(CONFIG_REMAPPR_NODE_BUS)
+#include <remappr/cluster_coord.h>
 #include <remappr/node_bus.h> /* §N4b-3 cluster-diag source + role-transition event */
 #endif
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
@@ -331,7 +332,7 @@ static int kb_cluster_diag_fill(void *user,
 	}
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	/* §N4c: the coordinator's mode-A RX drop counts (0 on a follower / mode-B). */
-	kb_cluster_modea_drops(&out->modea_drops_no_node, &out->modea_drops_oob);
+	remappr_coord_raw_drops(&out->modea_drops_no_node, &out->modea_drops_oob);
 #endif
 	return 0;
 }

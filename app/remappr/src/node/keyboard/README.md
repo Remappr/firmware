@@ -6,7 +6,8 @@ behavior engine, and sends HID reports to the best available host link: USB,
 then the 2.4 GHz dongle, then BLE. The same image is also the node-bus
 **coordinator** or **follower** of a clustered keyboard, chosen at runtime by
 the config and the link negotiation. What its members send is merged in
-`subsys/remappr/cluster/cluster_coord.c`.
+`subsys/remappr/cluster/cluster_coord.c`; members that send positions get their place
+in the keymap from `cluster_place.c` beside it.
 
 The keymap, behaviors, combos, macros, RGB, encoders, cluster map, link
 profile, 2.4 GHz radio settings and autocorrect all come from the stored RMBC

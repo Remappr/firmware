@@ -1,0 +1,51 @@
+      0  leds 800000 800000 800000 800000
+      0  > member 0: 1 x 4 keys, 1 encoders, 1 sliders, side 255
+      0  > member 1: 1 x 4 keys, 2 encoders, 2 sliders, side 255
+      0  > member 0 is plugged in
+   1000  > member 1 is plugged in
+   2000  > member 0 position 0 down
+   2000  keys mods 00 : r
+   2060  > member 0 position 0 up
+   2060  keys mods 00
+   2080  > member 1 position 0 down
+   2080  keys mods 00 : v
+   2140  > member 1 position 0 up
+   2140  keys mods 00
+   2160  > encoder 1 turns 1
+   2160  keys mods 00 : x2e
+   2160  keys mods 00
+   2180  > member 0 encoder 0 turns 1
+   2180  keys mods 00 : x30
+   2180  keys mods 00
+   2200  > member 1 encoder 0 turns -1
+   2200  keys mods 00 : x33
+   2200  keys mods 00
+   2220  > member 1 encoder 1 turns 1
+   2220  keys mods 00 : x34
+   2220  keys mods 00
+   2240  > member 0 slider 0 at 10
+   2260  > member 0 slider 0 at 200
+   2260  keys mods 00 : x38
+   2260  keys mods 00
+   2260  keys mods 00 : x38
+   2260  keys mods 00
+   2280  > member 1 slider 0 at 200
+   2300  > member 1 slider 0 at 10
+   2300  keys mods 00 : x3b
+   2300  keys mods 00
+   2300  keys mods 00 : x3b
+   2300  keys mods 00
+   2320  > member 1 slider 1 at 10
+   2340  > member 1 slider 1 at 200
+   2340  keys mods 00 : x3c
+   2340  keys mods 00
+   2340  keys mods 00 : x3c
+   2340  keys mods 00
+   2360  # they have no such encoder and slider
+   2360  > member 0 encoder 1 turns 1
+   2360  > member 0 slider 1 at 10
+   2380  node 0 side 255 from 0
+   2380  member 0 side 255 from 17
+   2380  member 1 side 255 from 21
+   2380  inputs dropped: 2 of no place, 0 out of range
+   3380  end
