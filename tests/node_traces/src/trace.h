@@ -58,6 +58,10 @@ void trace_play(const struct trace *t);
 void boot(void);
 void boot_recovery(void);
 
+/* Put @p config in flash as an earlier firmware left it: no check of a push. Before
+ * the first boot(). */
+void store(void (*config)(struct bb *b));
+
 /* Push @p config over the control interface. */
 void push(void (*config)(struct bb *b));
 

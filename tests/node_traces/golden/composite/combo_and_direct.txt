@@ -1,0 +1,17 @@
+      0  > push a config
+   2000  > config answered 5
+   2000  > push a config
+   2850  keys mods 00
+   2850  keys mods 00
+   4000  > config answered 0
+   4000  > key 0 down
+   4010  > key 17 down
+   4010  keys mods 00 : 1
+   4090  > key 0 up
+   4090  > key 17 up
+   4090  keys mods 00
+   4110  > key 18 down
+   4110  media 0e9
+   4140  > key 18 up
+   4140  media 000
+   5170  end

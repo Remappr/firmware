@@ -75,7 +75,6 @@ static const struct remappr_config_shared_rules all_rules = {
 		  REMAPPR_SHARED_TBL_ACTIONS,
 	.accel_points = 2,
 	.action_cap = 2,
-	.action_positions = 8,
 };
 
 static int shared_check(const struct remappr_config_shared_rules *r)
@@ -177,23 +176,6 @@ ZTEST(config_check, test_shared_actions_over_pool_refused)
 	bb_action(&b, 2, REMAPPR_ACT_POINTER, 0, 0, 0);
 	bb_actions_end(&b);
 	zassert_equal(shared_check(&all_rules), REMAPPR_CONFIG_ERR_BOUNDS);
-}
-
-ZTEST(config_check, test_shared_action_past_image_positions_refused)
-{
-	need_all_checks();
-	/* Inside the table's own space (16) but past the image's eight. */
-	bb_init(&b);
-	bb_actions_begin(&b, 1, 16);
-	bb_action(&b, 9, REMAPPR_ACT_POINTER, 0, 0, 0);
-	bb_actions_end(&b);
-	zassert_equal(shared_check(&all_rules), REMAPPR_CONFIG_ERR_BOUNDS);
-
-	const struct remappr_config_shared_rules any = {
-		.tables = REMAPPR_SHARED_TBL_ACTIONS, .action_cap = 4,
-	};
-
-	zassert_equal(shared_check(&any), REMAPPR_CONFIG_OK, "0 = any position");
 }
 
 ZTEST(config_check, test_shared_action_past_table_space_refused)

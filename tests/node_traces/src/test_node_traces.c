@@ -2105,4 +2105,61 @@ TRACE(direct_and_keymap, cfg_direct)
 	tap(4, 30);
 }
 
+/* A combo of keys 2 and 3, and a direct action on @p key. */
+static void put_combo_and_direct(struct bb *b, uint16_t key)
+{
+	static const struct cell cells[LAYERS][KEYS];
+	static const struct cell out = KEY(ENTER);
+	static const uint16_t two[] = {2, 3};
+
+	put_keymap(b, cells, &out, 1U);
+	put_light(b, 0U);
+	bb_combos_begin(b, 1);
+	bb_combo(b, two, 2, 50, ANY_LAYER, EXTRA(0));
+	bb_combos_end(b);
+	bb_actions_begin(b, 1, KEYS);
+	bb_action(b, key, REMAPPR_ACT_CONSUMER, 0xE9, 0, 0);
+	bb_actions_end(b);
+}
+
+static void cfg_combo_on_direct(struct bb *b)
+{
+	put_combo_and_direct(b, 3U);
+}
+
+static void cfg_combo_beside_direct(struct bb *b)
+{
+	put_combo_and_direct(b, 4U);
+}
+
+static void chord(void)
+{
+	down(2);
+	wait(10);
+	down(3);
+	wait(80);
+	up(2);
+	up(3);
+	wait(20);
+}
+
+/* Ruled 2026-12-28: a push may not put a combo on a key with a direct action, which
+ * the engine never sees; a config from before that rule still runs. */
+static void combo_and_direct_parts(void)
+{
+	store(cfg_combo_on_direct);
+	boot();
+	note("in flash from before: the key runs its direct action, the combo never forms");
+	chord();
+	note("the same config, pushed");
+	push(cfg_combo_on_direct);
+	chord();
+	note("the direct action on a key beside the combo");
+	push(cfg_combo_beside_direct);
+	chord();
+	tap(4, 30);
+}
+
+TRACE_PARTS(combo_and_direct, combo_and_direct_parts)
+
 #endif

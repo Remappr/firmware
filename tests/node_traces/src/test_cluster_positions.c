@@ -141,6 +141,44 @@ TRACE(keys, cfg_open)
 	show_places();
 }
 
+static void put_direct(struct bb *b, uint16_t pos)
+{
+	put_keymap(b, 42);
+	bb_actions_begin(b, 1, 42);
+	bb_action(b, pos, REMAPPR_ACT_CONSUMER, 0xE9, 0, 0);
+	bb_actions_end(b);
+}
+
+static void cfg_combo_on_direct(struct bb *b)
+{
+	put_direct(b, P_COMBO);
+}
+
+static void cfg_combo_beside_direct(struct bb *b)
+{
+	put_direct(b, P_COMBO + 1U);
+}
+
+/* A direct action on a member's key: the keymap's combo may not name it. */
+static void combo_and_direct_parts(void)
+{
+	boot();
+	member_has(0, (struct member_inputs){2, 5, 0, 0, SIDE_X});
+	member_join(0);
+	push(cfg_combo_on_direct);
+	push(cfg_combo_beside_direct);
+	down(K_COMBO);
+	wait(10);
+	member_position(0, P_COMBO - OWN, true);
+	wait(30);
+	up(K_COMBO);
+	member_position(0, P_COMBO - OWN, false);
+	wait(60);
+	press(0, P_COMBO + 1U - OWN);
+}
+
+TRACE_PARTS(combo_and_direct, combo_and_direct_parts)
+
 /* Encoders and sliders are numbered on from the node's own too. */
 TRACE(encoders_and_sliders, cfg_open)
 {

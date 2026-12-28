@@ -307,49 +307,14 @@ static int check_mouse(const uint8_t *buf, size_t len, uint8_t accel_points)
 	return remappr_config_decode_mouse(buf, len, pts, cap, &c);
 }
 
-/* Framing, the record count against the image's pool, each position inside
- * the table's declared space (the decoder's rules), and inside the positions
- * the image has. Records are walked in place: no pool is needed to check. */
-static int check_actions(const uint8_t *buf, size_t len,
-			 const struct remappr_config_shared_rules *r)
+/* Framing, the record count against the image's pool and each position inside
+ * the table's declared space: the decoder's own rules, with nothing written. */
+static int check_actions(const uint8_t *buf, size_t len, uint16_t cap)
 {
-	const uint8_t *data;
-	uint32_t dlen;
-	uint16_t ver;
+	uint16_t count;
+	uint16_t space;
 
-	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_ACTION_BINDING, &ver, &data,
-				     &dlen)) {
-		return REMAPPR_CONFIG_OK;
-	}
-
-	uint16_t count = 0U;
-	uint16_t space = 0U;
-	/* The decoder's version and framing rules, with no pool: it stops at the
-	 * pool check (ERR_BOUNDS) before it writes a record. */
-	int rc = remappr_config_decode_actions(buf, len, NULL, 0U, &count, &space);
-
-	if (rc != REMAPPR_CONFIG_OK && rc != REMAPPR_CONFIG_ERR_BOUNDS) {
-		return rc;
-	}
-
-	const uint16_t declared = rd_u16(&data[0]);
-	const uint16_t table_space = rd_u16(&data[2]);
-
-	if (declared > r->action_cap) {
-		return REMAPPR_CONFIG_ERR_BOUNDS;
-	}
-	for (uint16_t i = 0; i < declared; i++) {
-		const uint16_t pos = rd_u16(&data[REMAPPR_ACTION_TBL_HDR_LEN +
-						  (uint32_t)i * REMAPPR_ACTION_TBL_REC_LEN]);
-
-		if (pos >= table_space) {
-			return REMAPPR_CONFIG_ERR_REFERENCE;
-		}
-		if (r->action_positions != 0U && pos >= r->action_positions) {
-			return REMAPPR_CONFIG_ERR_BOUNDS;
-		}
-	}
-	return REMAPPR_CONFIG_OK;
+	return remappr_config_decode_actions(buf, len, NULL, cap, &count, &space);
 }
 
 /* The checks this build has: each one, and the decoder it runs, only where the
@@ -383,7 +348,7 @@ int remappr_config_check_shared(const uint8_t *buf, size_t len,
 	}
 	if (IS_ENABLED(CONFIG_REMAPPR_CONFIG_CHECK_ACTIONS) && rc == REMAPPR_CONFIG_OK &&
 	    (tables & REMAPPR_SHARED_TBL_ACTIONS)) {
-		rc = check_actions(buf, len, rules);
+		rc = check_actions(buf, len, rules->action_cap);
 	}
 	return rc;
 }

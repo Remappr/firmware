@@ -36,10 +36,11 @@ tests:
     extra_dtc_overlay_files: [app.overlay, cluster.overlay]
     extra_conf_files: [prj.conf, cluster.conf]
   # The same, but the members send their positions and the node's keymap covers the
-  # whole cluster (test_cluster_positions.c).
+  # whole cluster (test_cluster_positions.c), with direct actions as on the boards.
   remappr.node_traces.cluster_positions:
     tags: cluster
     extra_dtc_overlay_files: [app.overlay, cluster.overlay]
     extra_conf_files: [prj.conf, cluster.conf]
     extra_configs:
       - CONFIG_REMAPPR_NODE_BUS_POSITION_FWD=y
+      - CONFIG_REMAPPR_PERSONALITY_ADAPTER=y

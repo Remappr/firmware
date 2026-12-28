@@ -214,7 +214,6 @@ static const struct remappr_config_shared_rules shared_rules = {
 	.tables = REMAPPR_SHARED_TBL_ACTIONS |
 		  (IS_ENABLED(CONFIG_REMAPPR_RADIO_LINK_SVC) ? REMAPPR_SHARED_TBL_RADIO : 0U),
 	.action_cap = JOYSTICK_POSITIONS_MAX,
-	.action_positions = JOYSTICK_POSITIONS_MAX,
 };
 
 static int check(const uint8_t *blob, size_t len)

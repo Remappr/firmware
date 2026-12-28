@@ -68,6 +68,9 @@ int remappr_config_decode_actions(const uint8_t *buf, size_t len,
 		if (position >= num_positions) {
 			return REMAPPR_CONFIG_ERR_REFERENCE;
 		}
+		if (out == NULL) { /* check only */
+			continue;
+		}
 
 		out[i].position       = position;
 		out[i].action.kind     = r[2];

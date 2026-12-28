@@ -102,6 +102,87 @@ ZTEST(combos, test_member_tap_hold_tapped_in_the_window)
 	zassert_equal(cap_last()[0], 0, "released");
 }
 
+#if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
+/* A config swap ends what is open: @p first then @p second (0 = none) were typed, all
+ * keys are up, and nothing comes later. */
+static void swap_types(uint8_t first, uint8_t second)
+{
+	remappr_engine_quiesce(&g_eng);
+	zassert_false(g_eng.pending.active, "no decision left");
+	zassert_false(g_eng.combo_capturing, "no capture left");
+	zassert_true(cap_key_ever(first), "first key typed");
+	if (second != 0U) {
+		uint16_t i = 0U;
+
+		zassert_true(cap_key_ever(second), "second key typed");
+		while (!cap_has_key(i, first)) {
+			zassert_false(cap_has_key(i, second), "in the order pressed");
+			i++;
+		}
+		zassert_false(cap_has_key(i, second), "in the order pressed");
+	}
+	const uint16_t n = cap_count();
+
+	for (size_t i = 0U; i < REMAPPR_KBD_NKRO_LEN; i++) {
+		zassert_equal(cap_last()[i], 0U, "all up");
+	}
+	tick(MS(1000));
+	zassert_equal(cap_count(), n, "nothing afterwards");
+	zassert_false(cap_mods_ever(REMAPPR_MOD_LSHIFT), "never held");
+}
+
+/* build() with keys 0 and 2 (A, C) also Shift when held; only the term decides that. */
+static void build_swap(void)
+{
+	build();
+	cells[0] = (struct remappr_behavior){
+		.type = REMAPPR_BH_MOD_TAP, .flavor = REMAPPR_TH_TAP_PREFERRED,
+		.tap = U_A, .hold = REMAPPR_MOD_LSHIFT,
+	};
+	cells[2] = cells[0];
+	cells[2].tap = U_C;
+}
+
+/* The replayed press opens a decision. */
+ZTEST(combos, test_swap_while_a_tap_hold_is_captured)
+{
+	build_swap();
+	press(0, MS(0));
+	swap_types(U_A, 0U);
+}
+
+/* The decision holds back a combo key: ending it starts a capture. */
+ZTEST(combos, test_swap_while_a_combo_key_waits_behind_a_decision)
+{
+	build_swap();
+	press(2, MS(0));
+	press(1, MS(10));
+	swap_types(U_C, U_B);
+}
+
+/* Both in turn: the capture opens a decision, whose end captures the next key. */
+ZTEST(combos, test_swap_while_a_tap_hold_and_a_key_are_captured)
+{
+	static const uint16_t three[] = {0, 1, 2};
+
+	build_swap();
+	combos[0].positions = three;
+	combos[0].num_positions = ARRAY_SIZE(three);
+	press(0, MS(0));
+	press(1, MS(10));
+	swap_types(U_A, U_B);
+}
+
+/* The decision holds back another one. */
+ZTEST(combos, test_swap_while_two_tap_holds_are_down)
+{
+	build_swap();
+	press(2, MS(0));
+	press(0, MS(10));
+	swap_types(U_C, U_A);
+}
+#endif
+
 /* ---- a combo whose keys are part of a longer one --------------------------- */
 
 /* 0+1 => X (listed first), 0+1+2 => D, 3+4 => E; key i types the i-th letter. */

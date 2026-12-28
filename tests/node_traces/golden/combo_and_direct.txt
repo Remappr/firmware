@@ -1,0 +1,36 @@
+      0  # in flash from before: the key runs its direct action, the combo never forms
+      0  > key 2 down
+     10  > key 3 down
+     10  media 0e9
+     50  keys mods 00 : c
+     90  > key 2 up
+     90  > key 3 up
+     90  media 000
+     95  keys mods 00
+    110  # the same config, pushed
+    110  > push a config
+   3000  > config answered 5
+   3000  > key 2 down
+   3010  > key 3 down
+   3010  media 0e9
+   3050  keys mods 00 : c
+   3090  > key 2 up
+   3090  > key 3 up
+   3090  media 000
+   3095  keys mods 00
+   3110  # the direct action on a key beside the combo
+   3110  > push a config
+   4610  keys mods 00
+   4610  keys mods 00
+   6000  > config answered 0
+   6000  > key 2 down
+   6010  > key 3 down
+   6010  keys mods 00 : x28
+   6090  > key 2 up
+   6090  > key 3 up
+   6095  keys mods 00
+   6110  > key 4 down
+   6110  media 0e9
+   6140  > key 4 up
+   6140  media 000
+   7170  end

@@ -509,7 +509,7 @@ void boot_recovery(void)
 	boot();
 }
 
-static void push_quiet(void (*config)(struct bb *b), uint8_t *status)
+static const struct bb *build(void (*config)(struct bb *b))
 {
 	static struct bb b;
 	static uint32_t version;
@@ -527,7 +527,17 @@ static void push_quiet(void (*config)(struct bb *b), uint8_t *status)
 	bb_table_end(&b);
 	config(&b);
 	node_blob_end(&b, ++version);
-	*status = node_push(&b);
+	return &b;
+}
+
+static void push_quiet(void (*config)(struct bb *b), uint8_t *status)
+{
+	*status = node_push(build(config));
+}
+
+void store(void (*config)(struct bb *b))
+{
+	node_store(build(config), REMAPPR_PERSONALITY_KEYBOARD_NODE);
 }
 
 void push(void (*config)(struct bb *b))
