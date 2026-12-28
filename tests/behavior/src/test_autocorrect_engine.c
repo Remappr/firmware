@@ -194,6 +194,21 @@ ZTEST(autocorrect_engine, test_correction_runs_once_per_typo)
 		      "history is cleared by the correction");
 }
 
+/* The player starts over for each correction, at its first step. */
+ZTEST(autocorrect_engine, test_a_second_typo_is_corrected_too)
+{
+	build_autocorrect(true, dict_teh, sizeof(dict_teh));
+
+	for (int word = 1; word <= 2; word++) {
+		tap_pos(0);
+		tap_pos(1);
+		tap_pos(2); /* fires */
+		zassert_equal(count_taps(U_BACKSPACE), 3 * word, "typo %d is deleted", word);
+		zassert_equal(count_taps(U_T), 2 * word, "and typed again, right");
+		tap_pos(3); /* space */
+	}
+}
+
 ZTEST(autocorrect_engine, test_invalid_dictionary_is_refused)
 {
 	/* Offset past the end: bind must fall back to "no dictionary" rather
