@@ -1242,6 +1242,9 @@ static void nb_send_heartbeat(struct nb_port *p)
 #else
 	payload[NB_HB_BASE_LEN + 3U] = 0U; /* flags */
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+	payload[NB_HB_BASE_LEN + 3U] |= nb_fnr_heartbeat_flags(p);
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER)
 	payload[len++] = nb_power_tx_byte(); /* §5.8, caps POWER_LEVEL */
 #endif

@@ -267,7 +267,9 @@ int remappr_node_bus_submit_input_aged(const struct remappr_input_event *ev, uin
 int remappr_node_bus_fn_report(uint8_t fn, const uint8_t *data, uint8_t len);
 
 /** A member's function report, on the coordinator. @p src is a short-id granted
- *  through the port it came in on; @p r is valid for the call. node_bus thread. */
+ *  through the port it came in on; @p r is valid for the call. node_bus thread.
+ *  Called for the repeats of a held state too. Those are not input: the bus has
+ *  counted what is (§5.8), so a sink must not report activity for every call. */
 typedef void (*remappr_node_bus_fn_report_cb)(uint8_t src, const struct remappr_fn_report *r);
 
 /** Take the members' function reports (NULL: no more). While one is set and this

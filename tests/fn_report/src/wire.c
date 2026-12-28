@@ -10,6 +10,8 @@
 #include <remappr/node_bus.h>
 #include <remappr/node_route.h>
 #include <remappr/node_timesync.h>
+#include <remappr/function.h>
+#include <remappr/power_svc.h>
 
 #include "node_bus_internal.h"
 #include "wire.h"
@@ -19,6 +21,24 @@ volatile size_t wire_count;
 uint32_t wire_us_per_byte = 10U;
 
 static bool peer_alive[PORTS];
+bool peer_deaf[PORTS];
+uint8_t peer_knows[PORTS];
+
+/* The peer on @p port got a HELLO of ours. */
+static void peer_hears(int port, const struct sent *s)
+{
+	struct remappr_hello hello;
+
+	if (peer_deaf[port] || remappr_hello_decode(s->pl, s->h.len, &hello) != REMAPPR_NP_OK) {
+		return;
+	}
+	peer_knows[port] = 0U;
+	if (hello.caps & REMAPPR_NODE_CAP_FN_REPORT) {
+		peer_knows[port] = REMAPPR_NODE_HB_FLAG_FN_REPORT |
+				   ((hello.function_bits & REMAPPR_FN_GAMEPAD)
+					    ? REMAPPR_NODE_HB_FLAG_FN_GAMEPAD : 0U);
+	}
+}
 
 static void sent_done(struct k_timer *t)
 {
@@ -50,6 +70,9 @@ static int wire_tx_start(struct nb_port *p, size_t len)
 		} else {
 			zassert_ok(remappr_ctrl_parse_record(rec, (size_t)n, &s->h, &pl));
 			memcpy(s->pl, pl, s->h.len);
+			if (s->h.type == REMAPPR_PKT_HELLO) {
+				peer_hears(s->port, s);
+			}
 		}
 		wire_count++;
 	}
@@ -125,7 +148,8 @@ void rx_hello(int port, uint32_t caps, uint32_t functions)
 {
 	const struct remappr_hello hello = {
 		.proto_min = REMAPPR_NODE_PROTO_VERSION, .proto_max = REMAPPR_NODE_PROTO_VERSION,
-		.caps = caps | REMAPPR_NODE_CAP_CLUSTER_ID, .port_count = 1, .max_baud = 1000000,
+		.caps = caps | REMAPPR_NODE_CAP_CLUSTER_ID | REMAPPR_NODE_CAP_ROLE_STATUS,
+		.port_count = 1, .max_baud = 1000000,
 		.uid_len = 4, .uid = {0xDE, 0xAD, 0xBE, (uint8_t)port},
 		.has_cluster = true, .function_bits = functions,
 	};
@@ -136,15 +160,29 @@ void rx_hello(int port, uint32_t caps, uint32_t functions)
 	rx_control(port, REMAPPR_PKT_HELLO, 0, pl, (uint16_t)n);
 }
 
-/* The peers' heartbeats, without a config to pull. */
+void rx_heartbeat(int port, uint32_t version, uint32_t crc)
+{
+	uint8_t hb[8 + REMAPPR_NODE_HB_STATUS_TAIL_LEN] = {[11] = peer_knows[port]};
+
+	wr_u32(&hb[0], version);
+	wr_u32(&hb[4], crc);
+	rx_control(port, REMAPPR_PKT_HEARTBEAT, 0, hb, sizeof(hb));
+}
+
+bool gone_idle(void)
+{
+	if (!IS_ENABLED(CONFIG_REMAPPR_POWER)) {
+		return false;
+	}
+	return remappr_power_svc_level() != REMAPPR_POWER_ACTIVE;
+}
+
 void run_ms(uint32_t ms)
 {
-	static const uint8_t none[4];
-
 	for (; ms > 0U; ms -= MIN(ms, 100U)) {
 		for (int i = 0; i < PORTS; i++) {
 			if (peer_alive[i]) {
-				rx_control(i, REMAPPR_PKT_HEARTBEAT, 0, none, sizeof(none));
+				rx_heartbeat(i, 0U, 0U);
 			}
 		}
 		k_sleep(K_MSEC(MIN(ms, 100U)));
@@ -154,6 +192,7 @@ void run_ms(uint32_t ms)
 void leave(int port)
 {
 	peer_alive[port] = false;
+	peer_deaf[port] = false;
 	remappr_node_bus_set_detect((uint8_t)port, false);
 	k_sleep(K_MSEC(30));
 }
@@ -216,7 +255,7 @@ uint16_t join_child(int port, uint32_t caps, uint16_t grant)
 	rx_control(port, REMAPPR_PKT_TIME_SYNC, id, (uint8_t[4]){0}, 4);
 	k_sleep(K_MSEC(20));
 	peer_alive[port] = true;
-	rx_control(port, REMAPPR_PKT_HEARTBEAT, id, (uint8_t[4]){0}, 4);
+	rx_heartbeat(port, 0U, 0U);
 	k_sleep(K_MSEC(20));
 	zassert_true(remappr_node_bus_port_ready((uint8_t)port), "the child did not join");
 	return id;
@@ -260,6 +299,9 @@ uint32_t hello_caps(int port, uint32_t *functions)
 
 void *wire_setup(void)
 {
+#if defined(CONFIG_REMAPPR_POWER)
+	zassert_ok(remappr_power_svc_start());
+#endif
 	zassert_ok(remappr_node_bus_init());
 	zassert_equal(remappr_node_bus_port_count(), PORTS);
 	for (int i = 0; i < PORTS; i++) {

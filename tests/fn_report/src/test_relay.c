@@ -163,7 +163,7 @@ ZTEST(fn_report_relay, test_a_stream_starves_nothing)
 
 		rx_pad(DN, KID, &p);
 		if (i % 100 == 0) {
-			rx_control(UP, REMAPPR_PKT_HEARTBEAT, 0, (uint8_t[4]){0}, 4);
+			rx_heartbeat(UP, 0U, 0U);
 		}
 		k_sleep(K_MSEC(1));
 	}
@@ -212,6 +212,50 @@ ZTEST(fn_report_relay, test_refuses_what_is_not_the_childs)
 	rx_pad(DN, KID, &p);
 	k_sleep(K_MSEC(20));
 	zassert_equal(passed_on(), 0);
+}
+
+static int taken;
+
+static void on_report(uint8_t src, const struct remappr_fn_report *r)
+{
+	ARG_UNUSED(src);
+	ARG_UNUSED(r);
+	taken++;
+}
+
+/* A relay becomes the coordinator, its port to the parent turns, and the reports
+ * that waited there have nowhere to go: they must not keep the room of a new member. */
+ZTEST(fn_report_relay, test_waiting_reports_make_room_in_a_coordinator)
+{
+	const struct pad p = pad(1, 1);
+
+	remappr_node_bus_set_fn_report_sink(on_report);
+	taken = 0;
+	wire_us_per_byte = 1000U;
+	rx_control(DN, REMAPPR_PKT_RUCP_RELAY, KID, (uint8_t[100]){0}, 100);
+	k_sleep(K_MSEC(5)); /* flooded on: 100 ms of wire */
+	for (uint16_t id = 20; id < 24; id++) {
+		rx_pad(DN, id, &p);
+	}
+	k_sleep(K_MSEC(5));
+	nb_ports[UP].dir_auto = true;
+	(void)remappr_node_bus_set_main(true);
+	k_sleep(K_MSEC(200));
+	wire_us_per_byte = 10U;
+
+	const uint16_t kid = join_child(DN2, TAKES, 0U);
+
+	rx_pad(DN2, kid, &p);
+	k_sleep(K_MSEC(5));
+
+	const int got = taken;
+
+	leave(DN2);
+	(void)remappr_node_bus_set_main(false);
+	k_sleep(K_MSEC(50));
+	nb_ports[UP].dir_auto = false;
+	remappr_node_bus_set_fn_report_sink(NULL);
+	zassert_equal(got, 1, "no room for the new member");
 }
 
 /* An id that the child on another port holds. */
@@ -331,23 +375,82 @@ ZTEST(fn_report_relay, test_no_greeting_loop)
 	answered = 0;
 	for (int i = 0; i < 10; i++) {
 		answer_hellos(100, &answered);
-		rx_control(UP, REMAPPR_PKT_HEARTBEAT, 0, (uint8_t[4]){0}, 4);
-		rx_control(DN, REMAPPR_PKT_HEARTBEAT, KID, (uint8_t[4]){0}, 4);
+		rx_heartbeat(UP, 0U, 0U);
+		rx_heartbeat(DN, 0U, 0U);
 	}
 	zassert_equal(wire_times(DN, REMAPPR_PKT_HELLO), 0, "it never ended");
 	zassert_equal(wire_times(UP, REMAPPR_PKT_HELLO), 0);
 	zassert_true(remappr_node_bus_port_ready(DN) && remappr_node_bus_port_ready(UP));
 }
 
-/* The HELLO with the new answer is lost: the child would not know for ever. */
+/* The HELLO with the new answer is lost: it goes again until the child's heartbeat
+ * says that it knows. */
 ZTEST(fn_report_relay, test_lost_greeting_is_sent_again)
 {
+	peer_deaf[DN] = true;
 	rx_hello(UP, 0U, 0U);
-	k_sleep(K_MSEC(150)); /* the child stays silent */
+	run_ms(400);
 	zassert_true(wire_times(DN, REMAPPR_PKT_HELLO) >= 2U);
-	rx_hello(DN, TAKES, 0U);
-	k_sleep(K_MSEC(20));
+	peer_deaf[DN] = false;
+	run_ms(400);
 	wire_clear();
-	run_ms(500);
+	run_ms(1000);
+	zassert_equal(wire_times(DN, REMAPPR_PKT_HELLO), 0, "it knows, and still we greet");
+}
+
+/* The child greets by itself just before ours reaches it, and ours is lost. Its
+ * HELLO looks like the answer to ours, but it holds the old one. */
+ZTEST(fn_report_relay, test_crossing_greeting_is_no_answer)
+{
+	peer_deaf[DN] = true;
+	rx_hello(UP, 0U, 0U);
+	k_sleep(K_MSEC(5));
+	zassert_equal(wire_times(DN, REMAPPR_PKT_HELLO), 1);
+	rx_hello(DN, TAKES, 0U);
+	k_sleep(K_MSEC(5));
+	peer_deaf[DN] = false;
+	wire_clear();
+	run_ms(1000);
+	zassert_equal(wire_times(DN, REMAPPR_PKT_HELLO), 1, "the child was never told");
+	zassert_false(hello_caps(DN, NULL) & TAKES);
+}
+
+/* A child that cannot send reports has no use for the answer. */
+ZTEST(fn_report_relay, test_old_child_is_left_alone)
+{
+	rx_hello(DN, 0U, 0U);
+	k_sleep(K_MSEC(5));
+	rx_hello(UP, 0U, 0U);
+	run_ms(1000);
 	zassert_equal(wire_times(DN, REMAPPR_PKT_HELLO), 0);
+}
+
+/* A throttle left anywhere repeats for ever. It must not keep the relay awake. */
+ZTEST(fn_report_relay, test_only_a_change_is_activity)
+{
+	const struct pad parked = pad(0, 20000), button = pad(1, 20000);
+
+	run_ms(1000);
+	zassert_true(gone_idle());
+	rx_pad(DN, KID, &parked);
+	k_sleep(K_MSEC(5));
+	zassert_false(gone_idle(), "a new state is activity");
+	for (int i = 0; i < 6; i++) {
+		run_ms(250);
+		rx_pad(DN, KID, &parked);
+		k_sleep(K_MSEC(5));
+	}
+	zassert_equal(passed_on(), 7, "repeats are passed on all the same");
+	zassert_true(gone_idle(), "a repeat kept the relay awake");
+	rx_pad(DN, KID, &button);
+	k_sleep(K_MSEC(5));
+	zassert_false(gone_idle());
+
+	/* A member that joins anew under the same id counts from the start. */
+	zassert_equal(join_child(DN, TAKES, KID), KID);
+	run_ms(1000);
+	zassert_true(gone_idle());
+	rx_pad(DN, KID, &button);
+	k_sleep(K_MSEC(5));
+	zassert_false(gone_idle());
 }

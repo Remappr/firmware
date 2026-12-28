@@ -586,12 +586,17 @@ int remappr_rucp_relay_decode(const uint8_t *in, size_t len, struct remappr_rucp
  *
  *   u8  role    1 = coordinator (input-merging main), 0 = follower
  *   u16 term    election term (0 when the election FSM is not compiled in)
- *   u8  flags   REMAPPR_NODE_HB_FLAG_* — currently BUSY (degrade hold-off)
+ *   u8  flags   REMAPPR_NODE_HB_FLAG_*
  *
  * Old firmware ignores the trailing bytes; the base parse is unchanged.
  */
 #define REMAPPR_NODE_HB_STATUS_TAIL_LEN 4U
 #define REMAPPR_NODE_HB_FLAG_BUSY       (1u << 0) /* sender is in a degrade hold-off */
+/* Child to parent (§9.2): the answer the child holds from the parent's last HELLO,
+ * cap FN_REPORT and the gamepad function bit. A parent whose answer is another one
+ * greets again, so a lost HELLO heals. */
+#define REMAPPR_NODE_HB_FLAG_FN_REPORT  (1u << 1)
+#define REMAPPR_NODE_HB_FLAG_FN_GAMEPAD (1u << 2)
 
 /*
  * §5.8 HEARTBEAT power byte, after the status tail when the sender advertises

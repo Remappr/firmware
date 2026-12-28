@@ -203,7 +203,7 @@ struct nb_port {
 	uint32_t fnr_peer_functions; /* child: the parent's HELLO function bits */
 	uint32_t fnr_said_ms;    /* parent: when the last HELLO went to the child */
 	uint8_t  fnr_said;       /* parent: the answer it carried */
-	bool     fnr_heard;      /* parent: the child has greeted since */
+	uint8_t  fnr_known;      /* parent: the one the child's last heartbeat names */
 #endif
 };
 
@@ -282,6 +282,9 @@ void nb_fnr_departed(const struct nb_port *p);
 void nb_fnr_rejoined(void);
 void nb_fnr_hello_fill(struct nb_port *p, struct remappr_hello *hello);
 void nb_fnr_service(struct nb_port *p, uint32_t now);
+/* The status flags our HEARTBEAT adds on @p p, and a peer's that came in on it. */
+uint8_t nb_fnr_heartbeat_flags(const struct nb_port *p);
+void nb_fnr_on_heartbeat(struct nb_port *p, uint8_t flags);
 #endif
 
 /* ---- core helpers shared with the split TUs (defined in node_bus.c) ------- */

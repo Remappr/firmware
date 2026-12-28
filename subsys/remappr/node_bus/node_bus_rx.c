@@ -83,6 +83,9 @@ static void nb_rx_peer_status(struct nb_port *p, const uint8_t *payload,
 	p->peer_term = term;
 	p->peer_flags = flags;
 	p->peer_status_seen = true;
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+	nb_fnr_on_heartbeat(p, flags);
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER)
 	/* §5.8: the power byte follows the status tail. */
 	if ((p->peer_caps & REMAPPR_NODE_CAP_POWER_LEVEL) &&
@@ -483,9 +486,6 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				return;
 			}
 			p->peer_caps = remote.caps; /* §N4b-2: gate the HB tail */
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
-			p->fnr_heard = true;
-#endif
 			nb_cluster_on_hello(&remote);
 			/* Only the HELLO that answers ours starts a join. A child sends
 			 * several (its own probes, a reply to each of ours, a re-HELLO

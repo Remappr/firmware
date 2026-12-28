@@ -299,6 +299,48 @@ ZTEST(fn_report_member, test_held_state_follows_a_quick_rejoin)
 	zassert_equal(reports(), 1);
 }
 
+/* What the bus sends by itself is not something the user did: not the repeats of a
+ * held state, nor the one more after a new join. */
+ZTEST(fn_report_member, test_own_repeats_are_no_activity)
+{
+	const struct pad throttle = pad(0, -32767);
+
+	zassert_ok(submit(&throttle));
+	run_ms(1500);
+	zassert_true(reports() >= 5U);
+	zassert_true(gone_idle());
+	join_parent(TAKES, REMAPPR_FN_GAMEPAD, MY_ID);
+	k_sleep(K_MSEC(20));
+	zassert_equal(reports(), 1);
+	zassert_true(gone_idle());
+}
+
+/* Our heartbeat tells the parent which answer we hold. */
+ZTEST(fn_report_member, test_heartbeat_says_what_the_parent_told_us)
+{
+	static const struct {
+		uint32_t caps, functions;
+		uint8_t flags;
+	} c[] = {
+		{0U, REMAPPR_FN_GAMEPAD, 0U},
+		{TAKES, 0U, REMAPPR_NODE_HB_FLAG_FN_REPORT},
+		{TAKES, REMAPPR_FN_GAMEPAD,
+		 REMAPPR_NODE_HB_FLAG_FN_REPORT | REMAPPR_NODE_HB_FLAG_FN_GAMEPAD},
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(c); i++) {
+		rx_hello(UP, c[i].caps, c[i].functions);
+		k_sleep(K_MSEC(10));
+		wire_clear();
+		run_ms(100);
+
+		const struct sent *s = wire_nth(UP, REMAPPR_PKT_HEARTBEAT, 0);
+
+		zassert_not_null(s);
+		zassert_equal(s->pl[8 + 3], c[i].flags, "case %zu: flags 0x%02x", i, s->pl[8 + 3]);
+	}
+}
+
 /* Reports that ask for all of a slow wire: everything else still goes on time, and
  * a config is pulled and adopted meanwhile. */
 ZTEST(fn_report_member, test_a_stream_starves_nothing)
@@ -325,11 +367,7 @@ ZTEST(fn_report_member, test_a_stream_starves_nothing)
 
 		zassert_ok(submit(&p));
 		if (i % 100 == 0) {
-			uint8_t hb[8];
-
-			wr_u32(&hb[0], hdr.config_version);
-			wr_u32(&hb[4], hdr.crc32);
-			rx_control(UP, REMAPPR_PKT_HEARTBEAT, 0, hb, sizeof(hb));
+			rx_heartbeat(UP, hdr.config_version, hdr.crc32);
 		}
 		const struct sent *req = wire_nth(UP, REMAPPR_PKT_CONFIG_SYNC, chunks);
 

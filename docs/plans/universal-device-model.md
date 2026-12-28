@@ -1985,6 +1985,13 @@ CONTROL packet instead of input records (ruling 5's gap; AXIS stays unused).
   config sync always go first.
 - **Rate**: changes of axes alone are 2 ms apart; buttons and the hat go at
   once. While anything is held the state is repeated every 250 ms.
+- **Power** (§5.8): a repeat is not input, or a throttle left off centre would
+  keep the cluster awake. A relay and the coordinator remember, per member, the
+  state that last counted, and count a report when a button or the hat differs
+  from it or an axis moved more than 1/32 of its half travel. So a state whose
+  first report was lost counts when its repeat arrives, and the jitter of a
+  parked axis never does. (An axis off its rest still holds the level at IDLE,
+  by the member's HELD flag, as it does on a joystick alone.)
 - **Relay**: passes the newest report of up to four members on under their own
   ids. The frame is broadcast with hop limit 0, so a node that does not know
   the packet drops it.
@@ -2043,8 +2050,10 @@ sets bit 14, and the coordinator drops kinds it does not handle
 **Who sets FN_REPORT.** The coordinator, while something takes the reports.
 A member sees only its parent, so a relay repeats its own parent's answer to its
 children: cap 21 and, of the function bits, the gamepad's. When the answer
-changes it sends each joined child a new HELLO, at most one per 100 ms, and again
-if the child does not answer. A relay without the packet shows no bit, so
+changes it sends each joined child that has the bit a new HELLO, at most one per
+100 ms. The child's HEARTBEAT flags name the answer it holds (bits 1 and 2), and
+the parent greets again while that is another one: a lost HELLO heals, also when
+the child's own HELLO crossed it. A relay without the packet shows no bit, so
 nothing is sent through it.
 
 ROSTER_SYNC carries only the coordinator's id: its old reserved byte becomes a

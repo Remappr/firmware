@@ -7,8 +7,10 @@
 #include <zephyr/ztest.h>
 #include <string.h>
 
+#include <remappr/function.h>
 #include <remappr/node_bus.h>
 
+#include "node_bus_internal.h"
 #include "wire.h"
 
 #define SENDS REMAPPR_NODE_CAP_FN_REPORT
@@ -117,6 +119,23 @@ ZTEST(fn_report_coordinator, test_shows_the_bit_while_it_takes_them)
 	zassert_true(hello_caps(DN, NULL) & SENDS);
 }
 
+/* A coordinator with a gamepad interface of its own (not this image) shows that
+ * function too. A child that repeats both knows everything there is to know. */
+ZTEST(fn_report_coordinator, test_own_gamepad_is_part_of_the_answer)
+{
+	struct remappr_hello hello = {.function_bits = REMAPPR_FN_KBD | REMAPPR_FN_GAMEPAD};
+
+	nb_fnr_hello_fill(&nb_ports[UP], &hello);
+	zassert_true(hello.caps & SENDS);
+	zassert_equal(hello.function_bits, REMAPPR_FN_KBD | REMAPPR_FN_GAMEPAD);
+	peer_knows[UP] = REMAPPR_NODE_HB_FLAG_FN_REPORT | REMAPPR_NODE_HB_FLAG_FN_GAMEPAD;
+	run_ms(1000);
+	zassert_equal(wire_times(UP, REMAPPR_PKT_HELLO), 0, "it greets for ever");
+	peer_knows[UP] = REMAPPR_NODE_HB_FLAG_FN_REPORT;
+	run_ms(300);
+	zassert_true(wire_times(UP, REMAPPR_PKT_HELLO) >= 1U);
+}
+
 /* A coordinator has nobody to send its own state to. */
 ZTEST(fn_report_coordinator, test_sends_none_itself)
 {
@@ -124,4 +143,85 @@ ZTEST(fn_report_coordinator, test_sends_none_itself)
 
 	zassert_equal(remappr_node_bus_fn_report(REMAPPR_FN_REPORT_GAMEPAD, p.b, sizeof(p.b)),
 		      -ENODEV);
+}
+
+static void take(const struct pad *p)
+{
+	rx_pad(UP, kid_a, p);
+	k_sleep(K_MSEC(5));
+}
+
+/* What counts as the user's doing: a button, the hat, an axis that really moved.
+ * Not a repeat, and not the jitter of an axis that was left somewhere. */
+ZTEST(fn_report_coordinator, test_only_a_change_is_activity)
+{
+	const struct pad rest = pad(0, 0), parked = pad(0, 20000), button = pad(1, 20000);
+	struct pad hat = button;
+	int seen;
+
+	run_ms(1000);
+	zassert_true(gone_idle());
+	take(&rest);
+	zassert_true(gone_idle(), "a gamepad at rest joined, nobody touched it");
+
+	/* The first report we get of it is a repeat: those before were lost. */
+	take(&parked);
+	zassert_false(gone_idle(), "a state whose first report was lost must count once");
+	seen = taken;
+	for (int i = 0; i < 6; i++) {
+		run_ms(250);
+		take(&parked);
+	}
+	zassert_true(gone_idle(), "a repeat kept the coordinator awake");
+	zassert_equal(taken, seen + 6, "the sink still gets the repeats");
+
+	for (int i = 0; i < 40; i++) {
+		const struct pad jitter = pad(0, (int16_t)(20000 + ((i & 1) ? 300 : -300)));
+
+		run_ms(25);
+		take(&jitter);
+	}
+	zassert_true(gone_idle(), "jitter kept the coordinator awake");
+
+	take(&button);
+	zassert_false(gone_idle(), "a button");
+	run_ms(1000);
+	zassert_true(gone_idle());
+	hat.b[4] = 0U;
+	take(&hat);
+	zassert_false(gone_idle(), "the hat");
+	run_ms(1000);
+
+	/* A slow push: no step is large, the way is. */
+	for (int x = 20000; x > 18700; x -= 100) {
+		hat.b[5] = (uint8_t)x;
+		hat.b[6] = (uint8_t)(x >> 8);
+		take(&hat);
+	}
+	zassert_false(gone_idle(), "a slow push");
+	run_ms(1000);
+	take(&rest);
+	zassert_false(gone_idle(), "letting go");
+}
+
+/* Two members, one parked and one at rest: each has its own memory. */
+ZTEST(fn_report_coordinator, test_activity_is_told_apart_by_member)
+{
+	const struct pad a = pad(0, 20000), b = pad(0, -20000);
+
+	take(&a);
+	rx_pad(DN, kid_b, &b);
+	for (int i = 0; i < 6; i++) {
+		run_ms(250);
+		take(&a);
+		rx_pad(DN, kid_b, &b);
+		k_sleep(K_MSEC(5));
+	}
+	zassert_true(gone_idle());
+	leave(UP);
+	kid_a = join_child(UP, SENDS, 0U);
+	run_ms(1000);
+	zassert_true(gone_idle());
+	take(&a);
+	zassert_false(gone_idle(), "a member that joined anew counts from the start");
 }

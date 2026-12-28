@@ -59,7 +59,17 @@ void rx_pad(int port, uint16_t src, const struct pad *p);
 /* The caps a HELLO sent on @p port last carried, and its function bits. */
 uint32_t hello_caps(int port, uint32_t *functions);
 
-/* Sleep @p ms while the peers on both ports stay alive. */
+/* A child's heartbeat says which answer of ours it knows. It learns it from our
+ * HELLO, unless it is deaf: then every HELLO to it is lost. */
+extern bool peer_deaf[PORTS];
+extern uint8_t peer_knows[PORTS]; /* the flags in its heartbeat */
+/* A heartbeat of the peer on @p port, with a config identity unless both are 0. */
+void rx_heartbeat(int port, uint32_t version, uint32_t crc);
+
+/* Sleep @p ms while the joined peers stay alive. */
 void run_ms(uint32_t ms);
+
+/* The power clock: long untouched (true), or just used. */
+bool gone_idle(void);
 
 #endif /* TEST_WIRE_H_ */

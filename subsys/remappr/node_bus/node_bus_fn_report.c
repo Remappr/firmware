@@ -9,11 +9,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
 
+#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include <remappr/byte_order.h>
 #include <remappr/function.h>
 
 #include "node_bus_internal.h"
@@ -24,11 +26,15 @@ LOG_MODULE_DECLARE(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 #define FNR_AXES_US   2000U
 /* A state that is not at rest is sent again this often, so a lost report heals. */
 #define FNR_REPEAT_US 250000U
-/* HELLOs that repeat the parent's answer to a child are this far apart. */
+/* A child hears of a changed answer at most this often... */
 #define FNR_HELLO_MS  100U
+/* ...and again when its heartbeat still names another one after two of them. */
+#define FNR_HEARD_MS  (2U * (uint32_t)CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_MS)
+/* How far an axis moves before it counts as input: 1/32 of its half travel. */
+#define FNR_MOVED     1024
 
-/* Members a relay holds a report for at one moment (a coordinator takes four). */
-#define FNR_RELAYED 4
+/* Members whose reports a node keeps apart (a coordinator takes four). */
+#define FNR_SOURCES 4
 
 /* The parent's answer a relay repeats, or the main's own (fnr_answer()). */
 #define FNR_TAKES   BIT(0) /* function reports reach a coordinator that takes them */
@@ -45,13 +51,17 @@ static struct {
 	bool     fresh; /* the parent has not been told yet: send whatever it says */
 } fnr_own;
 
-/* Reports on their way up from below, node_bus thread only. */
-static struct {
+/* The members below that send reports, node_bus thread only. */
+struct fnr_source {
 	uint8_t src; /* 0 = free */
 	uint8_t port;
+	bool    waiting; /* relay: payload is on its way up */
 	uint8_t payload[REMAPPR_FN_REPORT_WIRE_MAX];
-} fnr_relayed[FNR_RELAYED];
-static uint8_t fnr_next; /* whose turn it is: 0 = our own, then fnr_relayed[] */
+	/* The state that last counted as input (§5.8, fnr_is_input()). */
+	uint8_t counted[REMAPPR_FN_REPORT_GAMEPAD_LEN];
+};
+static struct fnr_source fnr_sources[FNR_SOURCES];
+static uint8_t fnr_next; /* whose turn it is: 0 = our own, then fnr_sources[] */
 
 static remappr_node_bus_fn_report_cb fnr_sink;
 
@@ -160,19 +170,19 @@ int nb_fnr_take(const struct nb_port *p, uint8_t *frame, size_t cap)
 		return 0;
 	}
 	/* In turn, so a member at full rate does not hold up another's. */
-	for (uint8_t i = 0; i <= FNR_RELAYED; i++) {
-		const uint8_t at = (uint8_t)((fnr_next + i) % (FNR_RELAYED + 1));
+	for (uint8_t i = 0; i <= FNR_SOURCES; i++) {
+		const uint8_t at = (uint8_t)((fnr_next + i) % (FNR_SOURCES + 1));
 		int n = 0;
 
 		if (at == 0U) {
 			n = fnr_take_own(p, frame, cap);
-		} else if (fnr_relayed[at - 1U].src != 0U) {
-			n = fnr_frame(fnr_relayed[at - 1U].src, fnr_relayed[at - 1U].payload,
+		} else if (fnr_sources[at - 1U].waiting) {
+			n = fnr_frame(fnr_sources[at - 1U].src, fnr_sources[at - 1U].payload,
 				      frame, cap);
-			fnr_relayed[at - 1U].src = 0U;
+			fnr_sources[at - 1U].waiting = false;
 		}
 		if (n > 0) {
-			fnr_next = (uint8_t)((at + 1U) % (FNR_RELAYED + 1));
+			fnr_next = (uint8_t)((at + 1U) % (FNR_SOURCES + 1));
 			return n;
 		}
 	}
@@ -206,31 +216,47 @@ static bool fnr_other_ports_id(const struct nb_port *p, uint16_t src)
 	return false;
 }
 
-static void fnr_relay(const struct nb_port *p, uint16_t src, const uint8_t *payload)
+/* The entry of member @p src behind @p p, a new one if need be. NULL when every
+ * entry has a report waiting. A fifth member takes over an entry, so of more than
+ * four at once some repeats count as input again. */
+static struct fnr_source *fnr_source_of(const struct nb_port *p, uint16_t src)
 {
-	int slot = -1;
+	const uint8_t port = (uint8_t)(p - nb_ports);
+	struct fnr_source *s = NULL;
 
-	if (nb_upstream < 0 || !fnr_open(&nb_ports[nb_upstream]) ||
-	    src == nb_ports[nb_upstream].my_short_id || fnr_other_ports_id(p, src)) {
-		return;
-	}
-	for (int i = 0; i < FNR_RELAYED; i++) {
-		if (fnr_relayed[i].src == src) {
-			slot = i; /* the latest wins */
-			break;
+	for (int i = 0; i < FNR_SOURCES; i++) {
+		struct fnr_source *e = &fnr_sources[i];
+
+		if (e->src == src && e->port == port) {
+			return e;
 		}
-		if (slot < 0 && fnr_relayed[i].src == 0U) {
-			slot = i;
+		if (!e->waiting && (s == NULL || (s->src != 0U && e->src == 0U))) {
+			s = e;
 		}
 	}
-	if (slot < 0) {
-		LOG_DBG("%s: function report of %u dropped, no slot", p->name, src);
-		return; /* its repeat heals it */
+	if (s != NULL) {
+		*s = (struct fnr_source){.src = (uint8_t)src, .port = port,
+					 .counted = {[4] = 8U}}; /* at rest */
 	}
-	fnr_relayed[slot].src = (uint8_t)src;
-	fnr_relayed[slot].port = (uint8_t)(p - nb_ports);
-	memcpy(fnr_relayed[slot].payload, payload, REMAPPR_FN_REPORT_WIRE_MAX);
-	k_sem_give(&nb_wake); /* the port up may have had its turn in this pass */
+	return s;
+}
+
+/* Whether @p now is something the user did since @p counted: a button, the hat, or
+ * an axis that moved. A repeat is not, nor the jitter of an axis left somewhere:
+ * both go on for as long as a throttle is not at 0, and would keep the whole
+ * cluster awake. */
+static bool fnr_is_input(const uint8_t *counted, const uint8_t *now)
+{
+	if (memcmp(counted, now, REMAPPR_FN_REPORT_GAMEPAD_KEYS_LEN) != 0) {
+		return true;
+	}
+	for (size_t i = REMAPPR_FN_REPORT_GAMEPAD_KEYS_LEN; i < REMAPPR_FN_REPORT_GAMEPAD_LEN;
+	     i += 2U) {
+		if (abs((int16_t)rd_u16(&now[i]) - (int16_t)rd_u16(&counted[i])) > FNR_MOVED) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void nb_fnr_on_report(struct nb_port *p, const struct remappr_ctrl_header *h,
@@ -247,21 +273,41 @@ void nb_fnr_on_report(struct nb_port *p, const struct remappr_ctrl_header *h,
 		LOG_DBG("%s: function report of %u refused", p->name, h->src);
 		return;
 	}
-	if (!nb_role_is_main()) {
-		fnr_relay(p, h->src, payload);
-	} else if (fnr_sink != NULL && nb_fnr_owns(p, h->src)) {
-		fnr_sink((uint8_t)h->src, &r);
-	} else {
+	const bool is_main = nb_role_is_main();
+
+	if (is_main ? (fnr_sink == NULL || !nb_fnr_owns(p, h->src))
+		 : (nb_upstream < 0 || !fnr_open(&nb_ports[nb_upstream]) ||
+		    h->src == nb_ports[nb_upstream].my_short_id ||
+		    fnr_other_ports_id(p, h->src))) {
 		return;
 	}
-	nb_power_input(); /* §5.8: a member's input is cluster activity */
+
+	struct fnr_source *s = fnr_source_of(p, h->src);
+
+	if (s == NULL) {
+		LOG_DBG("%s: function report of %u dropped, no room", p->name, h->src);
+		return; /* its repeat heals it */
+	}
+	if (fnr_is_input(s->counted, r.data)) {
+		memcpy(s->counted, r.data, sizeof(s->counted));
+		nb_power_input(); /* §5.8: a member's input is cluster activity */
+	}
+	if (is_main) {
+		fnr_sink((uint8_t)h->src, &r);
+		return;
+	}
+	memcpy(s->payload, payload, sizeof(s->payload)); /* the latest wins */
+	s->waiting = true;
+	k_sem_give(&nb_wake); /* the port up may have had its turn in this pass */
 }
 
 void nb_fnr_departed(const struct nb_port *p)
 {
-	for (int i = 0; i < FNR_RELAYED; i++) {
-		if (fnr_relayed[i].port == (uint8_t)(p - nb_ports)) {
-			fnr_relayed[i].src = 0U;
+	for (int i = 0; i < FNR_SOURCES; i++) {
+		if (p->dir == NB_UPSTREAM) {
+			fnr_sources[i].waiting = false; /* nobody to pass it to */
+		} else if (fnr_sources[i].port == (uint8_t)(p - nb_ports)) {
+			fnr_sources[i] = (struct fnr_source){0};
 		}
 	}
 }
@@ -273,6 +319,7 @@ void nb_fnr_rejoined(void)
 	}
 }
 
+/* What a child is to know now. The main's own functions are in its HELLO anyway. */
 static uint8_t fnr_answer(void)
 {
 	if (nb_role_is_main()) {
@@ -292,16 +339,19 @@ void nb_fnr_hello_fill(struct nb_port *p, struct remappr_hello *hello)
 		hello->caps |= REMAPPR_NODE_CAP_FN_REPORT; /* we may send them */
 		return;
 	}
-	p->fnr_said = fnr_answer();
-	p->fnr_said_ms = k_uptime_get_32();
-	p->fnr_heard = false;
-	if (p->fnr_said & FNR_TAKES) {
-		hello->caps |= REMAPPR_NODE_CAP_FN_REPORT;
-	}
+	const uint8_t answer = fnr_answer();
+
 	/* A child sees only us, so what the coordinator has is ours to repeat. */
 	if (!nb_role_is_main()) {
 		hello->function_bits &= ~REMAPPR_FN_GAMEPAD;
-		hello->function_bits |= (p->fnr_said & FNR_GAMEPAD) ? REMAPPR_FN_GAMEPAD : 0U;
+		hello->function_bits |= (answer & FNR_GAMEPAD) ? REMAPPR_FN_GAMEPAD : 0U;
+	}
+	p->fnr_said = 0U;
+	p->fnr_said_ms = k_uptime_get_32();
+	if (answer & FNR_TAKES) {
+		hello->caps |= REMAPPR_NODE_CAP_FN_REPORT;
+		p->fnr_said = FNR_TAKES |
+			      ((hello->function_bits & REMAPPR_FN_GAMEPAD) ? FNR_GAMEPAD : 0U);
 	}
 }
 
@@ -313,17 +363,39 @@ void nb_fnr_service(struct nb_port *p, uint32_t now)
 			K_SPINLOCK(&fnr_lock) {
 				fnr_own.have = false;
 			}
-			for (int i = 0; i < FNR_RELAYED; i++) {
-				fnr_relayed[i].src = 0U;
+			for (int i = 0; i < FNR_SOURCES; i++) {
+				fnr_sources[i].waiting = false;
 			}
 		}
 		return;
 	}
-	/* A joined child answers each of our HELLOs with one of its own, which tells
-	 * us it has heard. So one HELLO per change, and again if it got lost. */
-	if (p->join.state >= REMAPPR_JOIN_TIME_SYNC && p->join.state <= REMAPPR_JOIN_READY &&
-	    (p->fnr_said != fnr_answer() || !p->fnr_heard) &&
-	    (now - p->fnr_said_ms) >= FNR_HELLO_MS) {
+	/* Only a joined child that sends reports has a use for the answer. Its HELLO
+	 * is no proof that it got ours, the two may have crossed: its heartbeat names
+	 * the answer it holds. */
+	if (p->join.state < REMAPPR_JOIN_TIME_SYNC || p->join.state > REMAPPR_JOIN_READY ||
+	    (p->peer_caps & REMAPPR_NODE_CAP_FN_REPORT) == 0U) {
+		return;
+	}
+	const uint32_t since = now - p->fnr_said_ms;
+	/* The main's functions are fixed, only whether it takes reports changes. */
+	const uint8_t may_change = nb_role_is_main() ? FNR_TAKES : (FNR_TAKES | FNR_GAMEPAD);
+
+	if ((((p->fnr_said ^ fnr_answer()) & may_change) != 0U) ? since >= FNR_HELLO_MS
+					  : (p->fnr_known != p->fnr_said && since >= FNR_HEARD_MS)) {
 		nb_send_hello(p);
 	}
+}
+
+/* The answer rides the heartbeat's flags one bit up, beside BUSY. */
+BUILD_ASSERT(REMAPPR_NODE_HB_FLAG_FN_REPORT == FNR_TAKES << 1 &&
+	     REMAPPR_NODE_HB_FLAG_FN_GAMEPAD == FNR_GAMEPAD << 1);
+
+uint8_t nb_fnr_heartbeat_flags(const struct nb_port *p)
+{
+	return (p->dir == NB_UPSTREAM && !nb_role_is_main()) ? (uint8_t)(fnr_answer() << 1) : 0U;
+}
+
+void nb_fnr_on_heartbeat(struct nb_port *p, uint8_t flags)
+{
+	p->fnr_known = (flags >> 1) & (FNR_TAKES | FNR_GAMEPAD);
 }
