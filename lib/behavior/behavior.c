@@ -1335,11 +1335,14 @@ enum remappr_slider_result remappr_engine_slider(struct remappr_engine *e,
 void remappr_engine_quiesce(struct remappr_engine *e)
 {
 	/* Config-flush (§19): resolve anything in flight so no decision strands
-	 * across the swap. */
-	eng_force_resolve(e);
-	if (eng_combo_capturing(e)) {
-		eng_combo_flush_all(e);
-	}
+	 * across the swap. The presses a capture or a decision held back are
+	 * replayed, and may open the next one: each round ends at least one. */
+	do {
+		if (eng_combo_capturing(e)) {
+			eng_combo_flush_all(e);
+		}
+		eng_force_resolve(e);
+	} while (eng_pending_active(e) || eng_combo_capturing(e));
 	eng_sequences_forget(e);
 	eng_macro_quiesce(e);
 	eng_dynmacro_quiesce(e);
