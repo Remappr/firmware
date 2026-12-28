@@ -44,6 +44,8 @@
 #include "trace.h"
 #include "trace_internal.h"
 
+BUILD_ASSERT(CONFIG_SYS_CLOCK_TICKS_PER_SEC == 1000000, "host.c relies on ticks of 1 us");
+
 /* ---- the recording --------------------------------------------------------- */
 
 static int64_t origin;   /* time 0, uptime ms */
