@@ -641,7 +641,11 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			return;
 		}
 		case REMAPPR_PKT_NODE_INFO:
-			if (h->len >= 2) {
+			/* Not before the parent's HELLO: without its caps and version we
+			 * would join and send nothing (it can answer our own HELLO while
+			 * its HELLO went out before we listened). Our silence departs its
+			 * port, and its next join starts with a HELLO again. */
+			if (h->len >= 2 && p->child != NB_CHILD_IDLE) {
 				p->my_short_id = (uint16_t)payload[0] |
 						 ((uint16_t)payload[1] << 8);
 				p->child = NB_CHILD_ASSIGNED;

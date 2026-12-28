@@ -139,13 +139,17 @@ __maybe_unused static uint8_t nb_hello_side = 0xFFU;
 /* The columns of the one row of keys inject_hello() declares (0: no geometry). */
 __maybe_unused static uint8_t nb_hello_keys;
 
+/* The firmware major inject_hello() names in its cluster tail (0xFF: no tail). */
+__maybe_unused static uint8_t nb_hello_major = 0xFFU;
+
 __maybe_unused static void inject_hello(uint16_t src)
 {
 	struct remappr_hello hello = {
 		.proto_min = REMAPPR_NODE_PROTO_VERSION,
 		.proto_max = REMAPPR_NODE_PROTO_VERSION,
 		.caps = nb_hello_caps | ((nb_hello_side != 0xFFU) ? REMAPPR_NODE_CAP_SIDE : 0U) |
-			((nb_hello_keys != 0U) ? REMAPPR_NODE_CAP_GEOMETRY : 0U),
+			((nb_hello_keys != 0U) ? REMAPPR_NODE_CAP_GEOMETRY : 0U) |
+			((nb_hello_major != 0xFFU) ? REMAPPR_NODE_CAP_CLUSTER_ID : 0U),
 		.port_count = 1,
 		.max_baud = 1000000,
 		.uid_len = 4,
@@ -156,6 +160,11 @@ __maybe_unused static void inject_hello(uint16_t src)
 		.has_geometry = nb_hello_keys != 0U,
 		.rows = 1U,
 		.cols = nb_hello_keys,
+		.has_cluster = nb_hello_major != 0xFFU,
+		.fw_major = nb_hello_major,
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+		.cluster_id = remappr_cluster_id_get(), /* ours: nothing to adopt */
+#endif
 	};
 	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD];
 	int n = remappr_hello_encode(&hello, pl, sizeof(pl));
@@ -1798,6 +1807,50 @@ ZTEST(node_bus_node, test_fwd_mode_setter)
 #else
 	zassert_equal(remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_PHYSICAL),
 		      -ENOTSUP, "disabled build must reject with -ENOTSUP");
+#endif
+}
+
+/* A member that starts just after its coordinator misses the coordinator's HELLO, and
+ * its own first HELLO gets it a short-id. It must not join on that: it would know
+ * neither the coordinator's capabilities nor its version, and nothing sends them again.
+ * The coordinator takes its silence for a lost member and starts over with a HELLO
+ * (test_join_forward_and_departure, "lost again mid-join"). */
+ZTEST(node_bus_node, test_short_id_waits_for_the_parents_hello)
+{
+	const uint8_t assign[4] = {6, 0, 1, 0};
+
+	remappr_node_bus_set_detect(0, false);
+	k_sleep(K_MSEC(60));
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain */
+	remappr_node_bus_set_detect(0, true);
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_DEBOUNCE_MS + 60));
+	zassert_true(tx_has_control(REMAPPR_PKT_HELLO), "a starting member sends its HELLO");
+
+	/* The second round: the coordinator's next HELLO was lost too. */
+	for (int round = 0; round < 2; round++) {
+		inject_control(REMAPPR_PKT_NODE_INFO, 0, assign, sizeof(assign));
+		k_sleep(K_MSEC(40));
+		zassert_equal(remappr_node_bus_upstream_caps(), 0U, "no HELLO came yet");
+		zassert_false(tx_has_control(REMAPPR_PKT_TIME_SYNC),
+			      "joined a parent it knows nothing about (round %d)", round);
+	}
+
+	nb_hello_caps = REMAPPR_NODE_CAP_MOTION;
+	nb_hello_major = 0xFEU; /* not ours */
+	inject_hello(0);
+	nb_hello_caps = 0U;
+	nb_hello_major = 0xFFU;
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_has_control(REMAPPR_PKT_HELLO), "no answer to the parent's HELLO");
+	inject_control(REMAPPR_PKT_NODE_INFO, 0, assign, sizeof(assign));
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_has_control(REMAPPR_PKT_TIME_SYNC), "the join must go on now");
+	zassert_true(remappr_node_bus_upstream_caps() & REMAPPR_NODE_CAP_MOTION);
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	zassert_false(remappr_cluster_coordinator_major_ok(), "the parent's version is not known");
+	inject_hello(0); /* a parent that names no version, for the tests after this one */
+	k_sleep(K_MSEC(40));
+	zassert_true(remappr_cluster_coordinator_major_ok());
 #endif
 }
 
