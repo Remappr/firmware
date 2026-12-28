@@ -1,0 +1,13 @@
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags: remappr cluster host_link
+
+tests:
+  # A mouse: its buttons may also be keys, but it is there to point.
+  remappr.cluster_uplink.mouse: {}
+  # A keyboard with a trackball.
+  remappr.cluster_uplink.composite:
+    extra_args: COMPOSITE=1

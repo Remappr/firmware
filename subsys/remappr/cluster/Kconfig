@@ -75,6 +75,15 @@ config REMAPPR_CLUSTER_FWD_MOUSE
 	  only to a parent that advertises cap 13 (MOTION). Set by the mouse
 	  image.
 
+config REMAPPR_CLUSTER_FWD_COMPOSITE
+	bool
+	default y if REMAPPR_NODE_KEYBOARD && REMAPPR_CLUSTER_FWD_MOUSE
+	help
+	  docs/plans/universal-device-model.md §9.3, ruling 6: this member has more
+	  than one function (a keyboard with a pointer). It sends its coordinator
+	  what that can take, its keys always, and the rest does nothing. A mouse
+	  under a coordinator without cap 13 (MOTION) runs alone instead.
+
 config REMAPPR_CLUSTER_FWD
 	bool
 	default y if REMAPPR_CLUSTER_FWD_KBD || REMAPPR_CLUSTER_FWD_MOUSE

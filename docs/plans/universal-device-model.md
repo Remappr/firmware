@@ -1935,7 +1935,13 @@ Rulings (2026-11-26):
   report the arbiter sends as it leaves the uplink still goes out.
 - **Parent check** (ruling 6): the mouse's uplink is ready only while
   `remappr_node_bus_upstream_caps()` has cap 13, so under a parent without it
-  the member types alone through the same hysteresis as a lost link.
+  the member types alone through the same hysteresis as a lost link. That is a
+  mouse. A keyboard with a pointer (hidden
+  `CONFIG_REMAPPR_CLUSTER_FWD_COMPOSITE`) has its uplink under any parent: its
+  keys, media and system keys go through, and the forwarder drops its motion
+  and scroll and sends no button while the parent lacks cap 13. When the bit
+  comes, by a new HELLO, a button still held is pressed and one that went up
+  meanwhile is released; no motion from before is sent.
 - **Coordinator** (`cluster_coord.c`, `kb_pointer.c`, hidden
   `CONFIG_REMAPPR_CLUSTER_MOTION` = HID mouse interface + keyboard HID +
   cluster): MOTION and SCROLL are summed under a spinlock on the node_bus RX
@@ -1960,7 +1966,9 @@ Rulings (2026-11-26):
   with remainder carry, remainder joining the next report, scroll, button
   edges, per-source buttons, a parent without cap 13, a refused record, a
   1000-record motion flood with a key and a button release behind it, AXIS
-  dropped.
+  dropped. `tests/cluster_uplink` runs the member's side through the real
+  host-link arbiter, as a mouse and as a keyboard with a pointer: what goes to
+  the coordinator, and what goes down the member's own USB cable.
 
 Resolved keyboard usages (tap B) ride the record's 16-bit `input_id`, so the
 international and LANG usages 0x78..0xA7 already fit. The coordinator sends them
@@ -1995,8 +2003,15 @@ BATTERY_STATE. HELLO is at most 55 bytes.
 **Who sets MOTION and AXES** (ruling 6, 2026-11-26). A member sends MOTION,
 SCROLL or AXIS only to a parent that advertises the bit. A coordinator sets
 bit 13 only when its image builds the HID mouse interface; without it the bit
-stays clear and a mouse member runs alone on its own host link. Since D5 part
-3 a node with `CONFIG_REMAPPR_CLUSTER_MOTION` sets bit 13 in its HELLO; nobody
+stays clear and a mouse member runs alone on its own host link.
+
+Amended 2026-12-28 for a member with more than one function: it sends what its
+coordinator can take. A keyboard with a pointer types through a coordinator
+without bit 13, and its pointer does nothing meanwhile, not on its own USB
+cable either: a node uses one link at a time (§5.4). Over an ESB peer (§8.4)
+its pointer reports still go out on the radio, and the coordinator drops them.
+
+Since D5 part 3 a node with `CONFIG_REMAPPR_CLUSTER_MOTION` sets bit 13 in its HELLO; nobody
 sets bit 14, and the coordinator drops kinds it does not handle
 (`cluster_coord.c`).
 

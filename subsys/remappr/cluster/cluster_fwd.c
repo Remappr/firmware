@@ -173,6 +173,45 @@ static void mfwd_sync_buttons(void)
 	}
 }
 
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_COMPOSITE)
+/* A keyboard with a pointer goes on typing through a coordinator that takes no
+ * pointer (ruling 6). Its pointer then does nothing, and nothing is saved up. */
+static bool mfwd_shut;
+
+static bool mfwd_taken(void)
+{
+	return (remappr_node_bus_upstream_caps() & REMAPPR_NODE_CAP_MOTION) != 0U;
+}
+
+/* @p buttons: held now. @return false while the coordinator takes no pointer. */
+static bool mfwd_open(uint8_t buttons)
+{
+	if (!mfwd_taken()) {
+		mfwd_shut = true;
+		mfwd_dx = 0;
+		mfwd_dy = 0;
+		mfwd_v = 0;
+		mfwd_h = 0;
+		mfwd_btn_hold = 0U;
+		mfwd_btn_want = buttons;
+		return false;
+	}
+	if (mfwd_shut) {
+		/* This coordinator may be a new one, or the one from before: press what
+		 * is held, and release what went up meanwhile. */
+		mfwd_shut = false;
+		mfwd_btn_sent &= (uint8_t)~buttons;
+	}
+	return true;
+}
+#else
+static inline bool mfwd_open(uint8_t buttons)
+{
+	ARG_UNUSED(buttons);
+	return true; /* a mouse has its uplink only under a coordinator that takes it */
+}
+#endif
+
 static void mfwd_sync(void)
 {
 	if (mfwd_send_pair(REMAPPR_INPUT_MOTION, &mfwd_dx, &mfwd_dy) && mfwd_btn_hold > 0U) {
@@ -188,6 +227,11 @@ static void mfwd_sync(void)
 
 static bool mfwd_owed(void)
 {
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_COMPOSITE)
+	if (mfwd_shut) {
+		return mfwd_taken();
+	}
+#endif
 	return mfwd_btn_want != mfwd_btn_sent || mfwd_dx != 0 || mfwd_dy != 0 ||
 	       mfwd_v != 0 || mfwd_h != 0 || atomic_get(&mfwd_reset) != 0;
 }
@@ -195,6 +239,9 @@ static bool mfwd_owed(void)
 void remappr_cluster_fwd_mouse(const struct remappr_radio_mouse *report)
 {
 	mfwd_take_reset();
+	if (!mfwd_open(report->buttons)) {
+		return;
+	}
 	if (report->buttons != mfwd_btn_want && mfwd_btn_want == mfwd_btn_sent) {
 		mfwd_btn_hold = mfwd_motion_records(); /* owed before this report */
 	}
@@ -336,7 +383,9 @@ void remappr_cluster_fwd_retry(void)
 	}
 #if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
 	mfwd_take_reset();
-	mfwd_sync();
+	if (mfwd_open(mfwd_btn_want)) {
+		mfwd_sync();
+	}
 #endif
 }
 
