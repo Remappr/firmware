@@ -54,8 +54,19 @@ the job count for one run.
 For CLion or any CMake-aware editor, each app ships `CMakePresets.json`; see
 [`docs/dev/ide-clion.md`](docs/dev/ide-clion.md).
 
-**Gate before opening a PR:** all twister suites green on `native_sim`, and the apps you
-touched still build for their boards. See `docs/standards/` for full conventions.
+**Gate before opening a PR:** the suites your change can reach pass, plain and sanitized,
+and every hardware image still builds within its size budget:
+
+```sh
+tools/dev/gate.sh nat tests/<suite> ...
+tools/dev/gate.sh san tests/<suite> ...
+tools/dev/gate.sh hw            # if the change can reach an image
+```
+
+CI runs all suites, plain and sanitized, on every PR; merge when it is green. Call the
+script from your checkout or worktree instead of copying it: it shares one build lock and
+one compiler cache between them and leaves the machine usable. See `docs/standards/` for
+full conventions.
 
 ## Coding style
 

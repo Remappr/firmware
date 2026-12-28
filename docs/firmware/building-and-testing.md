@@ -102,6 +102,28 @@ west twister -T remappr-firmware/app --all --build-only
 CI also checks image size against `tools/ci/size_budget.json` and that symbols
 for unconfigured features are absent (`tools/ci/symbol_absence.py`).
 
+## The gate before a push
+
+`tools/dev/gate.sh` runs one stage for the checkout or worktree it lies in and
+exits 0 only if everything passed:
+
+```sh
+tools/dev/gate.sh nat tests/cluster tests/node_bus   # suites the change can reach
+tools/dev/gate.sh san tests/cluster                  # the same under ASan + UBSan
+tools/dev/gate.sh hw                                 # every image, size budget, symbols
+tools/dev/gate.sh hw -- -s app.remappr.keyboard.nrf52840dk   # some images
+```
+
+CI runs all suites, plain and sanitized, on every PR, so locally only the ones
+the change can reach are needed. The hardware images are not built on a PR: run
+`hw` when the change can reach one.
+
+All checkouts of a workspace share one build lock. A call that has to wait says
+what it waits for, so start it in the background. It then uses the CPU threads
+that are free, less two. The compiler cache in `<ws>/.ccache` is shared between
+worktrees. Results are in `<ws>/testBuilds/gate/<checkout>_<stage>`; earlier
+ones are renamed to `.1`, `.2` and so on, never deleted (twister stops at 99).
+
 ## Cluster simulator
 
 `tools/cluster_sim` runs several `sim` preset nodes on `native_sim`, joins
