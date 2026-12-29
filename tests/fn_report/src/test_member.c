@@ -101,6 +101,17 @@ ZTEST(fn_report_member, test_the_same_state_again_wakes_nobody)
 	zassert_equal(other, 1U);
 	k_sleep(K_MSEC(5));
 	zassert_equal(reports(), 2);
+
+	/* After a rejoin the bus has forgotten it: the same state is news. */
+	leave(UP);
+	join_parent(TAKES, REMAPPR_FN_GAMEPAD, MY_ID);
+	k_sched_lock();
+	k_sem_reset(&nb_wake);
+	zassert_ok(submit(&(struct pad){.b = {[0] = 3, [4] = 8U}}));
+	const unsigned int again = k_sem_count_get(&nb_wake);
+
+	k_sched_unlock();
+	zassert_equal(again, 1U);
 }
 
 /* Whether the coordinator has a gamepad is the parent's cap and function bit together. */
