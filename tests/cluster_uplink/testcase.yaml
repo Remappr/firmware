@@ -11,3 +11,9 @@ tests:
   # A keyboard with a trackball.
   remappr.cluster_uplink.composite:
     extra_args: COMPOSITE=1
+  # And with gamepad controls.
+  remappr.cluster_uplink.composite_gamepad:
+    extra_args: COMPOSITE=1 GAMEPAD=1
+  # A joystick, whose buttons may also be keys.
+  remappr.cluster_uplink.joystick:
+    extra_args: JOYSTICK=1

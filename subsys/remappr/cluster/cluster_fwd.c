@@ -31,6 +31,9 @@
 #include <remappr/behavior_table.h> /* REMAPPR_MOUSE_KEY */
 #include <remappr/mouse.h>          /* struct remappr_radio_mouse, buttons */
 #endif
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+#include <remappr/joystick.h> /* REMAPPR_JOY_REPORT_LEN */
+#endif
 
 LOG_MODULE_DECLARE(remappr_cluster, LOG_LEVEL_INF);
 
@@ -257,6 +260,32 @@ void remappr_cluster_fwd_mouse(const struct remappr_radio_mouse *report)
 #define FWD_MOUSE_OWED() false
 #endif /* CONFIG_REMAPPR_CLUSTER_FWD_MOUSE */
 
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+/* §9.2: the whole state of this node's gamepad. The bus sends it, and repeats it
+ * while something is held, but forgets it when the parent goes or stops taking it. So
+ * the bus is handed the newest state again in every pass: it sends only what its
+ * parent does not have. Under a coordinator without a gamepad (only a keyboard types
+ * through one, ruling 6) nothing goes out until that changes. */
+static uint8_t gfwd_want[REMAPPR_JOY_REPORT_LEN] = {[4] = REMAPPR_JOY_HAT_CENTRED};
+static bool gfwd_owed; /* taken, but the join is not through yet */
+
+static void gfwd_sync(void)
+{
+	gfwd_owed = remappr_node_bus_fn_report_taken(REMAPPR_FN_REPORT_GAMEPAD) &&
+		    remappr_node_bus_fn_report(REMAPPR_FN_REPORT_GAMEPAD, gfwd_want,
+					       sizeof(gfwd_want)) == -EAGAIN;
+}
+
+void remappr_cluster_fwd_gamepad(const uint8_t *report)
+{
+	memcpy(gfwd_want, report, sizeof(gfwd_want));
+	gfwd_sync();
+}
+#define FWD_GAMEPAD_OWED() gfwd_owed
+#else
+#define FWD_GAMEPAD_OWED() false
+#endif /* CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD */
+
 #if defined(CONFIG_REMAPPR_CLUSTER_FWD_KBD)
 #define FWD_KBD_OWED() (fwd_dirty || atomic_get(&fwd_reset) != 0)
 #else
@@ -387,6 +416,9 @@ void remappr_cluster_fwd_retry(void)
 		mfwd_sync();
 	}
 #endif
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+	gfwd_sync();
+#endif
 }
 
 bool remappr_cluster_fwd_pending(void)
@@ -396,7 +428,7 @@ bool remappr_cluster_fwd_pending(void)
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	       remappr_cluster_uplink_active() &&
 #endif
-	       (FWD_KBD_OWED() || FWD_MOUSE_OWED());
+	       (FWD_KBD_OWED() || FWD_MOUSE_OWED() || FWD_GAMEPAD_OWED());
 }
 
 void remappr_cluster_fwd_pointer(uint8_t op, uint8_t code, bool pressed)

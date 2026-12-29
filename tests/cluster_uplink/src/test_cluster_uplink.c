@@ -15,6 +15,7 @@
 
 #include <remappr/behavior_table.h>
 #include <remappr/cluster_fwd.h>
+#include <remappr/function.h>
 #include <remappr/hid_report.h>
 #include <remappr/hid_sink.h>
 #include <remappr/host_link.h>
@@ -33,6 +34,7 @@ LOG_MODULE_REGISTER(remappr_cluster, LOG_LEVEL_INF);
 
 static bool joined;
 static uint32_t coord_caps;
+static uint32_t coord_functions;
 static struct remappr_input_event rec[64];
 static size_t recs;
 
@@ -61,6 +63,40 @@ uint32_t remappr_node_bus_upstream_caps(void)
 {
 	return coord_caps;
 }
+
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+/* As the bus documents it: it sends a state once, repeats it by itself, and forgets it
+ * when the parent goes or stops taking reports. */
+static struct {
+	bool has;
+	uint8_t state[REMAPPR_FN_REPORT_GAMEPAD_LEN];
+	uint32_t sent;
+	bool joining; /* an id, but not through the join yet */
+} pad_bus;
+
+bool remappr_node_bus_fn_report_taken(uint8_t fn)
+{
+	zassert_equal(fn, REMAPPR_FN_REPORT_GAMEPAD);
+	return (coord_caps & REMAPPR_NODE_CAP_FN_REPORT) != 0U &&
+	       (coord_functions & REMAPPR_FN_GAMEPAD) != 0U;
+}
+
+int remappr_node_bus_fn_report(uint8_t fn, const uint8_t *data, uint8_t len)
+{
+	zassert_equal(fn, REMAPPR_FN_REPORT_GAMEPAD);
+	zassert_equal(len, sizeof(pad_bus.state));
+	if (!joined || pad_bus.joining) {
+		return -EAGAIN;
+	}
+	zassert_true(remappr_node_bus_fn_report_taken(fn), "sent what nobody takes");
+	if (!pad_bus.has || memcmp(pad_bus.state, data, len) != 0) {
+		memcpy(pad_bus.state, data, len);
+		pad_bus.has = true;
+		pad_bus.sent++;
+	}
+	return 0;
+}
+#endif
 
 bool remappr_cluster_coordinator_major_ok(void)
 {
@@ -96,6 +132,7 @@ static bool last_is(uint8_t kind, uint16_t id, bool pressed)
 	return false;
 }
 
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
 static size_t pointer_records(void)
 {
 	return got(REMAPPR_INPUT_POINTER) + got(REMAPPR_INPUT_MOTION) + got(REMAPPR_INPUT_SCROLL);
@@ -117,6 +154,7 @@ static int32_t moved(void)
 	}
 	return dx;
 }
+#endif
 
 /* ---- the member's own USB cable ------------------------------------------- */
 
@@ -126,6 +164,7 @@ static struct {
 	uint32_t usages;   /* media and system usages, releases left out */
 	uint8_t buttons;
 	int32_t dx;
+	uint8_t pad; /* gamepad buttons 1 to 8 */
 } usb;
 
 static bool usb_ready(void)
@@ -164,6 +203,12 @@ static int usb_mouse(const struct remappr_radio_mouse *r)
 	return 0;
 }
 
+static int usb_gamepad(const uint8_t *report)
+{
+	usb.pad = report[0];
+	return 0;
+}
+
 static const struct remappr_hid_sink usb_sink = {
 	.name = "USB",
 	.priority = 3U,
@@ -174,6 +219,7 @@ static const struct remappr_hid_sink usb_sink = {
 	.consumer = usb_usage,
 	.sysctrl = usb_usage,
 	.mouse = usb_mouse,
+	.gamepad = usb_gamepad,
 };
 
 /* ---- the member ------------------------------------------------------------- */
@@ -201,18 +247,35 @@ static void key(uint8_t usage, bool pressed)
 	(void)remappr_host_link_submit(&s);
 }
 
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
 static void pointer(uint8_t buttons, int16_t dx)
 {
 	const struct remappr_radio_mouse r = {.buttons = buttons, .dx = dx};
 
 	remappr_host_link_mouse(&r);
 }
+#endif
+
+#define ALL_CAPS (REMAPPR_NODE_CAP_MOTION | REMAPPR_NODE_CAP_FN_REPORT)
 
 static void greet(uint32_t caps)
 {
 	coord_caps = caps;
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+	pad_bus.has &= (caps & REMAPPR_NODE_CAP_FN_REPORT) != 0U;
+#endif
 	settle();
 }
+
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+/* What the gamepad holds now, its first eight buttons. */
+static int gamepad(uint8_t buttons)
+{
+	const uint8_t report[REMAPPR_FN_REPORT_GAMEPAD_LEN] = {buttons, [4] = 8U};
+
+	return remappr_host_link_gamepad(report);
+}
+#endif
 
 static void *setup(void)
 {
@@ -221,22 +284,32 @@ static void *setup(void)
 	return NULL;
 }
 
-/* Joined to a coordinator that takes a pointer, nothing held anywhere. */
+/* Joined to a coordinator that takes everything, nothing held anywhere. */
 static void before(void *f)
 {
 	ARG_UNUSED(f);
 	joined = true;
-	greet(REMAPPR_NODE_CAP_MOTION);
+	coord_functions = REMAPPR_FN_GAMEPAD;
+	greet(ALL_CAPS);
 	key(KEY_A, false);
 	remappr_host_link_consumer(0U);
 	remappr_host_link_sysctrl(0U);
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
 	pointer(0U, 0);
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+	pad_bus.joining = false;
+	zassert_ok(gamepad(0U));
+	settle();
+	pad_bus.sent = 0U;
+#endif
 	settle();
 	zassert_true(remappr_cluster_uplink_active());
 	memset(&usb, 0, sizeof(usb));
 	recs = 0U;
 }
 
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
 ZTEST(cluster_uplink, test_a_coordinator_with_a_pointer_takes_everything)
 {
 	key(KEY_A, true);
@@ -396,5 +469,132 @@ ZTEST(cluster_uplink, test_a_mouse_stays_alone_without_the_capability)
 	zassert_equal(moved(), 7);
 }
 #endif
+#endif /* CONFIG_REMAPPR_CLUSTER_FWD_MOUSE */
+
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+ZTEST(cluster_uplink, test_a_coordinator_with_a_gamepad_takes_it)
+{
+	zassert_ok(gamepad(1U));
+	zassert_equal(pad_bus.state[0], 1U);
+	settle();
+	zassert_equal(pad_bus.sent, 1U, "the bus repeats it, not the member");
+	zassert_ok(gamepad(0U));
+	zassert_equal(pad_bus.state[0], 0U);
+	zassert_equal(pad_bus.sent, 2U);
+	zassert_equal(usb.pad, 0U, "its own cable has it too");
+	key(KEY_A, true);
+	zassert_true(last_is(REMAPPR_INPUT_KEY, KEY_A, true));
+	key(KEY_A, false);
+}
+
+/* The parent went and came back before the uplink noticed: the bus forgot the state, and
+ * nobody touches the gamepad. */
+ZTEST(cluster_uplink, test_a_held_state_is_there_again_after_a_rejoin)
+{
+	zassert_ok(gamepad(1U));
+	pad_bus.has = false;
+	pad_bus.joining = true;
+	pass();
+	zassert_true(remappr_cluster_fwd_pending(), "the loop rests with the state still owed");
+	zassert_false(pad_bus.has);
+	pad_bus.joining = false;
+	settle();
+	zassert_true(pad_bus.has, "the coordinator never hears of the held button");
+	zassert_equal(pad_bus.state[0], 1U);
+	zassert_equal(pad_bus.sent, 2U);
+}
+
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_COMPOSITE)
+static void nothing_until_it_has_one(uint32_t caps, uint32_t functions)
+{
+	coord_functions = functions;
+	greet(caps);
+	zassert_true(remappr_cluster_uplink_active(), "the whole node is alone");
+	recs = 0U;
+	pad_bus.sent = 0U;
+
+	zassert_ok(gamepad(1U), "refused, it would be asked for again and again");
+	zassert_ok(gamepad(3U));
+	settle();
+	zassert_equal(pad_bus.sent, 0U, "sent what the coordinator cannot show");
+	zassert_equal(usb.pad, 0U, "its own cable has the gamepad while the keys go upstream");
+	key(KEY_A, true);
+	zassert_true(last_is(REMAPPR_INPUT_KEY, KEY_A, true));
+	key(KEY_A, false);
+	zassert_equal(usb.pressed, 0U);
+
+	/* Now it has one: the newest state goes out, with nothing touched. */
+	coord_functions = REMAPPR_FN_GAMEPAD;
+	greet(ALL_CAPS);
+	zassert_equal(pad_bus.sent, 1U, "the held state waits for the next move");
+	zassert_equal(pad_bus.state[0], 3U);
+}
+
+ZTEST(cluster_uplink, test_a_gamepad_waits_for_a_coordinator_that_takes_reports)
+{
+	nothing_until_it_has_one(REMAPPR_NODE_CAP_MOTION, REMAPPR_FN_GAMEPAD);
+}
+
+/* It takes function reports, but has no gamepad to show them on. */
+ZTEST(cluster_uplink, test_a_gamepad_waits_for_a_coordinator_that_has_one)
+{
+	nothing_until_it_has_one(ALL_CAPS, REMAPPR_FN_KBD | REMAPPR_FN_POINTER);
+}
+
+/* Each part has its own gate. */
+ZTEST(cluster_uplink, test_a_gamepad_goes_through_without_the_pointer)
+{
+	greet(REMAPPR_NODE_CAP_FN_REPORT);
+	recs = 0U;
+	pointer(BIT(0), 9);
+	zassert_ok(gamepad(1U));
+	settle();
+	zassert_equal(pointer_records(), 0U);
+	zassert_equal(pad_bus.state[0], 1U);
+}
+#else
+static void alone_without_one(uint32_t caps, uint32_t functions)
+{
+	zassert_ok(gamepad(1U));
+	coord_functions = functions;
+	greet(caps);
+	zassert_false(remappr_cluster_uplink_active());
+	recs = 0U;
+	pad_bus.sent = 0U;
+
+	zassert_ok(gamepad(3U));
+	key(KEY_A, true); /* a button bound to a key */
+	settle();
+	zassert_equal(usb.pad, 3U);
+	zassert_equal(usb.pressed, 1U);
+	zassert_equal(got(REMAPPR_INPUT_KEY) + pad_bus.sent, 0U, "sent to the coordinator");
+
+	/* It has one now: the member leaves its own cable with nothing held there. */
+	coord_functions = REMAPPR_FN_GAMEPAD;
+	greet(ALL_CAPS);
+	zassert_true(remappr_cluster_uplink_active());
+	zassert_ok(gamepad(3U));
+	zassert_equal(usb.pad, 0U);
+	zassert_equal(pad_bus.state[0], 3U);
+}
+
+ZTEST(cluster_uplink, test_a_joystick_is_alone_if_reports_are_not_taken)
+{
+	alone_without_one(REMAPPR_NODE_CAP_MOTION, REMAPPR_FN_GAMEPAD);
+}
+
+ZTEST(cluster_uplink, test_a_joystick_is_alone_if_the_coordinator_has_no_gamepad)
+{
+	alone_without_one(ALL_CAPS, REMAPPR_FN_KBD | REMAPPR_FN_POINTER);
+}
+
+/* A joystick has no use for the pointer's bit. */
+ZTEST(cluster_uplink, test_a_joystick_needs_no_pointer)
+{
+	greet(REMAPPR_NODE_CAP_FN_REPORT);
+	zassert_true(remappr_cluster_uplink_active());
+}
+#endif
+#endif /* CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD */
 
 ZTEST_SUITE(cluster_uplink, NULL, setup, before, NULL, NULL);
