@@ -1683,6 +1683,7 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 	inject_hello(0);
 #endif
 	k_sleep(K_MSEC(40));
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain: the greeting started a sync, NODE_INFO a new one */
 	inject_control(REMAPPR_PKT_NODE_INFO, 0, assign, sizeof(assign));
 	k_sleep(K_MSEC(40));
 	zassert_true(tx_get_control(REMAPPR_PKT_TIME_SYNC, reqbuf, &reqlen),
@@ -2869,6 +2870,7 @@ static void pw_child_ready(uint16_t my_id)
 	nb_hello_caps = REMAPPR_NODE_CAP_ROLE_STATUS | REMAPPR_NODE_CAP_POWER_LEVEL;
 	inject_hello(0);
 	k_sleep(K_MSEC(60));
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain: a joined child asks for the time at once */
 	uint8_t assign[4] = {(uint8_t)my_id, (uint8_t)(my_id >> 8), 1, 0};
 
 	inject_control(REMAPPR_PKT_NODE_INFO, 0, assign, sizeof(assign));
