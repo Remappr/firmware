@@ -12,8 +12,8 @@
  * part's deadzones, curve and invert; the config says which report axis it
  * drives. A radial stick's two inputs are shaped together.
  * Whenever the queue drains, the 17-byte report goes out if it changed: over
- * USB, or with the host-link arbiter over the one active link — USB, else the
- * 2.4 GHz dongle (input-layout plan §7).
+ * USB, or with the host-link arbiter over the one active link — the coordinator
+ * of its cluster, else USB, else the 2.4 GHz dongle (input-layout plan §7).
  *
  * Between events the loop serves the control plane (the device runtime: USB
  * control interface, and frames the dongle relays), so a COMMIT, a live JOYSTICK verb or a
@@ -49,6 +49,12 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #endif
 #if defined(CONFIG_REMAPPR_CLUSTER_GAMEPAD)
 #include <remappr/cluster_coord.h>
+#elif defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+#include <remappr/cluster_fwd.h> /* a cluster member: the coordinator's uplink */
+#define MEMBER 1
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+#include <remappr/node_bus.h>
 #endif
 #if defined(CONFIG_REMAPPR_POWER)
 #include <remappr/power_svc.h>
@@ -296,6 +302,17 @@ static void flush(void)
 	struct remappr_joy_report r;
 	uint8_t buf[REMAPPR_JOY_REPORT_LEN];
 
+#if defined(MEMBER)
+	/* The coordinator came or went: what is held goes to the other host too. By
+	 * state, not at NODE_UPLINK_SWITCHED: a media key may have switched it first. */
+	static bool sent_up;
+
+	if (remappr_cluster_uplink_active() != sent_up) {
+		sent_up = !sent_up;
+		memset(last_sent, 0xFF, sizeof(last_sent)); /* no report looks like this */
+		dirty = true;
+	}
+#endif
 	if (!dirty) {
 		return;
 	}
@@ -349,12 +366,15 @@ static bool awake(void)
 }
 
 /* While something is pending (a report the host has not taken, while awake; a
- * calibration capture), the next busy tick. Asleep with nothing captured it waits
+ * calibration capture; the uplink to a coordinator), the next busy tick. Asleep with nothing captured it waits
  * for an event only. */
 static uint32_t joystick_wait_us(uint32_t wait)
 {
-	const bool busy = (dirty && awake()) || remappr_axes_calibrating();
+	bool busy = (dirty && awake()) || remappr_axes_calibrating();
 
+#if defined(MEMBER)
+	busy |= remappr_cluster_fwd_pending() || remappr_cluster_uplink_settling();
+#endif
 	return busy ? MIN(wait, CONFIG_REMAPPR_JOYSTICK_BUSY_TICK_MS * 1000U) : wait;
 }
 
@@ -397,7 +417,13 @@ static int boot_transports(const struct remappr_role_output *role)
 {
 	ARG_UNUSED(role);
 
-	node_links_start(NULL); /* no cluster member: its report has no cluster form */
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+	/* A cluster member (§9.2): it joins its parent over the upstream port, and
+	 * reports through it only while the coordinator has a gamepad. */
+	node_links_start(remappr_node_bus_init);
+#else
+	node_links_start(NULL);
+#endif
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	static struct remappr_rgb colors[NODE_LIGHTING_LAYERS * JOYSTICK_POSITIONS_MAX];
 
