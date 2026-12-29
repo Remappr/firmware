@@ -292,6 +292,17 @@ tests:
       - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/joystick/nrf52840dk.overlay;../../tests/rigs/inputs/nrf52840dk.overlay"
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
+  # The joystick as a cluster member, its upstream node-bus port on uart1; it reports
+  # through a coordinator that has a gamepad (cap 21, FN_REPORT).
+  app.remappr.joystick.nrf52840dk.node_bus:
+    build_only: true
+    extra_args:
+      - FILE_SUFFIX=joystick
+      - remappr_EXTRA_CONF_FILE=node_bus_member.conf
+      - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/joystick/nrf52840dk.overlay;../../tests/rigs/node_bus/nrf52840dk_member.overlay"
+      - REMAPPR_FLASHMAP=nrf52840dk
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
   app.remappr.joystick.nrf52840dk.release:
     build_only: true
     extra_args:

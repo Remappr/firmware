@@ -38,8 +38,8 @@ functions, and is kept:
 - The keyboard polls its sliders last, after the control plane.
 - A mouse sends at the sync of an input report, paced to its report rate. A
   joystick sends once a pass, when the queue is empty.
-- A keyboard re-sends its held keys as soon as the cluster uplink comes or goes; a
-  mouse with its next report.
+- A keyboard re-sends its held keys as soon as the cluster uplink comes or goes, and a
+  joystick or a keyboard's gamepad its whole state; a mouse with its next report.
 
 ### A keyboard with a trackball
 
@@ -89,8 +89,10 @@ and:
   action (`TBL_ACTION_BINDING`), so a keyboard with no gamepad hardware can be one too.
 - **Config.** `TBL_JOYSTICK` next to the keymap, version 2 only: a version 1 table, which
   still carried the shaping, is refused. The JOYSTICK verbs work as on a joystick.
-- **Links.** The gamepad report goes over USB and the 2.4 GHz dongle; it has no BLE or
-  cluster form yet.
+- **Links.** The gamepad report goes over USB, the 2.4 GHz dongle and the wire to a cluster
+  coordinator that has a gamepad interface; under one without, the gamepad does nothing
+  while the keys go through. It has no BLE form yet, and no form on a radio link between
+  two halves.
 - **Endpoints.** The full set needs seven USB IN endpoints: an nRF52840 has exactly
   seven, an STM32U575 five.
 

@@ -50,6 +50,22 @@ A keymap may bind every `gpio-qdec` and `remappr,slider` in the devicetree, per
 layer (rules: [`../engine/README.md`](../engine/README.md)). An encoder without a
 binding does nothing; a slider without one does its devicetree `function`.
 
+## In a cluster
+
+With `node_bus_member.conf` and an upstream port in the devicetree the joystick is a
+member of a wired cluster: its gamepad becomes part of the coordinator's
+([universal device model](../../../../../docs/plans/universal-device-model.md) §9.2).
+That takes a coordinator with the gamepad interface (`remappr/gamepad-hid.dtsi`). Under
+any other, or with the wire off, the joystick is alone on its own USB or dongle link.
+What is held when the link changes goes to the new host too. On the nRF52840 DK the port
+is uart1 (`tests/rigs/node_bus/nrf52840dk_member.overlay`: D0 RX, D1 TX):
+
+```sh
+west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=joystick \
+	-DREMAPPR_FLASHMAP=nrf52840dk -Dremappr_EXTRA_CONF_FILE=node_bus_member.conf \
+	"-Dremappr_EXTRA_DTC_OVERLAY_FILE=../../tests/rigs/joystick/nrf52840dk.overlay;../../tests/rigs/node_bus/nrf52840dk_member.overlay"
+```
+
 ## Lights and haptics
 
 With `CONFIG_REMAPPR_RGB_LED` and an LED device the joystick shows the lights of its
@@ -110,7 +126,7 @@ python3 remappr-firmware/tools/control_cli/control_cli.py --pid 0x0004 joy-state
 ## Status
 
 Builds for `native_sim` (boot log only) and the nRF52840 DK, over USB or,
-with the `remappr-radio-local` snippet, through the 2.4 GHz dongle; the model, the table and
+with the `remappr-radio-local` snippet, through the 2.4 GHz dongle, and as a cluster member; the model, the table and
 the verbs are covered by the `joystick`, `config_blob` and `control` suites.
 Not yet run on hardware: no stick has been wired. TBL_RADIO is not applied
 yet (audit #29).

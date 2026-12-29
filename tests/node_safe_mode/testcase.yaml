@@ -53,3 +53,10 @@ tests:
     extra_dtc_overlay_files: [app.overlay, joystick.overlay, media.overlay]
     extra_configs:
       - CONFIG_REMAPPR_NODE_JOYSTICK=y
+  # A joystick as a member of a cluster: on its coordinator's gamepad, or alone.
+  remappr.node_safe_mode.member.joystick:
+    tags: cluster
+    extra_conf_files: [member.conf]
+    extra_dtc_overlay_files: [app.overlay, joystick.overlay, member.overlay]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_JOYSTICK=y

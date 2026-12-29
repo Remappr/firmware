@@ -53,6 +53,18 @@ elseif(CONFIG_TEST_NODE_MEDIA)
 		CONFIG_REMAPPR_HID_LOG_LEVEL=2 CONFIG_REMAPPR_HOST_LINK=1
 		CONFIG_REMAPPR_HOST_LINK_REPLAY_MS=20 CONFIG_REMAPPR_HOST_LINK_LOG_LEVEL=2)
 	target_include_directories(app PRIVATE ${LINK_DIR}/include)
+elseif(CONFIG_TEST_NODE_MEMBER)
+	# The real node bus, uplink and host-link arbiter. The test plays the coordinator.
+	set(LINK_DIR ${FW_DIR}/subsys/remappr/host_link)
+	target_sources(app PRIVATE src/test_node_member.c src/parent.c
+		${FW_DIR}/subsys/remappr/cluster/cluster_uplink.c
+		${LINK_DIR}/host_link.c ${LINK_DIR}/host_link_sinks.c)
+	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_HOST_LINK=1
+		CONFIG_REMAPPR_HOST_LINK_REPLAY_MS=20 CONFIG_REMAPPR_HOST_LINK_LOG_LEVEL=2)
+	target_include_directories(app PRIVATE ${LINK_DIR}/include)
+	# As the USB interface turns them on; the cluster service and the bus read them.
+	zephyr_compile_definitions(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD=1
+		CONFIG_REMAPPR_CLUSTER_UPLINK=1)
 else()
 	target_sources(app PRIVATE src/test_node_safe_mode.c)
 endif()

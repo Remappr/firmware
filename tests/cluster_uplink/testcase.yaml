@@ -11,3 +11,11 @@ tests:
   # A keyboard with a trackball.
   remappr.cluster_uplink.composite:
     extra_args: COMPOSITE=1
+  # And with gamepad controls, on an arbiter that gives up links that stall.
+  remappr.cluster_uplink.composite_gamepad:
+    extra_args: COMPOSITE=1 GAMEPAD=1
+    extra_configs:
+      - CONFIG_REMAPPR_HOST_LINK_HEALTH=y
+  # A joystick, whose buttons may also be keys.
+  remappr.cluster_uplink.joystick:
+    extra_args: JOYSTICK=1

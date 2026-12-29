@@ -15,9 +15,11 @@
  * A keyboard's uplink takes the keyboard, consumer and system-control reports
  * (CONFIG_REMAPPR_CLUSTER_FWD_KBD); a mouse member's takes the pointer report
  * (CONFIG_REMAPPR_CLUSTER_FWD_MOUSE, D5) and is ready only under a parent that
- * advertises cap 13 (MOTION), so under any other the mouse types alone. A keyboard
- * with a pointer (CONFIG_REMAPPR_CLUSTER_FWD_COMPOSITE) types through any parent; the
- * forwarder holds its pointer back from one without the cap.
+ * advertises cap 13 (MOTION), so under any other the mouse types alone. A joystick's
+ * takes the gamepad report (CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD, §9.2), likewise only
+ * under a coordinator that has a gamepad. A keyboard with a pointer or a gamepad
+ * (CONFIG_REMAPPR_CLUSTER_FWD_COMPOSITE) types through any parent; the forwarder holds
+ * back what that one does not take.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
@@ -37,8 +39,8 @@
 #if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
 #include <remappr/radio.h>
 #endif
-#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
-#include <remappr/node_proto.h> /* REMAPPR_NODE_CAP_MOTION */
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE) || defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+#include <remappr/node_proto.h> /* REMAPPR_NODE_CAP_MOTION, REMAPPR_FN_REPORT_GAMEPAD */
 #endif
 
 LOG_MODULE_DECLARE(remappr_cluster, LOG_LEVEL_INF);
@@ -112,6 +114,10 @@ static bool uplink_ready(void)
 			 * otherwise a mouse runs alone on its own host link. */
 			&& (remappr_node_bus_upstream_caps() & REMAPPR_NODE_CAP_MOTION) != 0U
 #endif
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD) && !defined(CONFIG_REMAPPR_CLUSTER_FWD_COMPOSITE)
+			/* A joystick likewise: a coordinator with a gamepad, or alone. */
+			&& remappr_node_bus_fn_report_taken(REMAPPR_FN_REPORT_GAMEPAD)
+#endif
 			;
 	const bool out = remappr_cluster_hyst_step(&hyst, in, k_uptime_get(),
 						   CONFIG_REMAPPR_CLUSTER_FALLBACK_MS);
@@ -166,6 +172,16 @@ static int uplink_mouse(const struct remappr_radio_mouse *report)
 }
 #endif
 
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+/* Taken also while the coordinator has no gamepad: refused, it would be asked for
+ * again and again. The forwarder keeps it for when that changes. */
+static int uplink_gamepad(const uint8_t *report)
+{
+	remappr_cluster_fwd_gamepad(report);
+	return 0;
+}
+#endif
+
 #if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER) && defined(CONFIG_REMAPPR_CLUSTER_FWD_KBD)
 /* §8.4: on an ESB peer the reports go up the device link as native radio input,
  * full state with a capture age, not as node-bus edges; the coordinator diffs
@@ -214,6 +230,9 @@ static const struct remappr_hid_sink uplink_sink = {
 #endif
 #if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
 	.mouse = uplink_mouse,
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+	.gamepad = uplink_gamepad,
 #endif
 #endif /* CONFIG_REMAPPR_CLUSTER_ESB_PEER */
 	.isolated = true,

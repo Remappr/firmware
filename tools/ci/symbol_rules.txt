@@ -31,6 +31,7 @@ CONFIG_REMAPPR_CLUSTER_RELAY       ^remappr_cluster_relay_(op|poll)$
 CONFIG_REMAPPR_CLUSTER_FWD         ^remappr_cluster_fwd_(retry|reset)$
 CONFIG_REMAPPR_CLUSTER_FWD_KBD     ^remappr_cluster_fwd_kbd$
 CONFIG_REMAPPR_CLUSTER_FWD_MOUSE   ^remappr_cluster_fwd_mouse$
+CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD ^remappr_cluster_fwd_gamepad$
 CONFIG_REMAPPR_CLUSTER_COORD       ^remappr_coord_(start|kbd)$
 CONFIG_REMAPPR_CLUSTER_MOTION      ^remappr_coord_(run|tick|held|motion)$
 CONFIG_REMAPPR_CLUSTER_GAMEPAD     ^remappr_coord_gamepad

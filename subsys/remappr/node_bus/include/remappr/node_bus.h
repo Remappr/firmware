@@ -259,12 +259,19 @@ int remappr_node_bus_submit_input_aged(const struct remappr_input_event *ev, uin
  * not left yet is replaced. It leaves behind every queued frame, a change of axes
  * alone no sooner than 2 ms after the last report, and is repeated every 250 ms
  * while anything is held. Forgotten when the parent goes or stops taking reports:
- * submit again after that. Whether the coordinator has a gamepad interface is for
- * the caller to check. Thread-safe.
+ * submit again after that; the same state again costs nothing. Whether the
+ * coordinator has a gamepad interface is for the caller to check
+ * (remappr_node_bus_fn_report_taken()). Thread-safe.
  * @return 0, -EINVAL, -ENODEV (this node is the coordinator, or has no upstream
  * port), -EAGAIN (not joined) or -ENOTSUP (the parent does not take reports).
  */
 int remappr_node_bus_fn_report(uint8_t fn, const uint8_t *data, uint8_t len);
+
+/** Whether this node's parent says that function reports reach a coordinator that
+ *  takes them and has function @p fn itself (cap 21 and its HELLO function bit; a
+ *  relay repeats its own parent's answer). False without a parent. The run loop is
+ *  woken when the parent greets again, for its answer may be another one. */
+bool remappr_node_bus_fn_report_taken(uint8_t fn);
 
 /** A member's function report, on the coordinator. @p src is a short-id granted
  *  through the port it came in on; @p r is valid for the call. node_bus thread.

@@ -60,13 +60,20 @@ struct remappr_radio_mouse;
 void remappr_cluster_fwd_mouse(const struct remappr_radio_mouse *report);
 #endif
 
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
+/** Forward the whole state of this node's gamepad (§9.2), REMAPPR_JOY_REPORT_LEN
+ *  bytes. The newest one is kept: remappr_cluster_fwd_retry() hands it over again
+ *  after a rejoin, or once the coordinator has a gamepad to show it on. */
+void remappr_cluster_fwd_gamepad(const uint8_t *report);
+#endif
+
 /** Submit one forward edge captured @p age_us ago (0 = now). The sequence
  *  number advances only for an accepted edge. @return true when accepted. */
 bool remappr_cluster_fwd_submit(uint8_t kind, uint16_t input_id, bool pressed,
 				uint32_t age_us);
 
 /** Re-send every edge the bus refused, and (a mouse member) the next MOTION /
- *  SCROLL record of what is still summed. A coordinator, or a follower alone
+ *  SCROLL record of what is still summed, and a gamepad's state. A coordinator, or a follower alone
  *  (§5.4), sends nothing. Cheap when nothing is pending. */
 void remappr_cluster_fwd_retry(void);
 

@@ -1,0 +1,28 @@
+   boot  gamepad buttons 0 hat 8 axes 0 0 0
+      0  > another node leads, with a gamepad
+    263  keys mods 00
+    263  mouse 0 0 wheel 0 0, up to 10 ms
+    263  gamepad buttons 0 hat 8 axes 0 0 0
+    264  coordinator: gamepad buttons 0 hat 8 axes 0 0 0
+   1000  > key 26 down
+   1000  > stick at 100 % 50 %
+   1001  coordinator: gamepad buttons 1 hat 8 axes 0 0 0
+   1010  coordinator: gamepad buttons 1 hat 8 axes 32767 0 0
+   1300  > it is gone
+   1640  keys mods 00
+   1640  gamepad buttons 1 hat 8 axes 32767 0 0
+   4300  > key 26 up
+   4300  > key 27 down
+   4300  > stick at 0 % 50 %
+   4300  gamepad buttons 2 hat 8 axes 32767 0 0
+   4310  gamepad buttons 2 hat 8 axes -32767 0 0
+   4600  > another node leads, with a gamepad
+   4863  keys mods 00
+   4863  mouse 0 0 wheel 0 0, up to 10 ms
+   4863  gamepad buttons 0 hat 8 axes 0 0 0
+   4864  coordinator: gamepad buttons 2 hat 8 axes -32767 0 0
+   5600  > key 27 up
+   5600  > stick at 50 % 50 %
+   5601  coordinator: gamepad buttons 0 hat 8 axes -32767 0 0
+   5610  coordinator: gamepad buttons 0 hat 8 axes 0 0 0
+   6900  end

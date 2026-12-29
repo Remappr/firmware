@@ -75,22 +75,36 @@ config REMAPPR_CLUSTER_FWD_MOUSE
 	  only to a parent that advertises cap 13 (MOTION). Set by the mouse
 	  image.
 
+config REMAPPR_CLUSTER_FWD_GAMEPAD
+	bool
+	depends on REMAPPR_HID_GAMEPAD && !REMAPPR_CLUSTER_PEER
+	default y if REMAPPR_NODE_JOYSTICK
+	select REMAPPR_NODE_BUS_FN_REPORT
+	help
+	  docs/plans/universal-device-model.md §9.2: the forwarder takes the gamepad
+	  report (the uplink sink's gamepad op) and sends it as function reports,
+	  only to a parent that advertises cap 21 (FN_REPORT) and the gamepad
+	  function. On for a node with gamepad controls of its own. Wired
+	  clusters only: a peer link does not carry the packet yet, so a
+	  joystick stays alone there.
+
 config REMAPPR_CLUSTER_FWD_COMPOSITE
 	bool
-	default y if REMAPPR_NODE_KEYBOARD && REMAPPR_CLUSTER_FWD_MOUSE
+	default y if REMAPPR_NODE_KEYBOARD && (REMAPPR_CLUSTER_FWD_MOUSE || REMAPPR_CLUSTER_FWD_GAMEPAD)
 	help
 	  docs/plans/universal-device-model.md §9.3, ruling 6: this member has more
-	  than one function (a keyboard with a pointer). It sends its coordinator
-	  what that can take, its keys always, and the rest does nothing. A mouse
-	  under a coordinator without cap 13 (MOTION) runs alone instead.
+	  than one function (a keyboard with a pointer or a gamepad). It sends its
+	  coordinator what that can take, its keys always, and the rest does
+	  nothing. A mouse under a coordinator without cap 13 (MOTION), or a
+	  joystick under one without a gamepad, runs alone instead.
 
 config REMAPPR_CLUSTER_FWD
 	bool
-	default y if REMAPPR_CLUSTER_FWD_KBD || REMAPPR_CLUSTER_FWD_MOUSE
+	default y if REMAPPR_CLUSTER_FWD_KBD || REMAPPR_CLUSTER_FWD_MOUSE || REMAPPR_CLUSTER_FWD_GAMEPAD
 	help
 	  docs/plans/universal-device-model.md §9.1: a follower forwards its
 	  function reports (keyboard, consumer, system control, pointer edges,
-	  pointer motion) upstream to its coordinator (cluster_fwd.c).
+	  pointer motion, gamepad) upstream to its coordinator (cluster_fwd.c).
 
 config REMAPPR_CLUSTER_COORD
 	bool

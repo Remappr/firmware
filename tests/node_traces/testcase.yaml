@@ -41,6 +41,17 @@ tests:
       - CONFIG_REMAPPR_NODE_JOYSTICK=y
       - CONFIG_REMAPPR_JOYSTICK=y
       - CONFIG_REMAPPR_NODE_BUS_FN_REPORT=y
+  # That keyboard when another node leads: a member with more than one function
+  # (test_member_gamepad.c).
+  remappr.node_traces.member_gamepad:
+    tags: joystick composite cluster
+    extra_dtc_overlay_files: [app.overlay, composite.overlay, gamepad.overlay, cluster.overlay, parent.overlay]
+    extra_conf_files: [prj.conf, cluster.conf]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_MOUSE=y
+      - CONFIG_REMAPPR_NODE_JOYSTICK=y
+      - CONFIG_REMAPPR_JOYSTICK=y
+      - CONFIG_REMAPPR_NODE_BUS_FN_REPORT=y
   # A coordinator with the gamepad interface but no gamepad controls: it shows its
   # members' (test_members_gamepad.c).
   remappr.node_traces.members_gamepad:
