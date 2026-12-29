@@ -1997,8 +1997,37 @@ CONTROL packet instead of input records (ruling 5's gap; AXIS stays unused).
   the packet drops it.
 - **Build**: `CONFIG_REMAPPR_NODE_BUS_FN_REPORT`
   (`subsys/remappr/node_bus/node_bus_fn_report.c`), wired links only and off in
-  every device image until the coordinator and the member use it. Tests:
+  every image but a coordinator with a gamepad interface; no member sends yet. Tests:
   `tests/fn_report` on a modelled wire, and two `cluster_sim` scenarios.
+
+**The coordinator's gamepad** (`subsys/remappr/cluster/cluster_gamepad.c`, hidden
+`CONFIG_REMAPPR_CLUSTER_GAMEPAD`, 2026-12-28). A keyboard on the node bus with the
+gamepad USB interface shows its host one gamepad, made of its own and those of up to
+four members (a fifth is ignored, with one warning). It needs no gamepad controls of
+its own.
+
+- **Buttons and hat** are held by whoever holds them; opposite directions cancel.
+- **An axis** belongs to the gamepad that moved it last (by more than 1/32 of its half
+  travel, so jitter never takes it) and follows that one exactly. An owner keeps it
+  until it has been still for 250 ms, so two sticks moved at once do not flicker. A
+  stick that is let go takes nothing, nor does its swing through the centre (up to a
+  quarter of the half travel on the other side; further is a move at once). One on such
+  a way takes the axis only if it is still off centre 250 ms later (so a throttle pulled back on a second
+  gamepad moves the host's axis 250 ms late the first time, then at once). An owner at exactly 0 for 250 ms gives
+  the axis to another that is off centre (ruling 2026-12-28).
+- **Leaving**: a member that departs, or a role change, lets go of what it held; its
+  axes go at once to the one furthest off centre, else 0. A member that is not at rest
+  and does not repeat it is let go too, after the bus's own departure time (the longer
+  BUSY grace where the build has it) plus 500 ms: 1.5 s or 3 s.
+- **The host** gets a report only when the merged state differs from what it last
+  took. A refused one is tried again after 10 ms, then ever more slowly up to 1 s, with
+  the newest state. When the active link changes, or a host goes and comes back, it
+  gets the current state again.
+- **Threads**: the node-bus thread stores, the run loop merges and sends, after the
+  node's own inputs.
+- **Images**: `nucleo_u5a5.bench14.gamepad_main`. Tests: `tests/cluster_gamepad`, and
+  `tests/node_traces` (`cluster_gamepad`, and `members_gamepad` for a coordinator
+  without gamepad controls) over the real bus.
 
 Resolved keyboard usages (tap B) ride the record's 16-bit `input_id`, so the
 international and LANG usages 0x78..0xA7 already fit. The coordinator sends them

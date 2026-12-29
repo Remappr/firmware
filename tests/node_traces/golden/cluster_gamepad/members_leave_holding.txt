@@ -1,0 +1,16 @@
+   boot  gamepad buttons 0 hat 8 axes 0 0 0
+      0  > member 0 gamepad buttons 3 hat 0 axes 20000 -300
+      0  gamepad buttons 3 hat 0 axes 20000 -300 0
+    300  > member 1 gamepad buttons 1 hat 8 axes 0 9000
+    300  gamepad buttons 3 hat 0 axes 20000 9000 0
+    600  > member 0 is unplugged
+    600  gamepad buttons 1 hat 8 axes 0 9000 0
+    900  # and comes back with it still held
+    900  > member 0 is plugged in
+    990  gamepad buttons 3 hat 0 axes 20000 9000 0
+   2000  > member 0 gamepad buttons 3 hat 0 axes 20000 -300
+   2300  > member 1 falls silent
+   2550  gamepad buttons 3 hat 0 axes 20000 -300 0
+   2900  > member 0 falls silent
+   3100  gamepad buttons 0 hat 8 axes 0 0 0
+   4500  end

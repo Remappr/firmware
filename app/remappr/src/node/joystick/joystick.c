@@ -47,6 +47,9 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/host_link.h> /* single-active-transport arbiter */
 #endif
+#if defined(CONFIG_REMAPPR_CLUSTER_GAMEPAD)
+#include <remappr/cluster_coord.h>
+#endif
 #if defined(CONFIG_REMAPPR_POWER)
 #include <remappr/power_svc.h>
 #endif
@@ -273,10 +276,14 @@ static bool encoder_unbound(uint8_t index, int32_t dir)
 /* ---- the report ------------------------------------------------------------- */
 
 /* With the arbiter, the report rides the one active link (USB, else the
- * dongle); without it, USB only. Non-zero = not taken, try again. */
+ * dongle); without it, USB only. Non-zero = not taken, try again. A cluster's
+ * coordinator merges it with its members' and sends it itself. */
 static int submit(const uint8_t *buf)
 {
-#if defined(CONFIG_REMAPPR_HOST_LINK)
+#if defined(CONFIG_REMAPPR_CLUSTER_GAMEPAD)
+	remappr_coord_gamepad(buf);
+	return 0;
+#elif defined(CONFIG_REMAPPR_HOST_LINK)
 	return remappr_host_link_gamepad(buf);
 #else
 	return remappr_hid_gamepad_submit(buf);

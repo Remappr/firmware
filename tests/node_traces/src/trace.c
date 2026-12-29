@@ -259,6 +259,7 @@ int remappr_hid_gamepad_submit(const uint8_t r[REMAPPR_JOY_REPORT_LEN])
 	return 0;
 }
 
+#if defined(CONFIG_REMAPPR_NODE_JOYSTICK)
 void stick(uint8_t x, uint8_t y)
 {
 	const struct device *const adc = DEVICE_DT_GET(DT_NODELABEL(adc_stick));
@@ -278,6 +279,7 @@ static int stick_rest(void)
 }
 
 SYS_INIT(stick_rest, POST_KERNEL, 99);
+#endif
 #endif
 
 /* ---- the USB control interface (requests and replies: node_run.c) ---------- */

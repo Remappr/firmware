@@ -121,6 +121,18 @@ config REMAPPR_CLUSTER_MOTION
 	  mouse interface and merges remote input: the keyboard coordinator.
 	  Without it the bit stays clear and a mouse member runs alone.
 
+config REMAPPR_CLUSTER_GAMEPAD
+	bool
+	default y if REMAPPR_CLUSTER_COORD && REMAPPR_HID_GAMEPAD && REMAPPR_HOST_LINK && !REMAPPR_CLUSTER_PEER
+	select REMAPPR_NODE_BUS_FN_REPORT
+	help
+	  docs/plans/universal-device-model.md §9.2: this coordinator takes its
+	  members' gamepad reports, merges them with its own gamepad and
+	  advertises cap 21 (FN_REPORT). On for a keyboard on the node bus with
+	  the gamepad USB interface (remappr/gamepad-hid.dtsi), with or without
+	  gamepad controls of its own. Wired clusters only: a peer link does not
+	  carry the packet yet.
+
 config REMAPPR_CLUSTER_UPLINK
 	bool "Cluster uplink: a follower types through its coordinator"
 	depends on REMAPPR_CLUSTER_FWD && REMAPPR_HOST_LINK

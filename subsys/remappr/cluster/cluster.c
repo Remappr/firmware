@@ -43,6 +43,7 @@
 #endif
 
 #include "cluster_relay.h"
+#include "cluster_gamepad.h"
 #if IS_ENABLED(CONFIG_REMAPPR_IDENTITY)
 #include <remappr/identity.h>
 #include <remappr/role.h>
@@ -559,6 +560,9 @@ void remappr_cluster_on_member_left(uint16_t short_id)
 			}
 		}
 	}
+#if defined(CONFIG_REMAPPR_CLUSTER_GAMEPAD)
+	remappr_coord_gamepad_left(short_id);
+#endif
 	if (left) {
 		event_push(REMAPPR_CLUSTER_EVENT_MEMBER_LEFT, short_id, gone.uid, sizeof(gone.uid));
 	}

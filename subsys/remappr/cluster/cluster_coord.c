@@ -33,6 +33,7 @@
 #include <remappr/node_proto.h>
 #include <remappr/node_roster.h>
 
+#include "cluster_gamepad.h"
 #include "cluster_place.h"
 
 LOG_MODULE_DECLARE(remappr_cluster, LOG_LEVEL_INF);
@@ -398,6 +399,9 @@ static void on_role(uint8_t role)
 	atomic_set(&release_pointers, 1);
 	remappr_app_loop_wake();
 #endif
+#if defined(CONFIG_REMAPPR_CLUSTER_GAMEPAD)
+	remappr_coord_gamepad_role();
+#endif
 }
 
 /* Observers run in name order: this one before those that wake the run loop to tell
@@ -409,5 +413,8 @@ void remappr_coord_start(void)
 	remappr_node_bus_set_input_sink(on_input, NULL);
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	remappr_coord_place_start();
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_GAMEPAD)
+	remappr_coord_gamepad_start();
 #endif
 }

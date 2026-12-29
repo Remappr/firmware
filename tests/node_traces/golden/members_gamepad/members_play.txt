@@ -1,0 +1,23 @@
+   boot  gamepad buttons 0 hat 8 axes 0 0 0
+      0  > member 0 gamepad buttons 1 hat 8 axes 500 0
+      0  gamepad buttons 1 hat 8 axes 500 0 0
+     30  > key 0 down
+     30  keys mods 00 : a
+     60  > key 0 up
+     60  keys mods 00
+     90  > member 1 gamepad buttons 3 hat 2 axes 0 9000
+     90  gamepad buttons 3 hat 2 axes 500 9000 0
+    120  > member 0 gamepad buttons 0 hat 8 axes 0 0
+    120  gamepad buttons 3 hat 2 axes 0 9000 0
+    150  > member 1 gamepad buttons 0 hat 8 axes 0 0
+    150  gamepad buttons 0 hat 8 axes 0 0 0
+    450  # a stick has the axis until another one moves
+    450  > member 0 gamepad buttons 0 hat 8 axes 20000 0
+    450  gamepad buttons 0 hat 8 axes 20000 0 0
+    750  > member 1 gamepad buttons 0 hat 8 axes -20000 0
+    750  gamepad buttons 0 hat 8 axes -20000 0 0
+   1050  # letting the first one go changes nothing
+   1050  > member 0 gamepad buttons 0 hat 8 axes 0 0
+   1350  > member 1 gamepad buttons 0 hat 8 axes 0 0
+   1350  gamepad buttons 0 hat 8 axes 0 0 0
+   2650  end

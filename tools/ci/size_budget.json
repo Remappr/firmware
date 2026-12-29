@@ -111,6 +111,10 @@
   "used_ram": 69632,
   "used_rom": 210944
  },
+ "app.remappr.keyboard.nucleo_u5a5.bench14.gamepad_main@nucleo_u5a5zj_q/stm32u5a5xx": {
+  "used_ram": 90624,
+  "used_rom": 252928
+ },
  "app.remappr.keyboard.nucleo_u5a5.bench14.hid_mouse@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 59392,
   "used_rom": 172032

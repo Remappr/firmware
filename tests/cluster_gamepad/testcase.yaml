@@ -1,0 +1,12 @@
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags: remappr cluster joystick
+
+tests:
+  remappr.cluster_gamepad: {}
+  # A bus that gives a member writing its flash a longer grace: so does this.
+  remappr.cluster_gamepad.busy_grace:
+    extra_args: BUSY_GRACE=1

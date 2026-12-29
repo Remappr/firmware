@@ -22,6 +22,9 @@
 #if defined(CONFIG_REMAPPR_CLUSTER_FWD)
 #include <remappr/cluster_fwd.h>
 #endif
+#if defined(CONFIG_REMAPPR_CLUSTER_GAMEPAD)
+#include <remappr/cluster_coord.h>
+#endif
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 #include <remappr/node_bus.h>
 #endif
@@ -58,6 +61,9 @@ static void pass(void)
 	STRUCT_SECTION_FOREACH(remappr_node_fn, fn) {
 		wait = fn->wait_us(wait);
 	}
+#if defined(CONFIG_REMAPPR_CLUSTER_GAMEPAD)
+	wait = remappr_coord_gamepad_wait_us(wait);
+#endif
 	if (node_input_run(wait, NODE_INPUT_BATCH)) {
 		run(NODE_CHANGED); /* a release the full queue could not take */
 	}
@@ -102,6 +108,10 @@ static void pass(void)
 	node_lighting_follow(node_engine_layer());
 #endif
 	run(NODE_FOLLOW);
+#if defined(CONFIG_REMAPPR_CLUSTER_GAMEPAD)
+	/* After this node's own gamepad: one report for both. */
+	remappr_coord_gamepad_run();
+#endif
 }
 #endif /* CONFIG_REMAPPR_BOOT_SEQUENCE */
 

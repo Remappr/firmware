@@ -74,6 +74,21 @@ void remappr_coord_held(uint16_t held);
 void remappr_coord_motion(int32_t dx, int32_t dy, int32_t wheel, int32_t hwheel);
 #endif
 
+#if defined(CONFIG_REMAPPR_CLUSTER_GAMEPAD)
+/* ---- One gamepad out of this node's own and its members' (§9.2) ----------- *
+ * All on the run loop. */
+
+/** This node's own gamepad report, the 17 bytes of lib/joystick. It is kept, and goes
+ *  out with the members' at the end of the pass; the host is retried here. */
+void remappr_coord_gamepad(const uint8_t report[17]);
+
+/** Every pass, after the node's own inputs: merge, and send what changed. */
+void remappr_coord_gamepad_run(void);
+
+/** @p wait, shortened to when the next pass is due. */
+uint32_t remappr_coord_gamepad_wait_us(uint32_t wait);
+#endif
+
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* ---- §N4c mode A: members that send raw positions --------------------------
  *

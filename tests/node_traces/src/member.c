@@ -12,6 +12,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/byteorder.h>
 
+#include <remappr/function.h>
 #include <remappr/node_bus.h>
 #include <remappr/node_election.h>
 #include <remappr/node_proto.h>
@@ -26,6 +27,12 @@ static struct member {
 	uint16_t id; /* the short id the node gave it, 0 = none */
 	bool asked;  /* the node greeted it since it last answered */
 	bool alive;
+#if defined(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+	uint8_t pad[REMAPPR_FN_REPORT_GAMEPAD_LEN]; /* what its gamepad holds */
+	uint32_t repeat_ms;
+	uint8_t seq;
+	uint8_t knows; /* the node's answer, for its heartbeat */
+#endif
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	struct member_inputs has; /* no keys: it sends usages */
 	bool usages;              /* what the node last asked it for */
@@ -55,6 +62,17 @@ static void put_control(struct member *m, uint8_t type, const uint8_t *payload, 
 /* The node's greeting says whether it takes a member's positions. */
 static void hear_mode(struct member *m, const uint8_t *payload, uint16_t len)
 {
+#if defined(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+	struct remappr_hello hello;
+
+	zassert_equal(remappr_hello_decode(payload, len, &hello), REMAPPR_NP_OK);
+	m->knows = 0U;
+	if (hello.caps & REMAPPR_NODE_CAP_FN_REPORT) {
+		m->knows = REMAPPR_NODE_HB_FLAG_FN_REPORT |
+			   ((hello.function_bits & REMAPPR_FN_GAMEPAD)
+				    ? REMAPPR_NODE_HB_FLAG_FN_GAMEPAD : 0U);
+	}
+#endif
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	struct remappr_hello h;
 
@@ -114,6 +132,9 @@ static void put_hello(struct member *m)
 	uint8_t payload[REMAPPR_CTRL_MAX_PAYLOAD];
 	int n;
 
+#if defined(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+	hello.caps = REMAPPR_NODE_CAP_FN_REPORT | REMAPPR_NODE_CAP_ROLE_STATUS;
+#endif
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	if (m->has.rows != 0U) {
 		hello.caps = REMAPPR_NODE_CAP_POSITION | REMAPPR_NODE_CAP_GEOMETRY |
@@ -135,13 +156,67 @@ static void put_hello(struct member *m)
 	put_control(m, REMAPPR_PKT_HELLO, payload, n);
 }
 
+#if defined(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+#define REPEAT_MS 250U /* as the bus of a real member does */
+
+static void put_pad(struct member *m)
+{
+	const struct remappr_fn_report r = {.fn = REMAPPR_FN_REPORT_GAMEPAD, .seq = m->seq++,
+					    .len = sizeof(m->pad), .data = m->pad};
+	const struct remappr_ctrl_header h = {.len = REMAPPR_FN_REPORT_WIRE_MAX,
+					      .type = REMAPPR_PKT_FN_REPORT, .src = m->id,
+					      .dst = REMAPPR_CTRL_BROADCAST};
+	uint8_t payload[REMAPPR_FN_REPORT_WIRE_MAX];
+	uint8_t frame[REMAPPR_CTRL_FRAME_MAX];
+
+	zassert_equal(remappr_fn_report_encode(&r, payload, sizeof(payload)), sizeof(payload));
+
+	const int n = remappr_ctrl_frame(&h, payload, frame, sizeof(frame));
+
+	zassert_true(n > 0);
+	zassert_equal(uart_emul_put_rx_data(m->uart, frame, n), n);
+	m->repeat_ms = k_uptime_get_32();
+}
+
+static bool holds_pad(const struct member *m)
+{
+	static const uint8_t unset[REMAPPR_FN_REPORT_GAMEPAD_LEN];
+
+	return m->id != 0U && memcmp(m->pad, unset, sizeof(unset)) != 0 &&
+	       !remappr_fn_report_gamepad_at_rest(m->pad);
+}
+
+void member_pad(unsigned int member, uint32_t buttons, uint8_t hat, int16_t x, int16_t y)
+{
+	struct member *const m = &members[member];
+
+	trace_rec("> member %u gamepad buttons %x hat %u axes %d %d", member, buttons, hat, x, y);
+	memset(m->pad, 0, sizeof(m->pad));
+	sys_put_le32(buttons, &m->pad[0]);
+	m->pad[4] = hat;
+	sys_put_le16((uint16_t)x, &m->pad[5]);
+	sys_put_le16((uint16_t)y, &m->pad[7]);
+	put_pad(m);
+}
+#endif
+
 static void beat(struct k_work *work)
 {
+#if defined(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+	uint8_t config[4 + REMAPPR_NODE_HB_STATUS_TAIL_LEN] = {0};
+#else
 	static const uint8_t config[4];
+#endif
 
 	ARRAY_FOR_EACH_PTR(members, m) {
 		listen(m);
 		if (m->alive) {
+#if defined(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
+			config[7] = m->knows;
+			if (holds_pad(m) && k_uptime_get_32() - m->repeat_ms >= REPEAT_MS) {
+				put_pad(m);
+			}
+#endif
 			put_control(m, REMAPPR_PKT_HEARTBEAT, config, sizeof(config));
 		}
 	}
