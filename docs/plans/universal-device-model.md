@@ -1916,7 +1916,8 @@ Rulings (2026-11-26):
    i16 `input_id`. No new HELLO tail.
 5. **Joystick deferred.** Gamepad buttons and the hat have no kind, so the
    joystick member is out of D5 (its HIL needs only the mouse). The AXIS kind
-   stays on the wire for it.
+   stays on the wire for it. (A joystick is a member since 2026-12-29, with
+   function reports, below; it does not use AXIS.)
 
 **What D5 part 3 built** (2026-11-26):
 
@@ -1997,8 +1998,9 @@ CONTROL packet instead of input records (ruling 5's gap; AXIS stays unused).
   the packet drops it.
 - **Build**: `CONFIG_REMAPPR_NODE_BUS_FN_REPORT`
   (`subsys/remappr/node_bus/node_bus_fn_report.c`), wired links only and off in
-  every image but a coordinator with a gamepad interface; no member sends yet. Tests:
-  `tests/fn_report` on a modelled wire, and two `cluster_sim` scenarios.
+  every image but a coordinator with a gamepad interface and a member with gamepad
+  controls. Tests: `tests/fn_report` on a modelled wire, and two `cluster_sim`
+  scenarios.
 
 **The coordinator's gamepad** (`subsys/remappr/cluster/cluster_gamepad.c`, hidden
 `CONFIG_REMAPPR_CLUSTER_GAMEPAD`, 2026-12-28). A keyboard on the node bus with the
@@ -2028,6 +2030,29 @@ its own.
 - **Images**: `nucleo_u5a5.bench14.gamepad_main`. Tests: `tests/cluster_gamepad`, and
   `tests/node_traces` (`cluster_gamepad`, and `members_gamepad` for a coordinator
   without gamepad controls) over the real bus.
+
+**A member's gamepad** (`cluster_fwd.c`, hidden `CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD`,
+2026-12-29). A node on the node bus with gamepad controls sends their state to its
+coordinator: a joystick, or a keyboard with them.
+
+- **Gate**: the parent shows cap 21 and the gamepad function bit
+  (`remappr_node_bus_fn_report_taken()`; a relay repeats its own parent's answer). The
+  loop is woken when the parent greets again, so a new answer counts at once.
+- **A joystick** under any other parent is alone, on its own host link, through the same
+  hysteresis as a lost wire.
+- **A keyboard** with a gamepad (`CONFIG_REMAPPR_CLUSTER_FWD_COMPOSITE`) types through any
+  parent. Its gamepad then does nothing, not on its own USB cable either; the newest
+  state is kept and goes out once the coordinator has a gamepad.
+- **What is held follows the link**, with nothing touched: to the coordinator when it
+  comes, back to the node's own host when it goes, and to the coordinator again after a
+  rejoin. The bus forgets the state with the parent, so the forwarder hands it over again
+  in every loop pass; the bus sends only what the parent does not have. Unlike a held key
+  (§5.4), a held gamepad is not kept off the new link: its report is a state, not a press.
+- **Images**: `joystick.nrf52840dk.node_bus` (`node_bus_member.conf` plus the rig's
+  upstream port), and `nucleo_u5a5.bench14.gamepad_main` when another node leads. Tests:
+  `tests/cluster_uplink` (the gate), `tests/node_safe_mode` (`member.joystick`: the real
+  joystick and node bus, the test plays the coordinator), `tests/node_traces`
+  (`member_gamepad`).
 
 Resolved keyboard usages (tap B) ride the record's 16-bit `input_id`, so the
 international and LANG usages 0x78..0xA7 already fit. The coordinator sends them
@@ -2069,7 +2094,8 @@ stays clear and a mouse member runs alone on its own host link.
 Amended 2026-12-28 for a member with more than one function: it sends what its
 coordinator can take. A keyboard with a pointer types through a coordinator
 without bit 13, and its pointer does nothing meanwhile, not on its own USB
-cable either: a node uses one link at a time (§5.4). Over an ESB peer (§8.4)
+cable either: a node uses one link at a time (§5.4). The same holds for a
+gamepad and bit 21 with the gamepad function bit (2026-12-29). Over an ESB peer (§8.4)
 its pointer reports still go out on the radio, and the coordinator drops them.
 
 Since D5 part 3 a node with `CONFIG_REMAPPR_CLUSTER_MOTION` sets bit 13 in its HELLO; nobody
@@ -2229,8 +2255,8 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
      when a mouse member joins.
   8. **Mode B only** for the mouse in D5: buttons travel as POINTER edges,
      motion and scroll as MOTION and SCROLL.
-- **Out of D5:** the joystick member (ruling 5); the AXIS kind is on the wire
-  but nobody sends it.
+- **Out of D5:** the joystick member (ruling 5; built 2026-12-29, §9.2); the AXIS
+  kind is on the wire but nobody sends it.
 - **PRs, in order:** (1) wire: kinds 0x6–0x8, caps 13–14, codec helpers;
   (2) move the follower forwarder and the uplink sink to
   `subsys/remappr/cluster/` (the coordinator's resolve/place stays in the
