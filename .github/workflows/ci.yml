@@ -10,10 +10,10 @@ name: ci
 # The twister jobs run as parallel shards and keep their ccache between runs
 # (pushes to dev seed it).
 #
-# Locally (tools/dev/twister.sh = twister -p native_sim with the workspace venv):
-#   tools/dev/twister.sh tests app                         # native job
-#   tools/dev/twister.sh -- --enable-asan --enable-ubsan --disable-warnings-as-errors
-#   twister -T remappr-firmware/app --all --build-only --disable-warnings-as-errors
+# Locally (tools/dev/gate.sh; name the suites a change can reach, this runs them all):
+#   tools/dev/gate.sh nat tests app
+#   tools/dev/gate.sh san tests
+#   tools/dev/gate.sh hw                                   # hardware matrix and its gates
 on:
   pull_request:
     paths-ignore:

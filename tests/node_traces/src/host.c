@@ -11,8 +11,19 @@
 #include <unistd.h>
 
 #include "host.h"
+#include "nsi_timer_model.h"
 
 static FILE *out;
+
+void __wrap_hwtimer_set_silent_ticks(int64_t ticks);
+
+/* The simulator counts silent ticks one by one: at 1 us a tick that is most of the
+ * suite's time. So put the timer straight at the tick that the kernel waits for; at
+ * 1 us (prj.conf) every time is on a tick. The kernel sets it anew after each one. */
+void __wrap_hwtimer_set_silent_ticks(int64_t ticks)
+{
+	hwtimer_enable((uint64_t)ticks + 1U);
+}
 
 const char *host_env(const char *name)
 {

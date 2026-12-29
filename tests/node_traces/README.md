@@ -79,6 +79,9 @@ poll, cut to whole milliseconds. A test tick is 1 us: on hardware a deadline can
 be met a tick later, which these files do not show. Each input has its own part
 of a millisecond, so it never ties with a deadline.
 
+native_sim's timer has an event for every tick, a million per second here.
+`src/host.c` lets it skip those that the kernel does not wait for.
+
 Some times hang on when the loop happens to pass, not on a deadline. They are
 kept loose on purpose, and only they:
 

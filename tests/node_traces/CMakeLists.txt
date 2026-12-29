@@ -82,6 +82,7 @@ if(CONFIG_REMAPPR_NODE_JOYSTICK OR CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
 	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_HID_GAMEPAD=1)
 endif()
 target_sources(native_simulator INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/host.c)
+target_link_options(native_simulator INTERFACE -Wl,--wrap=hwtimer_set_silent_ticks)
 # The node owns main(); the test runs it in a thread of its own.
 set_source_files_properties(${NODE_DIR}/main.c PROPERTIES
 	COMPILE_DEFINITIONS main=node_main)

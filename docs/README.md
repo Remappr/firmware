@@ -104,6 +104,7 @@ maintained.
 | [plans/link-speed-plan.md](plans/link-speed-plan.md) | Link latency work, including the battery and fast link profiles |
 | [plans/sensor-settings-plan.md](plans/sensor-settings-plan.md) | Generic sensor settings (now the part subsystem) |
 | [plans/paw3395-driver-plan.md](plans/paw3395-driver-plan.md) | The PAW3395 driver |
+| [plans/test-reduction-plan.md](plans/test-reduction-plan.md) | What the 200 native test builds cost, and why cutting reruns was stopped (2026-12) |
 | [plans/improvement-roadmap.md](plans/improvement-roadmap.md) | The P1–P7 roadmap from 2026-06, with a status note at the top |
 | [plans/remaining-work.md](plans/remaining-work.md) | A prioritized gap list from 2026-06-21, with what has shipped since |
 | [plans/initial-plan.md](plans/initial-plan.md) | The working plan used to write the v2 architecture plan |

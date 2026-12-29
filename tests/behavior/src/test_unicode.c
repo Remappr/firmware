@@ -225,6 +225,26 @@ ZTEST(unicode, test_wincompose_taps_compose_not_holds_it)
 	zassert_true(first_down(U_ENTER, after) < cap_count(), "Enter commits");
 }
 
+/* The player starts over for each codepoint, at its first step. */
+ZTEST(unicode, test_a_second_codepoint_is_typed_in_full)
+{
+	uint16_t from = 0;
+
+	build_unicode(REMAPPR_UNICODE_LINUX, false);
+
+	for (int i = 0; i < 2; i++) {
+		press(0, MS(20 * i));
+		release(0, MS(20 * i + 10));
+
+		uint16_t u_idx = first_down(U_U, from);
+
+		zassert_true(u_idx < cap_count(), "Ctrl+Shift+U of codepoint %d", i);
+		from = expect_hex_00e9((uint16_t)(u_idx + 1U), U_0, U_9);
+		from = first_down(U_ENTER, from);
+		zassert_true(from < cap_count(), "Enter of codepoint %d", i);
+	}
+}
+
 ZTEST(unicode, test_mode_setter_rejects_an_unknown_method)
 {
 	build_unicode(REMAPPR_UNICODE_MACOS, false);
