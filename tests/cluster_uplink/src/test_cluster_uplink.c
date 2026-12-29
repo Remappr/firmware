@@ -85,6 +85,7 @@ int remappr_node_bus_fn_report(uint8_t fn, const uint8_t *data, uint8_t len)
 {
 	zassert_equal(fn, REMAPPR_FN_REPORT_GAMEPAD);
 	zassert_equal(len, sizeof(pad_bus.state));
+	zassert_equal(data[4], 8U, "the hat is held, from before anybody touched it");
 	if (!joined || pad_bus.joining) {
 		return -EAGAIN;
 	}
