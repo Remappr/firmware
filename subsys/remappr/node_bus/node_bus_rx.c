@@ -36,20 +36,16 @@ LOG_MODULE_DECLARE(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
  * appends exactly REMAPPR_NODE_HB_STATUS_TAIL_LEN bytes after its base. */
 static uint16_t nb_hb_base_len(const struct nb_port *p, uint16_t len)
 {
-	uint16_t base = len;
+	uint32_t tail = 0U;
 
 	if (p->peer_caps & REMAPPR_NODE_CAP_ROLE_STATUS) {
-		uint16_t tail = REMAPPR_NODE_HB_STATUS_TAIL_LEN +
-				((p->peer_caps & REMAPPR_NODE_CAP_POWER_LEVEL) ?
-					 REMAPPR_NODE_HB_POWER_LEN : 0U);
-
+		tail = REMAPPR_NODE_HB_STATUS_TAIL_LEN +
+		       ((p->peer_caps & REMAPPR_NODE_CAP_POWER_LEVEL) ? REMAPPR_NODE_HB_POWER_LEN : 0U);
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 		tail += (p->peer_caps & REMAPPR_NODE_CAP_SIDE_STATUS) ? REMAPPR_NODE_HB_SIDE_LEN : 0U;
 #endif
-
-		base = (len >= tail) ? (uint16_t)(len - tail) : 0U;
 	}
-	return (base >= 8U) ? 8U : ((base >= 4U) ? 4U : 0U);
+	return (len >= tail + 8U) ? 8U : ((len >= tail + 4U) ? 4U : 0U);
 }
 
 /* §N4b-2: parse the optional {role, term, flags} status tail a peer appends to
@@ -68,10 +64,12 @@ static void nb_rx_peer_status(struct nb_port *p, const uint8_t *payload,
 		return;
 	}
 
-	uint8_t role = payload[base];
-	uint16_t term = (uint16_t)payload[base + 1U] |
-			((uint16_t)payload[base + 2U] << 8);
-	uint8_t flags = payload[base + 3U];
+	payload += base;
+	len -= base;
+
+	uint8_t role = payload[0];
+	uint16_t term = (uint16_t)payload[1] | ((uint16_t)payload[2] << 8);
+	uint8_t flags = payload[3];
 
 	if (!p->peer_status_seen || p->peer_role != role ||
 	    p->peer_term != term || p->peer_flags != flags) {
@@ -86,23 +84,21 @@ static void nb_rx_peer_status(struct nb_port *p, const uint8_t *payload,
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
 	nb_fnr_on_heartbeat(p, flags);
 #endif
-#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER)
-	/* §5.8: the power byte follows the status tail. */
-	if ((p->peer_caps & REMAPPR_NODE_CAP_POWER_LEVEL) &&
-	    len >= base + REMAPPR_NODE_HB_STATUS_TAIL_LEN + REMAPPR_NODE_HB_POWER_LEN) {
-		nb_power_rx(p, payload[base + REMAPPR_NODE_HB_STATUS_TAIL_LEN]);
-	}
-#endif
-#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
-	/* §5.2: the side tail is last, after the power byte when there is one. */
-	const uint16_t side_at = base + REMAPPR_NODE_HB_STATUS_TAIL_LEN +
-				 ((p->peer_caps & REMAPPR_NODE_CAP_POWER_LEVEL) ?
-					  REMAPPR_NODE_HB_POWER_LEN : 0U);
+	/* §5.8 the power byte, then §5.2 the side tail, each only by its cap. */
+	uint16_t at = REMAPPR_NODE_HB_STATUS_TAIL_LEN;
 
+	if (p->peer_caps & REMAPPR_NODE_CAP_POWER_LEVEL) {
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER)
+		if (len >= at + REMAPPR_NODE_HB_POWER_LEN) {
+			nb_power_rx(p, payload[at]);
+		}
+#endif
+		at += REMAPPR_NODE_HB_POWER_LEN;
+	}
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 	if ((p->peer_caps & REMAPPR_NODE_CAP_SIDE_STATUS) &&
-	    len >= side_at + REMAPPR_NODE_HB_SIDE_LEN) {
-		remappr_cluster_on_peer_side((uint8_t)(p - nb_ports), &payload[side_at],
-					     role != 0U);
+	    len >= at + REMAPPR_NODE_HB_SIDE_LEN) {
+		remappr_cluster_on_peer_side((uint8_t)(p - nb_ports), &payload[at], role != 0U);
 	}
 #endif
 }
