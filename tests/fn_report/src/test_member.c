@@ -14,6 +14,7 @@
 #include <remappr/node_bus.h>
 
 #include "blob_builder.h"
+#include "node_bus_internal.h"
 #include "wire.h"
 
 #define TAKES REMAPPR_NODE_CAP_FN_REPORT
@@ -78,6 +79,46 @@ ZTEST(fn_report_member, test_arguments)
 	zassert_equal(remappr_node_bus_fn_report(REMAPPR_FN_REPORT_GAMEPAD, NULL, 17), -EINVAL);
 	k_sleep(K_MSEC(20));
 	zassert_equal(reports(), 0);
+}
+
+/* A forwarder hands the state over in every pass of its loop. */
+ZTEST(fn_report_member, test_the_same_state_again_wakes_nobody)
+{
+	const struct pad p = pad(1, 100);
+
+	zassert_ok(submit(&p));
+	k_sleep(K_MSEC(5));
+	k_sched_lock();
+	k_sem_reset(&nb_wake);
+	zassert_ok(submit(&p));
+	const unsigned int same = k_sem_count_get(&nb_wake);
+
+	zassert_ok(submit(&(struct pad){.b = {[0] = 3, [4] = 8U}}));
+	const unsigned int other = k_sem_count_get(&nb_wake);
+
+	k_sched_unlock();
+	zassert_equal(same, 0U);
+	zassert_equal(other, 1U);
+	k_sleep(K_MSEC(5));
+	zassert_equal(reports(), 2);
+}
+
+/* Whether the coordinator has a gamepad is the parent's cap and function bit together. */
+ZTEST(fn_report_member, test_taken)
+{
+	zassert_true(remappr_node_bus_fn_report_taken(REMAPPR_FN_REPORT_GAMEPAD));
+	zassert_false(remappr_node_bus_fn_report_taken(3U), "another function");
+	rx_hello(UP, TAKES, REMAPPR_FN_KBD);
+	k_sleep(K_MSEC(5));
+	zassert_false(remappr_node_bus_fn_report_taken(REMAPPR_FN_REPORT_GAMEPAD));
+	rx_hello(UP, 0U, REMAPPR_FN_GAMEPAD);
+	k_sleep(K_MSEC(5));
+	zassert_false(remappr_node_bus_fn_report_taken(REMAPPR_FN_REPORT_GAMEPAD));
+	rx_hello(UP, TAKES, REMAPPR_FN_GAMEPAD);
+	k_sleep(K_MSEC(5));
+	zassert_true(remappr_node_bus_fn_report_taken(REMAPPR_FN_REPORT_GAMEPAD));
+	leave(UP);
+	zassert_false(remappr_node_bus_fn_report_taken(REMAPPR_FN_REPORT_GAMEPAD));
 }
 
 /* Changes that come while the wire is busy are not queued up: the newest goes. */

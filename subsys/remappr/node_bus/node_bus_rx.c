@@ -626,6 +626,9 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			p->peer_positions = (uint16_t)(remote.rows * remote.cols);
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
 			p->fnr_peer_functions = remote.function_bits;
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+			remappr_app_loop_wake(); /* a gamepad may be taken now, or no more */
+#endif
 #endif
 			nb_cluster_on_hello(&remote);
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)

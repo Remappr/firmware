@@ -97,13 +97,25 @@ int remappr_node_bus_fn_report(uint8_t fn, const uint8_t *data, uint8_t len)
 	if ((up->peer_caps & REMAPPR_NODE_CAP_FN_REPORT) == 0U) {
 		return -ENOTSUP;
 	}
+	bool news = false;
+
 	K_SPINLOCK(&fnr_lock) {
+		news = !fnr_own.have || memcmp(fnr_own.want, data, sizeof(fnr_own.want)) != 0;
 		memcpy(fnr_own.want, data, sizeof(fnr_own.want));
 		fnr_own.fresh |= !fnr_own.have;
 		fnr_own.have = true;
 	}
-	k_sem_give(&nb_wake);
+	if (news) {
+		k_sem_give(&nb_wake);
+	}
 	return 0;
+}
+
+bool remappr_node_bus_fn_report_taken(uint8_t fn)
+{
+	/* Racy reads of aligned scalars, like remappr_node_bus_upstream_caps(). */
+	return (remappr_node_bus_upstream_caps() & REMAPPR_NODE_CAP_FN_REPORT) != 0U &&
+	       (nb_ports[nb_upstream].fnr_peer_functions & BIT(fn)) != 0U;
 }
 
 /* How long our own state still waits, in us: 0 = due, UINT32_MAX = nothing to
