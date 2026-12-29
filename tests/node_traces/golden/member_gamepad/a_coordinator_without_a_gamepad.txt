@@ -1,0 +1,24 @@
+   boot  gamepad buttons 0 hat 8 axes 0 0 0
+      0  > another node leads, with neither
+    263  keys mods 00
+    263  mouse 0 0 wheel 0 0, up to 10 ms
+    263  gamepad buttons 0 hat 8 axes 0 0 0
+   1000  > key 0 down
+   1001  coordinator: kind 0 input 0004 down
+   1030  > key 0 up
+   1031  coordinator: kind 0 input 0004 up
+   1060  > motion 5 0
+   1060  > key 26 down
+   1360  > key 27 down
+   1360  > stick at 100 % 50 %
+   1660  > key 27 up
+   1960  > another node leads, with a gamepad
+   1960  coordinator: gamepad buttons 1 hat 8 axes 32767 0 0
+   2960  > motion 5 0
+   3060  > another node leads, without it again
+   4060  > key 26 up
+   4360  > another node leads, and with it
+   4361  coordinator: gamepad buttons 0 hat 8 axes 32767 0 0
+   5360  > stick at 50 % 50 %
+   5370  coordinator: gamepad buttons 0 hat 8 axes 0 0 0
+   6660  end

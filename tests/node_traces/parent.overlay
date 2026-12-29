@@ -1,0 +1,22 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception */
+/* One port in place of the two to members: it turns when another node leads, and the
+ * scripts play that one at its far end (../node_safe_mode/src/parent.c). */
+/ {
+	/delete-node/ member-port-0;
+	/delete-node/ member-port-1;
+
+	parent_uart: parent-uart {
+		compatible = "zephyr,uart-emul";
+		current-speed = <0>;
+		rx-fifo-size = <1024>;
+		tx-fifo-size = <2048>;
+	};
+
+	parent-port {
+		compatible = "remappr,cluster-port";
+		transport = "uart";
+		bus = <&parent_uart>;
+		direction = "auto";
+		label = "parent";
+	};
+};

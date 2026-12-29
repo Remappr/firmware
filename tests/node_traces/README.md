@@ -60,6 +60,10 @@ can notice.
   no gamepad controls of its own (`src/test_members_gamepad.c`,
   `golden/members_gamepad/`).
 
+- `remappr.node_traces.member_gamepad` is the keyboard with gamepad controls while another
+  node leads the cluster (`parent.overlay`, `src/test_member_gamepad.c`,
+  `golden/member_gamepad/`). `../node_safe_mode/src/parent.c` plays that coordinator.
+
 - `remappr.node_traces.cluster` is the keyboard as the coordinator of two members
   (`cluster.overlay`, `src/test_cluster.c`, `golden/cluster/`). The node bus is the
   real one; `src/member.c` plays the members in the frames a follower sends. The

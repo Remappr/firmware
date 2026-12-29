@@ -22,7 +22,11 @@ if(CONFIG_REMAPPR_NODE_MOUSE) # a trackball: scripts and golden files of its own
 	if(CONFIG_REMAPPR_NODE_JOYSTICK) # and gamepad controls
 		file(GLOB joystick_sources CONFIGURE_DEPENDS ${NODE_DIR}/joystick/*.c)
 		list(APPEND function_sources ${joystick_sources})
-		if(CONFIG_REMAPPR_NODE_BUS_FN_REPORT) # that takes its members' gamepads
+		dt_nodelabel(parent NODELABEL "parent_uart")
+		if(parent) # that may be a member itself
+			list(APPEND function_sources src/test_member_gamepad.c ${RUN_DIR}/parent.c)
+			string(APPEND golden /member_gamepad)
+		elseif(CONFIG_REMAPPR_NODE_BUS_FN_REPORT) # that takes its members' gamepads
 			list(APPEND function_sources src/test_cluster_gamepad.c)
 			string(APPEND golden /cluster_gamepad)
 		else()
@@ -76,6 +80,13 @@ if(CONFIG_REMAPPR_NODE_BUS)
 	if(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
 		target_sources(app PRIVATE ${FW_DIR}/subsys/remappr/cluster/cluster_gamepad.c)
 		zephyr_compile_definitions(CONFIG_REMAPPR_CLUSTER_GAMEPAD=1) # cluster.c too
+		if(CONFIG_REMAPPR_NODE_JOYSTICK) # and sends its own, as a member
+			# The forwarder and the bus ask for the uplink as well.
+			zephyr_compile_definitions(CONFIG_REMAPPR_CLUSTER_UPLINK=1
+				CONFIG_REMAPPR_CLUSTER_FWD_MOUSE=1
+				CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD=1
+				CONFIG_REMAPPR_CLUSTER_FWD_COMPOSITE=1)
+		endif()
 	endif()
 endif()
 if(CONFIG_REMAPPR_NODE_JOYSTICK OR CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
