@@ -12,6 +12,7 @@
 #include <remappr/config_sync.h>
 #include <remappr/function.h>
 #include <remappr/node_bus.h>
+#include <remappr/node_timesync.h>
 
 #include "blob_builder.h"
 #include "node_bus_internal.h"
@@ -521,4 +522,106 @@ ZTEST(fn_report_member, test_a_stream_starves_nothing)
 	zassert_true(last_hb >= span_ms / 75U, "%zu heartbeats", last_hb);
 	zassert_true(wire_times(UP, REMAPPR_PKT_TIME_SYNC) >= span_ms / 250U, "%zu time syncs",
 		     wire_times(UP, REMAPPR_PKT_TIME_SYNC));
+}
+
+/* The coordinator, @p ahead_us ahead of us, answers our last SYNC_REQ as it does
+ * every one: addressed to the short-id it granted on that port. */
+static void answer_sync(uint16_t granted, uint32_t ahead_us)
+{
+	const size_t asked = wire_times(UP, REMAPPR_PKT_TIME_SYNC);
+
+	zassert_true(asked > 0U, "no SYNC_REQ");
+
+	const struct sent *s = wire_nth(UP, REMAPPR_PKT_TIME_SYNC, asked - 1U);
+	struct remappr_sync_req req;
+	uint8_t pl[REMAPPR_SYNC_RESP_WIRE];
+
+	zassert_ok(remappr_sync_req_decode(s->pl, s->h.len, &req));
+
+	const struct remappr_sync_resp resp = {
+		.t1 = req.t1, .t2 = req.t1 + ahead_us, .t3 = req.t1 + ahead_us,
+	};
+	const struct remappr_ctrl_header h = {
+		.len = sizeof(pl), .type = REMAPPR_PKT_TIME_SYNC, .dst = granted, .hop_limit = 8,
+	};
+
+	zassert_equal(remappr_sync_resp_encode(&resp, pl, sizeof(pl)), sizeof(pl));
+	rx_header(UP, &h, pl);
+	k_sleep(K_MSEC(20));
+}
+
+/* A coordinator restarts inside the heartbeat timeout and grants another short-id, but
+ * its NODE_INFO is lost. Its answer to our next time sync names the id too: what is held
+ * comes back under it, on the new clock. We ask as soon as it greets; @p both: that
+ * answer is lost as well, and the regular sync heals it. */
+static void lose_node_info(bool both)
+{
+	const uint16_t new_id = MY_ID - 1U;
+	const uint32_t ahead_us = 100000000U;
+	struct remappr_input_event key = {
+		.kind = REMAPPR_INPUT_KEY, .pressed = true, .input_id = 0x04,
+	};
+	const struct pad p = pad(1, 100);
+	const struct sent *s;
+
+	zassert_ok(remappr_node_bus_submit_input(&key));
+	zassert_ok(submit(&p));
+	k_sleep(K_MSEC(20));
+
+	wire_clear();
+	rx_hello(UP, TAKES | REMAPPR_NODE_CAP_INPUT_REFRESH, REMAPPR_FN_GAMEPAD);
+	k_sleep(K_MSEC(5)); /* NODE_INFO would come here */
+	if (both) {
+		wire_clear();
+		run_ms(CONFIG_REMAPPR_NODE_BUS_RESYNC_MS + 50U);
+	}
+	answer_sync(new_id, ahead_us);
+	zassert_equal(remappr_node_bus_my_short_id(), new_id, "still short-id %u",
+		      remappr_node_bus_my_short_id());
+	answer_sync(new_id, ahead_us); /* the sync a new id starts */
+	zassert_true(remappr_node_bus_port_ready(UP));
+	zassert_within((int32_t)(remappr_node_bus_cluster_now_us() - remappr_node_bus_ts_now()),
+		       (int32_t)ahead_us, 50000, "still on the old clock"); /* the late answer */
+
+	wire_clear();
+	run_ms(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH_MS + 300U);
+	zassert_equal(report(0)->h.src, new_id);
+	is_pad(report(0), &p);
+	s = wire_nth(UP, REMAPPR_PKT_STATE_SNAPSHOT, 0);
+	zassert_not_null(s, "no snapshot of the held key");
+	zassert_mem_equal(s->pl, ((uint8_t[]){1, (uint8_t)new_id, 0x04, 0}), 4);
+
+	wire_clear();
+	key.pressed = false;
+	zassert_ok(remappr_node_bus_submit_input(&key));
+	k_sleep(K_MSEC(5));
+	zassert_true(wire_log[0].input && wire_log[0].ev.src == new_id);
+}
+
+ZTEST(fn_report_member, test_a_lost_node_info_heals)
+{
+	lose_node_info(false);
+}
+
+ZTEST(fn_report_member, test_a_lost_node_info_and_sync_heal)
+{
+	lose_node_info(true);
+}
+
+/* An answer that names our id, or none (a coordinator that granted nothing yet, a
+ * broadcast), changes nothing and starts no second sync. */
+ZTEST(fn_report_member, test_an_ordinary_sync_keeps_the_id)
+{
+	static const uint16_t dst[] = {MY_ID, 0U, REMAPPR_CTRL_BROADCAST};
+
+	ARRAY_FOR_EACH(dst, i) {
+		wire_clear();
+		run_ms(CONFIG_REMAPPR_NODE_BUS_RESYNC_MS + 10U);
+
+		const size_t asked = wire_times(UP, REMAPPR_PKT_TIME_SYNC);
+
+		answer_sync(dst[i], 0U);
+		zassert_equal(remappr_node_bus_my_short_id(), MY_ID);
+		zassert_equal(wire_times(UP, REMAPPR_PKT_TIME_SYNC), asked);
+	}
 }

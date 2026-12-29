@@ -225,3 +225,21 @@ ZTEST(fn_report_coordinator, test_activity_is_told_apart_by_member)
 	take(&a);
 	zassert_false(gone_idle(), "a member that joined anew counts from the start");
 }
+
+/* The short-id goes out once per join. Every answer to a time sync is addressed to it:
+ * a member that lost the NODE_INFO learns its id there. */
+ZTEST(fn_report_coordinator, test_the_id_goes_out_once_and_in_every_sync)
+{
+	const uint16_t id = join_child(UP, SENDS, 0U);
+
+	for (int i = 0; i < 3; i++) {
+		run_ms(200);
+		rx_control(UP, REMAPPR_PKT_TIME_SYNC, 9, (uint8_t[4]){0}, 4);
+	}
+	k_sleep(K_MSEC(20));
+	zassert_equal(wire_times(UP, REMAPPR_PKT_NODE_INFO), 1);
+	zassert_equal(wire_times(UP, REMAPPR_PKT_TIME_SYNC), 4);
+	for (size_t i = 0; i < 4; i++) {
+		zassert_equal(wire_nth(UP, REMAPPR_PKT_TIME_SYNC, i)->h.dst, id);
+	}
+}
