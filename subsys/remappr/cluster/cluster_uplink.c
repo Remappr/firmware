@@ -241,9 +241,12 @@ bool remappr_cluster_uplink_settling(void)
  * releasing what the link it leaves still holds. */
 bool remappr_cluster_uplink_poll(void)
 {
-	const bool was = remappr_cluster_uplink_active();
+	/* Not the state just before: a media key asks ready() too, and first. */
+	static bool told;
+	const bool was = told;
 
-	return uplink_ready() != was;
+	told = uplink_ready();
+	return told != was;
 }
 
 void remappr_cluster_uplink_set_mode(uint8_t cluster_mode)

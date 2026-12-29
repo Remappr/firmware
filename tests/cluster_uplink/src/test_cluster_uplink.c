@@ -178,10 +178,14 @@ static const struct remappr_hid_sink usb_sink = {
 
 /* ---- the member ------------------------------------------------------------- */
 
+static struct remappr_kbd_state held; /* the engine's settled report */
+
 /* One pass of the node's loop: the uplink, then what is still owed. */
 static void pass(void)
 {
-	(void)remappr_cluster_uplink_poll();
+	if (remappr_cluster_uplink_poll() && IS_ENABLED(CONFIG_REMAPPR_CLUSTER_FWD_COMPOSITE)) {
+		(void)remappr_host_link_submit(&held); /* a keyboard at NODE_UPLINK_SWITCHED */
+	}
 	remappr_cluster_fwd_retry();
 }
 
@@ -195,10 +199,8 @@ static void settle(void)
 
 static void key(uint8_t usage, bool pressed)
 {
-	struct remappr_kbd_state s = {0};
-
-	remappr_kbd_set_key(&s, usage, pressed);
-	(void)remappr_host_link_submit(&s);
+	remappr_kbd_set_key(&held, usage, pressed);
+	(void)remappr_host_link_submit(&held);
 }
 
 static void pointer(uint8_t buttons, int16_t dx)
@@ -369,6 +371,51 @@ ZTEST(cluster_uplink, test_alone_the_pointer_is_back_on_its_own_cable)
 	zassert_equal(usb.pressed, 1U);
 	zassert_equal(usb.buttons, BIT(0));
 	zassert_equal(usb.dx, 9);
+}
+
+static bool usb_has(uint8_t usage)
+{
+	return (usb.keys.bitmap[usage >> 3] & BIT(usage & 7U)) != 0U;
+}
+
+/* A media key in the pass in which the coordinator comes: its report asks the uplink
+ * first, before the loop does. The held key goes up on the cable the member leaves, and
+ * is not pressed on the coordinator (ruling 2026-11-19). */
+ZTEST(cluster_uplink, test_a_media_key_as_the_coordinator_comes)
+{
+	joined = false;
+	pass();
+	key(KEY_A, true);
+	zassert_true(usb_has(KEY_A));
+	recs = 0U;
+
+	joined = true;
+	remappr_host_link_consumer(VOL_UP);
+	zassert_true(last_is(REMAPPR_INPUT_CONSUMER, VOL_UP, true));
+	pass();
+	zassert_false(usb_has(KEY_A),
+		      "the key stays down on the host the member left");
+	zassert_equal(got(REMAPPR_INPUT_KEY), 0U);
+	key(KEY_A, false);
+	key(KEY_A, true);
+	zassert_true(last_is(REMAPPR_INPUT_KEY, KEY_A, true));
+}
+
+/* And as it goes, then it comes back with nothing touched. */
+ZTEST(cluster_uplink, test_a_media_key_as_the_coordinator_goes)
+{
+	key(KEY_A, true);
+	recs = 0U;
+
+	joined = false;
+	remappr_host_link_consumer(VOL_UP);
+	zassert_equal(usb.usages, 1U);
+	pass();
+	zexpect_equal_ptr(remappr_host_link_active(), &usb_sink, "the arbiter is still on the uplink");
+	joined = true;
+	settle();
+	zassert_equal(got(REMAPPR_INPUT_KEY), 0U, "a key from before the time alone");
+	zassert_equal(usb.pressed, 0U);
 }
 #else
 ZTEST(cluster_uplink, test_a_mouse_stays_alone_without_the_capability)
