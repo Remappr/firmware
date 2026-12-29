@@ -264,8 +264,15 @@ void remappr_cluster_fwd_mouse(const struct remappr_radio_mouse *report)
 /* §9.2: the whole state of this node's gamepad. The bus sends it, and repeats it
  * while something is held, but forgets it when the parent goes or stops taking it. So
  * the bus is handed the newest state again in every pass: it sends only what its
- * parent does not have. Under a coordinator without a gamepad (only a keyboard types
- * through one, ruling 6) nothing goes out until that changes. */
+ * parent does not have.
+ *
+ * Nothing from before a time alone is left here, so no reset clears it: as the arbiter
+ * leaves the uplink it hands over the gamepad at rest (host_link_release_gamepad()),
+ * before any other link gets a report. It would put that off for a link that stalled,
+ * which the uplink never does: it refuses no report (cluster_uplink.c).
+ *
+ * Under a coordinator without a gamepad (only a keyboard types through one, ruling 6)
+ * nothing goes out until that changes. */
 static uint8_t gfwd_want[REMAPPR_JOY_REPORT_LEN] = {[4] = REMAPPR_JOY_HAT_CENTRED};
 static bool gfwd_owed; /* taken, but the join is not through yet */
 

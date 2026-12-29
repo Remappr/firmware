@@ -33,6 +33,7 @@ LOG_MODULE_REGISTER(remappr_cluster, LOG_LEVEL_INF);
 /* ---- the node bus -------------------------------------------------------- */
 
 static bool joined;
+static bool joining; /* an id, but not through the join yet: the bus refuses */
 static uint32_t coord_caps;
 static uint32_t coord_functions;
 static struct remappr_input_event rec[64];
@@ -41,7 +42,7 @@ static size_t recs;
 int remappr_node_bus_submit_input_aged(const struct remappr_input_event *ev, uint32_t age_us)
 {
 	ARG_UNUSED(age_us);
-	if (!joined) {
+	if (!joined || joining) {
 		return -EAGAIN;
 	}
 	zassert_true(recs < ARRAY_SIZE(rec));
@@ -71,7 +72,7 @@ static struct {
 	bool has;
 	uint8_t state[REMAPPR_FN_REPORT_GAMEPAD_LEN];
 	uint32_t sent;
-	bool joining; /* an id, but not through the join yet */
+	uint8_t ever; /* the buttons of every state it was handed */
 } pad_bus;
 
 bool remappr_node_bus_fn_report_taken(uint8_t fn)
@@ -86,7 +87,8 @@ int remappr_node_bus_fn_report(uint8_t fn, const uint8_t *data, uint8_t len)
 	zassert_equal(fn, REMAPPR_FN_REPORT_GAMEPAD);
 	zassert_equal(len, sizeof(pad_bus.state));
 	zassert_equal(data[4], 8U, "the hat is held, from before anybody touched it");
-	if (!joined || pad_bus.joining) {
+	pad_bus.ever |= data[0];
+	if (!joined || joining) {
 		return -EAGAIN;
 	}
 	zassert_true(remappr_node_bus_fn_report_taken(fn), "sent what nobody takes");
@@ -299,7 +301,7 @@ static void before(void *f)
 	pointer(0U, 0);
 #endif
 #if defined(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD)
-	pad_bus.joining = false;
+	joining = false;
 	zassert_ok(gamepad(0U));
 	settle();
 	pad_bus.sent = 0U;
@@ -494,15 +496,45 @@ ZTEST(cluster_uplink, test_a_held_state_is_there_again_after_a_rejoin)
 {
 	zassert_ok(gamepad(1U));
 	pad_bus.has = false;
-	pad_bus.joining = true;
+	joining = true;
 	pass();
 	zassert_true(remappr_cluster_fwd_pending(), "the loop rests with the state still owed");
 	zassert_false(pad_bus.has);
-	pad_bus.joining = false;
+	joining = false;
 	settle();
 	zassert_true(pad_bus.has, "the coordinator never hears of the held button");
 	zassert_equal(pad_bus.state[0], 1U);
 	zassert_equal(pad_bus.sent, 2U);
+}
+
+/* Let go while alone: the bus is never handed the state from before, for it may send it
+ * before the loop has the new one. */
+ZTEST(cluster_uplink, test_nothing_from_before_a_time_alone)
+{
+	zassert_ok(gamepad(1U));
+	/* The bus refuses a key first: a stalled link would get its gamepad released only
+	 * later (CONFIG_REMAPPR_HOST_LINK_HEALTH), and the uplink must not count as one. */
+	joining = true;
+	key(KEY_A, true);
+	key(KEY_A, false);
+	joined = false;
+	joining = false;
+	pad_bus.has = false;
+	pass();
+	zassert_false(remappr_cluster_uplink_active());
+	zassert_ok(gamepad(1U)); /* still held: its own cable has it now */
+	zassert_equal(usb.pad, 1U);
+	zassert_ok(gamepad(0U));
+
+	pad_bus.ever = 0U;
+	joined = true;
+	pass();
+	zassert_true(remappr_cluster_uplink_active());
+	zassert_true(pad_bus.has);
+	zassert_equal(pad_bus.ever, 0U, "a ghost press");
+	zassert_ok(gamepad(2U));
+	settle();
+	zassert_equal(pad_bus.ever, 2U);
 }
 
 #if defined(CONFIG_REMAPPR_CLUSTER_FWD_COMPOSITE)

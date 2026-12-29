@@ -366,8 +366,8 @@ static bool awake(void)
 }
 
 /* While something is pending (a report the host has not taken, while awake; a
- * calibration capture; the uplink to a coordinator), the next busy tick. Asleep with nothing captured it waits
- * for an event only. */
+ * calibration capture; the uplink to a coordinator), the next busy tick. Asleep with
+ * nothing captured it waits for an event only. */
 static uint32_t joystick_wait_us(uint32_t wait)
 {
 	bool busy = (dirty && awake()) || remappr_axes_calibrating();

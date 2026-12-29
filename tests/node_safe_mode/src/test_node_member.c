@@ -38,6 +38,8 @@ struct shown {
 	uint32_t buttons;
 	int16_t x;
 	uint32_t reports;
+	uint32_t ever; /* the buttons any report had */
+	int16_t x_max;
 };
 static struct shown usb;
 static struct shown coord;
@@ -49,6 +51,8 @@ static void show(struct shown *s, const uint8_t *report)
 	s->buttons = sys_get_le32(report);
 	s->x = (int16_t)sys_get_le16(&report[5]);
 	s->reports++;
+	s->ever |= s->buttons;
+	s->x_max = MAX(s->x_max, s->x);
 }
 
 bool remappr_hid_gamepad_ready(void)
@@ -173,6 +177,45 @@ ZTEST(node_member, test_what_is_held_moves_to_the_coordinator_and_back)
 	parent_gone();
 	k_msleep(GONE_MS);
 	zassert_equal(usb.buttons, BIT(0), "its own host does not know of the button");
+}
+
+/* What was let go, or put down, while the member was alone: no report the coordinator
+ * gets may show the state from before, not even for a moment. */
+ZTEST(node_member, test_nothing_from_before_a_time_alone)
+{
+	parent_greets(TAKES, GAMEPAD);
+	k_msleep(SETTLE_MS);
+	button(PAD_A, true);
+	stick(75);
+	zassert_equal(coord.ever, BIT(0));
+	zassert_true(coord.x_max > 0);
+
+	parent_gone();
+	k_msleep(GONE_MS);
+	button(PAD_A, false);
+	button(PAD_B, true);
+	stick(25);
+	zassert_equal(usb.buttons, BIT(1));
+
+	coord = (struct shown){0};
+	parent_greets(TAKES, GAMEPAD);
+	k_msleep(SETTLE_MS);
+	zassert_equal(coord.ever, BIT(1), "a ghost press");
+	zassert_equal(coord.x_max, 0, "the stick jumps");
+	zassert_equal(coord.buttons, BIT(1), "what is held does not follow the link");
+	zassert_true(coord.x < 0);
+
+	/* The same with everything let go. */
+	parent_gone();
+	k_msleep(GONE_MS);
+	button(PAD_B, false);
+	stick(50);
+	coord = (struct shown){0};
+	parent_greets(TAKES, GAMEPAD);
+	k_msleep(SETTLE_MS);
+	zassert_true(coord.reports > 0U);
+	zassert_equal(coord.ever, 0U, "a ghost press");
+	zassert_equal(coord.x, 0);
 }
 
 /* It comes back so soon that the member never fell back to its own cable. */

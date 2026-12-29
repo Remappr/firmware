@@ -109,3 +109,24 @@ static void no_gamepad_there(void)
 }
 
 TRACE_PARTS(a_coordinator_without_a_gamepad, no_gamepad_there)
+
+/* Let go, or moved, while it leads itself: nothing from before goes to the other one. */
+static void changed_while_alone(void)
+{
+	boot();
+	leads("with a gamepad", REPORTS, KEYS | REMAPPR_FN_GAMEPAD);
+	down(PAD_A);
+	stick(100, 50);
+	wait(300);
+	leaves();
+	up(PAD_A);
+	down(PAD_B);
+	stick(0, 50);
+	wait(300);
+	leads("with a gamepad", REPORTS, KEYS | REMAPPR_FN_GAMEPAD);
+	up(PAD_B);
+	stick(50, 50);
+	wait(300);
+}
+
+TRACE_PARTS(let_go_while_it_leads, changed_while_alone)

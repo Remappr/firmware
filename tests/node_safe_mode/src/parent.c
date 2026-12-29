@@ -31,6 +31,7 @@ static struct remappr_hello hello = {
 static bool alive;
 static bool joined;
 static int64_t beat_at;
+static uint16_t epoch = 0x7000;
 
 static void put(uint8_t type, const uint8_t *payload, uint16_t len)
 {
@@ -120,7 +121,7 @@ static void listen(void)
 static void live(struct k_work *work)
 {
 	static const uint8_t config[4];
-	const struct remappr_beacon b = {.epoch = 0x7000, .root = 9};
+	const struct remappr_beacon b = {.epoch = epoch, .root = 9};
 	uint8_t beacon[REMAPPR_BEACON_WIRE];
 
 	listen();
@@ -152,6 +153,7 @@ void parent_greets(uint32_t caps, uint32_t functions)
 		return;
 	}
 	uart_emul_flush_tx_data(uart); /* said to nobody */
+	epoch += 0x10U; /* it wins again over a node that led meanwhile */
 	alive = true;
 	joined = false;
 	beat_at = 0;
