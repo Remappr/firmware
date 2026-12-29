@@ -105,7 +105,8 @@ void remappr_cluster_uplink_register(void);
 bool remappr_cluster_uplink_active(void);
 
 /** Run loop, every pass: advance the hysteresis. @return true when the state
- *  changed, so the caller re-drives its report and the arbiter switches now. */
+ *  changed since the last poll, so the caller re-drives its report and the
+ *  arbiter switches now. */
 bool remappr_cluster_uplink_poll(void);
 
 /** True while the link changed but the hysteresis has not followed yet: a run
