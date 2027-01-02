@@ -1,0 +1,35 @@
+      0  > push a config
+    250  keys mods 00
+    250  keys mods 00
+   1000  > config answered 0
+   1030  # the node pressed last: the member's release is not the host's
+   1030  > member 0 media 0e9
+   1030  media 0e9
+   1040  > key 0 down
+   1040  media 0ea
+   1050  > member 0 media 000
+   1060  > key 0 up
+   1060  media 000
+   1070  > member 0 system control 82
+   1070  system control 82
+   1080  > key 1 down
+   1080  system control 83
+   1090  > member 0 system control 00
+   1100  > key 1 up
+   1100  system control 00
+   1110  # the member pressed last: the node's release is not the host's
+   1110  > key 0 down
+   1110  media 0ea
+   1120  > member 0 media 0e9
+   1120  media 0e9
+   1130  > key 0 up
+   1140  > member 0 media 000
+   1140  media 000
+   1150  > key 1 down
+   1150  system control 83
+   1160  > member 0 system control 82
+   1160  system control 82
+   1170  > key 1 up
+   1180  > member 0 system control 00
+   1180  system control 00
+   2190  end

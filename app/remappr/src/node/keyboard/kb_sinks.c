@@ -2,14 +2,12 @@
  * Remappr keyboard_node — behavior action sinks + output fan-out.
  *
  * Split from main.c (see kb_internal.h). The engine is platform-pure: non-HID
- * behaviors (system / output / lighting-effect / unicode / consumer / sysctrl /
- * ...) report through callbacks and this file maps each onto a real op, and the
- * settled keyboard state fans out to every compiled transport (USB HID / BLE
- * HOGP / 2.4 GHz radio) in engine_report(). kb_engine_sinks() wires them to
- * the engine; under CONFIG_REMAPPR_PERSONALITY_ADAPTER the resolver routes the
- * same handlers through adapter_route() instead. What every node does the same
- * way (system, output, lighting, peripheral) is ../node_sinks.c and
- * ../node_lighting.c.
+ * behaviors report through callbacks, and this file maps those a keyboard has of
+ * its own (unicode, autocorrect, mouse keys) onto real ops. kb_engine_sinks()
+ * wires them to the engine; under CONFIG_REMAPPR_PERSONALITY_ADAPTER the resolver
+ * routes the actions through adapter_route() instead. What every node does the
+ * same way is ../engine/node_engine.c (keys, media keys, system control),
+ * ../node_sinks.c (system, output, peripheral) and ../node_lighting.c.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
  */
@@ -86,20 +84,6 @@ static void engine_autocorrect_action(void *user, bool enabled)
 	LOG_INF("Autocorrect behavior: %s", enabled ? "on" : "off");
 }
 
-/* REMAPPR_BH_CONSUMER: the Consumer-page usage (0 on release) goes out the one
- * active host link, as the personality adapter routes it. Calling the USB
- * interface directly meant a media key never reached the dongle or BLE, never
- * left a follower, and could fire on a host the node is not typing to. */
-static void engine_consumer_action(void *user, uint16_t usage)
-{
-	ARG_UNUSED(user);
-#if defined(CONFIG_REMAPPR_NODE_BUS)
-	remappr_coord_consumer(usage); /* merged with the followers', or upstream */
-#else
-	remappr_host_link_consumer(usage);
-#endif
-}
-
 #if defined(CONFIG_REMAPPR_HID_MOUSE) || defined(CONFIG_REMAPPR_NODE_BUS)
 /* REMAPPR_BH_MOUSE: a mouse button / move / scroll bound to a key, applied as
  * the personality adapter applies REMAPPR_ACT_POINTER. Without this sink the
@@ -121,95 +105,27 @@ static void engine_mouse_action(void *user, enum remappr_mouse_op op, uint8_t co
 
 #endif /* !CONFIG_REMAPPR_PERSONALITY_ADAPTER */
 
-/* REMAPPR_BH_SYS_CTRL: route the GD System Control usage (0 on release) out the
- * one active host link, exactly as a media key is routed — the arbiter picks the
- * transport and releases a held usage when the link changes, so a power key
- * cannot fire on a host the node is no longer typing to. A transport with no
- * system-control leg leaves the sink NULL and the key is a no-op there.
- *
- * Registered on BOTH sink paths (kb_engine_sinks): the §F action
- * model has no system-control action kind — the kinds are wire-frozen and
- * appending one is a spec change — so this stays a direct engine callback rather
- * than going through the personality adapter's resolver. */
-static void engine_sysctrl_action(void *user, uint16_t usage)
-{
-	ARG_UNUSED(user);
-#if defined(CONFIG_REMAPPR_NODE_BUS)
-	remappr_coord_sysctrl(usage); /* merged with the followers', or upstream */
-#else
-	remappr_host_link_sysctrl(usage);
-#endif
-}
-
-/* Over the sinks every node shares (engine/node_engine.c sinks_register): what a
- * keyboard also merges with its followers or forwards upstream. The base layer's
- * is no output, so it goes in with the adapter too. */
+/* Over the sinks every node shares (engine/node_engine.c sinks_register): the
+ * keyboard's own. The base layer's is no output, so it goes in with the adapter
+ * too. */
 void kb_engine_sinks(struct remappr_engine *e)
 {
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	/* §F opt-in: routes the system, mouse, output, lighting and consumer sinks
 	 * through the action resolver and its capability gate, in place of the
-	 * shared ones, so exactly one path emits. */
+	 * shared ones, so exactly one path emits. System control has no action kind
+	 * (they are frozen on the wire), so its shared sink stays. */
 	remappr_personality_adapter_init(e, kb_adapter_personality, &kb_action_caps,
 					 adapter_route, NULL);
 #else
 	remappr_engine_set_unicode_cb(e, engine_unicode_action, NULL);
 	remappr_engine_set_autocorrect_cb(e, engine_autocorrect_action, NULL);
-	remappr_engine_set_consumer_cb(e, engine_consumer_action, NULL);
 #if defined(CONFIG_REMAPPR_HID_MOUSE) || defined(CONFIG_REMAPPR_NODE_BUS)
 	remappr_engine_set_mouse_cb(e, engine_mouse_action, NULL);
 #endif
 #endif
-	remappr_engine_set_sysctrl_cb(e, engine_sysctrl_action, NULL);
 	/* Registered before the saved layer is restored (engine_setup()). */
 	remappr_engine_set_base_persist_cb(e, kb_base_layer_persist, NULL);
-}
-
-/*
- * Host-link arbitration now lives in the reusable arbiter subsystem
- * (subsys/remappr/host_link): it picks the single highest-priority ready
- * transport (USB > 2.4 GHz dongle > BLE), releases every key on the link it
- * leaves so a switch cannot strand a held key, and fans the settled report out
- * through the remappr_hid_sink vtable. A node plugged into a host by USB while
- * still paired to a dongle would otherwise type twice on that host (once per
- * path). This app just hands the arbiter the settled state (engine_report) and
- * routes forwarded media keys (remappr_host_link_consumer); the built-in
- * USB/BLE/radio sinks are registered once at init (kb_engine.c).
- */
-
-/* Engine output sink: hand the settled keyboard state to the host-link arbiter,
- * which drives it onto the single active transport (USB > 2.4 GHz > BLE). With
- * no host anywhere the arbiter drops the report — there is nobody to type to. */
-void engine_report(void *user, const struct remappr_kbd_state *state)
-{
-	ARG_UNUSED(user);
-#if defined(CONFIG_REMAPPR_NODE_BUS)
-	remappr_coord_kbd(state); /* merged with the followers', or upstream */
-#else
-	/* Standalone: drive the settled report straight onto the active link. */
-	(void)remappr_host_link_submit(state);
-#endif
-}
-
-void kb_report_retry(void)
-{
-	if (!remappr_host_link_replay_due()) {
-		return;
-	}
-#if defined(CONFIG_REMAPPR_NODE_BUS)
-	if (remappr_coord_forwards()) {
-		return; /* a follower has no host link; a re-promotion replays */
-	}
-#endif
-	kb_report_redrive();
-}
-
-void kb_report_redrive(void)
-{
-	/* The engine never re-sends a state it already handed over, so re-drive
-	 * its current one (remappr_coord_kbd() merges live follower keys on
-	 * a coordinator) rather than a copy that may have gone stale since. */
-	engine_report(NULL, &node_engine_get()->sent);
 }
 
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)

@@ -49,11 +49,6 @@ void remappr_node_bus_set_input_sink(remappr_node_bus_input_cb cb, void *user)
 	coord_sink = cb;
 }
 
-int remappr_node_bus_init(void)
-{
-	return 0;
-}
-
 int remappr_node_bus_submit_input_aged(const struct remappr_input_event *ev, uint32_t age_us)
 {
 	ARG_UNUSED(age_us);
@@ -228,7 +223,7 @@ static void send_remote(uint8_t src, uint8_t kind, uint16_t input_id, bool press
 
 static void *suite_setup(void)
 {
-	zassert_ok(kb_node_bus_start());
+	remappr_coord_start();
 	remappr_cluster_uplink_register();
 	zassert_not_null(coord_sink);
 	zassert_not_null(uplink);

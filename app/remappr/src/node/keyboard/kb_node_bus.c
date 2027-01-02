@@ -163,20 +163,4 @@ void kb_node_bus_forward_position(uint16_t pos, bool pressed, uint32_t time_us)
 }
 #endif
 
-int kb_node_bus_start(void)
-{
-	int err = remappr_node_bus_init();
-
-	if (err) {
-		return err; /* node_links_start() logs it */
-	}
-
-	/* In either role: a leaf follower simply never receives remote input. */
-	remappr_coord_start();
-
-	LOG_INF("node_bus: runtime-role HID glue armed (role=%s)",
-		remappr_node_bus_is_main() ? "coordinator" : "follower");
-	return 0;
-}
-
 #endif /* CONFIG_REMAPPR_NODE_BUS && CONFIG_REMAPPR_HID && CONFIG_REMAPPR_BEHAVIOR */

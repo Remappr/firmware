@@ -37,6 +37,9 @@
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/host_link.h> /* single-active-transport arbiter (N7) */
 #endif
+#if defined(CONFIG_REMAPPR_CLUSTER_COORD)
+#include <remappr/cluster_coord.h>
+#endif
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 #include <remappr/cluster_fwd.h>
 #endif
@@ -199,8 +202,16 @@ void node_links_start(int (*bus_start)(void))
 	 * radio sleep (never on external power). */
 	(void)remappr_power_svc_start();
 #endif
-	err = (bus_start != NULL) ? bus_start() : 0;
+	if (bus_start == NULL) {
+		return;
+	}
+	err = bus_start();
 	if (err) {
 		LOG_ERR("node_bus init failed (%d); running alone", err);
+		return;
 	}
+#if defined(CONFIG_REMAPPR_CLUSTER_COORD)
+	/* In either role: a leaf follower simply never receives remote input. */
+	remappr_coord_start();
+#endif
 }

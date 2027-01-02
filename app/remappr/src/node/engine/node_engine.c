@@ -15,6 +15,9 @@
 #include <remappr/config_blob.h>
 #include <remappr/control.h>
 #include <remappr/table_limits.h>
+#if defined(CONFIG_REMAPPR_CLUSTER_COORD)
+#include <remappr/cluster_coord.h>
+#endif
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/host_link.h>
 #endif
@@ -167,12 +170,16 @@ static bool active(void)
 /* ---- outputs -------------------------------------------------------------- */
 
 /* Keyboard keys, media keys and system control ride the one active host link
- * (USB keyboard interface, the dongle, or the coordinator). A link with no such
- * leg drops them; the build only counts the output where a route exists. */
+ * (USB keyboard interface, the dongle, or the coordinator). A node that can be the
+ * coordinator itself reports through the cluster service, which merges them with its
+ * members' or sends them upstream. A link with no such leg drops them; the build only
+ * counts the output where a route exists. */
 static void report(void *user, const struct remappr_kbd_state *state)
 {
 	ARG_UNUSED(user);
-#if defined(CONFIG_REMAPPR_HOST_LINK)
+#if defined(CONFIG_REMAPPR_CLUSTER_COORD)
+	remappr_coord_kbd(state);
+#elif defined(CONFIG_REMAPPR_HOST_LINK)
 	(void)remappr_host_link_submit(state);
 #else
 	ARG_UNUSED(state);
@@ -183,7 +190,11 @@ static void report(void *user, const struct remappr_kbd_state *state)
 static void consumer(void *user, uint16_t usage)
 {
 	ARG_UNUSED(user);
+#if defined(CONFIG_REMAPPR_CLUSTER_COORD)
+	remappr_coord_consumer(usage);
+#else
 	remappr_host_link_consumer(usage);
+#endif
 }
 #endif
 
@@ -191,7 +202,34 @@ static void consumer(void *user, uint16_t usage)
 static void sysctrl(void *user, uint16_t usage)
 {
 	ARG_UNUSED(user);
+#if defined(CONFIG_REMAPPR_CLUSTER_COORD)
+	remappr_coord_sysctrl(usage);
+#else
 	remappr_host_link_sysctrl(usage);
+#endif
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_HOST_LINK)
+void node_engine_report_retry(void)
+{
+	if (!remappr_host_link_replay_due()) {
+		return;
+	}
+#if defined(CONFIG_REMAPPR_CLUSTER_COORD)
+	if (remappr_coord_forwards()) {
+		return; /* a follower has no host link; a re-promotion replays */
+	}
+#endif
+	node_engine_report_redrive();
+}
+
+void node_engine_report_redrive(void)
+{
+	/* The engine never re-sends a state it already handed over, so re-drive
+	 * its current one (remappr_coord_kbd() merges live follower keys on
+	 * a coordinator) rather than a copy that may have gone stale since. */
+	report(NULL, &eng.sent);
 }
 #endif
 
@@ -252,8 +290,7 @@ void node_engine_init(const struct node_engine_desc *desc)
 	}
 #endif
 	remappr_engine_set_positions(&eng, eng_pos, ARRAY_SIZE(eng_pos));
-	remappr_engine_init(&eng, node.fallback, (node.report != NULL) ? node.report : report,
-			    NULL);
+	remappr_engine_init(&eng, node.fallback, report, NULL);
 	sinks_register();
 }
 

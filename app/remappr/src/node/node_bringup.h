@@ -31,9 +31,10 @@ int node_boot_hal(const struct node_engine_desc *engine);
 const struct remappr_capabilities *node_boot_caps(void);
 
 /** Register the host-link sinks and start the links: BLE with its profile verbs,
- *  the radio, the idle clock, the node bus. A link that fails is logged and the
- *  node runs on without it. @p bus_start starts the node bus the function's way;
- *  NULL when it is no cluster member. */
+ *  the radio, the idle clock, the node bus and, where the image has it, the
+ *  coordinator service. A link that fails is logged and the node runs on without it.
+ *  @p bus_start is remappr_node_bus_init, or NULL for a function that stays off the
+ *  bus (a joystick whose gamepad the cluster link does not carry). */
 void node_links_start(int (*bus_start)(void));
 
 #endif /* REMAPPR_APP_NODE_BRINGUP_H_ */

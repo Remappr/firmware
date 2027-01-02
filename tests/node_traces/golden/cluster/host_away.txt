@@ -1,0 +1,18 @@
+      0  # times from here round up to 100 ms: the retry is found by the loop's 50 ms poll
+      0  > member 0 key 04 down
+      0  > member 1 key 05 down
+      0  > key 4 down
+      0  keys mods 00 : a
+      0  keys mods 00 : a b
+    200  > host gone
+    200  > member 0 key 04 up
+    500  > host back
+    600  keys mods 02 : b
+   2000  # nothing else is held
+   2000  > key 4 up
+   2000  keys mods 00 : b
+   2100  > host gone
+   2100  > member 1 key 05 up
+   2400  > host back
+   2500  keys mods 00
+   4900  end

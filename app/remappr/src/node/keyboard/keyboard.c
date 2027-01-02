@@ -381,7 +381,7 @@ static void kb_links(void)
 	kb_config_sync_poll(); /* §5.5: adopt a config the node bus pulled */
 	/* Re-drive a report no host took (all links down or refusing) so a
 	 * dropped release cannot stay held on the host. No-op when idle. */
-	kb_report_retry();
+	node_engine_report_retry();
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	/* A `link` status LED (if the board declares one) shows the 2.4 GHz
@@ -477,7 +477,7 @@ static void kb_run(enum node_phase phase)
 	switch (phase) {
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	case NODE_UPLINK_SWITCHED:
-		kb_report_redrive(); /* §5.4: switch the link now */
+		node_engine_report_redrive(); /* §5.4: switch the link now */
 		break;
 #endif
 	case NODE_LINKS:
@@ -540,9 +540,9 @@ static void kb_start_transports(void)
 #endif
 
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-	/* P7 universal node: bring the links up and arm the role's HID forwarding
+	/* P7 universal node: with the bus, the coordinator service starts too
 	 * (follower forwards upstream; master merges followers in). */
-	node_links_start(kb_node_bus_start);
+	node_links_start(remappr_node_bus_init);
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	/* The boot role (Kconfig or the config's role_flags) never fires the role
 	 * observer, so push it once: the radio paired as STANDALONE_MAIN. */
