@@ -7,6 +7,7 @@
  */
 
 #include <remappr/behavior_table.h>
+#include <remappr/config_blob.h>
 
 #include "trace.h"
 
@@ -24,6 +25,7 @@ enum {
 #define VOL_UP 0x0E9U
 #define VOL_DN 0x0EAU
 #define SLEEP  0x82U
+#define WAKE   0x83U
 
 static void button(unsigned int member, uint8_t idx, bool pressed)
 {
@@ -90,6 +92,69 @@ static void all_type(void)
 
 TRACE_PARTS(members_type, all_type)
 
+enum {
+	KEYS = 17, /* the node's positions */
+	K_VOL_DN = 0,
+	K_WAKE = 1,
+};
+
+static void cfg_media(struct bb *b)
+{
+	const uint16_t idx[KEYS] = {[K_VOL_DN] = 1, [K_WAKE] = 2};
+
+	bb_layer(b, 1, KEYS, 200, 0);
+	(void)bb_behaviors_begin(b, 3);
+	bb_behavior(b, REMAPPR_BH_TRANS, 0, 0, 0, 0, 0, 0, 0);
+	bb_behavior(b, REMAPPR_BH_CONSUMER, 0, 0, VOL_DN, 0, 0, 0, 0);
+	bb_behavior(b, REMAPPR_BH_SYS_CTRL, 0, 0, WAKE, 0, 0, 0, 0);
+	bb_behaviors_end(b);
+	bb_bindings(b, idx, KEYS);
+}
+
+/* The node's own media and system keys share the host's one of each with its members'. */
+static void node_and_member_media(void)
+{
+	boot_with_members(1);
+	push(cfg_media);
+	wait(30);
+	note("the node pressed last: the member's release is not the host's");
+	member_media(0, VOL_UP);
+	wait(10);
+	down(K_VOL_DN);
+	wait(10);
+	member_media(0, 0U);
+	wait(10);
+	up(K_VOL_DN);
+	wait(10);
+	member_system(0, SLEEP);
+	wait(10);
+	down(K_WAKE);
+	wait(10);
+	member_system(0, 0U);
+	wait(10);
+	up(K_WAKE);
+	wait(10);
+	note("the member pressed last: the node's release is not the host's");
+	down(K_VOL_DN);
+	wait(10);
+	member_media(0, VOL_UP);
+	wait(10);
+	up(K_VOL_DN);
+	wait(10);
+	member_media(0, 0U);
+	wait(10);
+	down(K_WAKE);
+	wait(10);
+	member_system(0, SLEEP);
+	wait(10);
+	up(K_WAKE);
+	wait(10);
+	member_system(0, 0U);
+	wait(10);
+}
+
+TRACE_PARTS(media_of_both, node_and_member_media)
+
 static void all_point(void)
 {
 	boot_with_members(2);
@@ -122,6 +187,32 @@ static void all_point(void)
 }
 
 TRACE_PARTS(members_point, all_point)
+
+/* A release the host refused goes out once it is back, with what is still held. */
+static void let_go_unheard(void)
+{
+	boot_with_members(2);
+	coarse_time(100, "the retry is found by the loop's 50 ms poll");
+	member_key(0, A, true);
+	member_key(1, B, true);
+	down(K_SHIFT);
+	wait(150);
+	host_ready(false);
+	member_key(0, A, false);
+	wait(300);
+	host_ready(true);
+	wait(1500);
+	note("nothing else is held");
+	up(K_SHIFT);
+	wait(150);
+	host_ready(false);
+	member_key(1, B, false);
+	wait(300);
+	host_ready(true);
+	wait(1500);
+}
+
+TRACE_PARTS(host_away, let_go_unheard)
 
 static void hold_one_of_each(unsigned int member)
 {
