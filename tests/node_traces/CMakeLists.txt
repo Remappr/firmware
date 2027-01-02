@@ -73,7 +73,8 @@ if(CONFIG_REMAPPR_NODE_BUS)
 	target_sources(app PRIVATE src/member.c
 		${FW_DIR}/subsys/remappr/cluster/cluster_coord.c
 		${FW_DIR}/subsys/remappr/cluster/cluster_uplink.c)
-	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_CLUSTER_UPLINK=1)
+	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_CLUSTER_UPLINK=1
+		CONFIG_REMAPPR_CLUSTER_COORD=1)
 	if(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 		target_sources(app PRIVATE ${FW_DIR}/subsys/remappr/cluster/cluster_place.c)
 	endif()

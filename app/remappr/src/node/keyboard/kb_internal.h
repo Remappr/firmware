@@ -313,9 +313,9 @@ void kb_screen_follow(void);
 /* ---- Behavior action sinks (owned by kb_sinks.c) --------------------------
  *
  * The engine is the node's (../engine/node_engine.c). engine_setup() gives it the
- * built-in keymap (eng_cells) to fall back to, engine_report() as its report
- * callback and kb_engine_sinks(), which registers the keyboard's own action
- * sinks, or under the personality adapter routes them through adapter_route(). */
+ * built-in keymap (eng_cells) to fall back to and kb_engine_sinks(), which
+ * registers the keyboard's own action sinks, or under the personality adapter
+ * routes them through adapter_route(). */
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 #include <remappr/behavior.h> /* remappr_engine / remappr_behavior / remappr_kbd_state */
 /* adapter_route's descriptor type is defined in <remappr/personality_adapter.h>;
@@ -323,14 +323,6 @@ void kb_screen_follow(void);
  * parameter list (-Werror) on builds that don't pull that header. */
 struct remappr_output_descriptor;
 extern struct remappr_behavior eng_cells[KB_MAX_LAYERS * KB_NUM_POSITIONS];
-void engine_report(void *user, const struct remappr_kbd_state *state);
-/* Re-drive the engine's current settled report once the host-link arbiter says
- * a report no host took left the host stale (remappr_host_link_replay_due) — a
- * dropped release must not stay held on the host until the next key event.
- * Owned by kb_sinks.c; the run loop calls it every tick (cheap when idle). */
-void kb_report_retry(void);
-/* Re-drive the engine's current report through the arbiter now (a link switch). */
-void kb_report_redrive(void);
 
 /* §5.5: adopt, on the run loop, the config the node bus pulled from the
  * coordinator (kb_config.c). No-op when nothing is pending. */
@@ -374,10 +366,8 @@ static inline bool kb_positions_forward(void)
 
 /* ---- The node bus (owned by kb_node_bus.c) ---------------------------------
  *
- * kb_node_bus_start() inits it. What the members send, and which way this node's own
+ * node_links_start() starts it. What the members send, and which way this node's own
  * reports go, is the coordinator's (<remappr/cluster_coord.h>). */
-#if defined(CONFIG_REMAPPR_NODE_BUS)
-int kb_node_bus_start(void);
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode A: forward one raw local position edge upstream (the run loop calls
  * it while remappr_node_bus_position_mode_active()), stamped with its capture
@@ -385,7 +375,6 @@ int kb_node_bus_start(void);
  * edge is retried by remappr_cluster_fwd_retry(); a press and release both
  * refused cancel. */
 void kb_node_bus_forward_position(uint16_t pos, bool pressed, uint32_t time_us);
-#endif
 #endif
 /* The keyboard's own engine sinks (struct node_engine_desc sinks). */
 void kb_engine_sinks(struct remappr_engine *e);

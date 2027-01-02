@@ -47,8 +47,6 @@ struct node_engine_desc {
 	/** The keymap to run without a config's; NULL = the engine idles
 	 *  (a keyboard must give one). */
 	const struct remappr_keymap *fallback;
-	/** Where keyboard reports go; NULL = the host link. */
-	remappr_report_cb report;
 	/** Register the function's own sinks, over the shared ones; may be NULL. */
 	void (*sinks)(struct remappr_engine *e);
 };
@@ -129,6 +127,16 @@ void node_engine_consumer(uint16_t pos, uint16_t usage);
  *  loop pass (main.c). @return true when there were any (outputs may have
  *  changed). */
 bool node_engine_poll(void);
+
+#if defined(CONFIG_REMAPPR_HOST_LINK)
+/** Re-drive the engine's current settled report once the host-link arbiter says
+ *  a report no host took left the host stale (remappr_host_link_replay_due()): a
+ *  dropped release must not stay held on the host until the next key event. Call it
+ *  every loop pass (cheap when idle); so far only a keyboard does. */
+void node_engine_report_retry(void);
+/** Re-drive it through the arbiter now (a link switch). */
+void node_engine_report_redrive(void);
+#endif
 
 /** @p wait_us shortened to the engine's next deadline. */
 uint32_t node_engine_wait_us(uint32_t wait_us);

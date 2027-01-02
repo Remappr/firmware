@@ -502,7 +502,6 @@ void engine_setup(void)
 		.native = kb_native,
 #endif
 		.fallback = &eng_keymap,
-		.report = engine_report,
 		.sinks = kb_engine_sinks,
 	});
 	load_stored_config();
