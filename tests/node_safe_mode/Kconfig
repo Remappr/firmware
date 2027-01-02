@@ -14,6 +14,10 @@ config TEST_NODE_INPUTS
 config TEST_NODE_MEDIA
 	bool "Test media keys on a node with no USB keyboard (test_node_media.c)"
 
+config TEST_NODE_KEYS
+	bool "With its USB keyboard after all"
+	depends on TEST_NODE_MEDIA
+
 config TEST_NODE_MEMBER
 	bool "Test the node as a member of a cluster (test_node_member.c)"
 

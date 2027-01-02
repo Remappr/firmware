@@ -75,6 +75,12 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state);
 bool remappr_host_link_replay_due(void);
 
 /**
+ * True while a keyboard report is stale or a release is owed, due yet or not: a run
+ * loop with no poll of its own then has to keep asking remappr_host_link_replay_due().
+ */
+bool remappr_host_link_replay_pending(void);
+
+/**
  * Route a Consumer-page (media) usage out the one active host link, full-state
  * (0 = release), so a media key follows the same USB -> 2.4 GHz -> BLE
  * arbitration as the keyboard report. No-op on a sink with no consumer transport.

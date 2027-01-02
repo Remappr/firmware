@@ -22,6 +22,7 @@
 /* ---- the stubbed USB: the function's report and the control interface ---- */
 
 uint32_t node_buttons;
+uint32_t node_passes;
 uint8_t node_reply[64];
 size_t node_reply_len;
 static uint8_t request[64];
@@ -69,6 +70,7 @@ int remappr_control_usb_poll(uint8_t *req, size_t cap)
 	if (reset) {
 		k_thread_abort(k_current_get());
 	}
+	node_passes++;
 	zassert_true(n <= cap);
 	memcpy(req, request, n);
 	request_len = 0U;

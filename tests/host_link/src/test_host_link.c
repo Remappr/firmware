@@ -935,6 +935,7 @@ ZTEST(host_link, test_health_fallthrough_release_owed)
 	zassert_equal_ptr(remappr_host_link_active(), &sink_radio);
 	zassert_true(bit_set(rec[0].sent_bitmap, 0x04), "USB host still shows the key");
 	zassert_false(remappr_host_link_replay_due(), "nothing due while USB cools down");
+	zassert_true(remappr_host_link_replay_pending(), "but owed");
 
 	rec[0].submit_ret = 0; /* the USB host drains again */
 	k_msleep(CONFIG_REMAPPR_HOST_LINK_STALL_MS + 20);
@@ -944,6 +945,7 @@ ZTEST(host_link, test_health_fallthrough_release_owed)
 	zassert_false(bit_set(rec[0].sent_bitmap, 0x04), "owed release not delivered");
 	zassert_equal_ptr(remappr_host_link_active(), &sink_usb, "recovered USB not won back");
 	zassert_false(remappr_host_link_replay_due(), "the debt must be cleared");
+	zassert_false(remappr_host_link_replay_pending());
 }
 
 /* A cooled link that still cannot deliver keeps the debt and is cooled again,

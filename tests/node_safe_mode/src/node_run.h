@@ -22,6 +22,9 @@
 /* The buttons of the last pointer or gamepad report. */
 extern uint32_t node_buttons;
 
+/* How often the node's loop has passed. */
+extern uint32_t node_passes;
+
 /* The last control reply. */
 extern uint8_t node_reply[64];
 extern size_t node_reply_len;

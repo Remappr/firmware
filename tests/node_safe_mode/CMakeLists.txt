@@ -49,7 +49,8 @@ elseif(CONFIG_TEST_NODE_MEDIA)
 	set(LINK_DIR ${FW_DIR}/subsys/remappr/host_link)
 	target_sources(app PRIVATE src/test_node_media.c ${FW_DIR}/subsys/remappr/hid/hid.c
 		${LINK_DIR}/host_link.c ${LINK_DIR}/host_link_sinks.c)
-	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_HID_AUX=1
+	target_compile_definitions(app PRIVATE
+		$<IF:$<BOOL:${CONFIG_TEST_NODE_KEYS}>,CONFIG_REMAPPR_HID=1,CONFIG_REMAPPR_HID_AUX=1>
 		CONFIG_REMAPPR_HID_LOG_LEVEL=2 CONFIG_REMAPPR_HOST_LINK=1
 		CONFIG_REMAPPR_HOST_LINK_REPLAY_MS=20 CONFIG_REMAPPR_HOST_LINK_LOG_LEVEL=2)
 	target_include_directories(app PRIVATE ${LINK_DIR}/include)

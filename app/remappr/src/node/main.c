@@ -58,6 +58,10 @@ static void pass(void)
 #if defined(CONFIG_REMAPPR_NODE_ENGINE)
 	wait = node_engine_wait_us(wait); /* tap-hold, macro steps */
 #endif
+#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_HOST_LINK) &&                    \
+	!defined(CONFIG_REMAPPR_NODE_KEYBOARD) /* its idle poll finds a retry */
+	wait = node_engine_retry_wait_us(wait);
+#endif
 	STRUCT_SECTION_FOREACH(remappr_node_fn, fn) {
 		wait = fn->wait_us(wait);
 	}
@@ -92,6 +96,11 @@ static void pass(void)
 	if (remappr_cluster_uplink_poll()) {
 		run(NODE_UPLINK_SWITCHED);
 	}
+#endif
+#if defined(CONFIG_REMAPPR_NODE_ENGINE) && defined(CONFIG_REMAPPR_HOST_LINK)
+	/* A report no host took (all links down or refusing): a dropped release
+	 * cannot stay held on the host. */
+	node_engine_report_retry();
 #endif
 	run(NODE_LINKS);
 #if defined(CONFIG_REMAPPR_CLUSTER_FWD)

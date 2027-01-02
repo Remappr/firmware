@@ -30,7 +30,8 @@ The router applies 1 and 2 to every edge of a mouse or joystick button.
    route: the keyboard interfaces in devicetree, the 2.4 GHz link or the
    cluster coordinator. A node that can be the coordinator itself
    (`CONFIG_REMAPPR_CLUSTER_COORD`) sends them through that service. `&mouse`
-   presses the mouse's own buttons.
+   presses the mouse's own buttons. The loop sends a report the host refused
+   again (`node_engine_report_retry()`).
 6. Lighting, haptic, BLE host and system bindings end in the sinks every node
    shares (`../node_sinks.c`, `../node_lighting.c`). A push that binds one this
    image cannot do is refused.
@@ -42,8 +43,7 @@ keyboard takes every edge itself, to give each position its place in the cluster
 keymap; a key has no native control, so the keyboard gives a fallback keymap (its
 built-in one, from the devicetree) that runs whenever the config's does not, and only
 the buttons of a pointer in the same node have one; it has sinks of its own
-(`kb_engine_sinks()`), whose mouse keys a follower forwards upstream; its loop sends
-a report the host refused again (`node_engine_report_retry()`); direct actions exist
+(`kb_engine_sinks()`), whose mouse keys a follower forwards upstream; direct actions exist
 only with `CONFIG_REMAPPR_PERSONALITY_ADAPTER`, which a pointer selects; and a combo
 that names a directly bound position (a key, a button of the same node, a cluster
 member's) is refused in a push only: a stored or synced config that has one still

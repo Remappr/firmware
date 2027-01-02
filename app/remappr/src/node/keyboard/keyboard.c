@@ -351,7 +351,7 @@ static bool kb_loop_stepping(void)
 }
 
 /* Awake (not asleep): the loop also polls what has no wake of its own — the
- * host-link replay of a report no host took, and the link LED. */
+ * host-link replay of a report no host took (main.c), and the link LED. */
 static bool kb_loop_awake(void)
 {
 #if defined(CONFIG_REMAPPR_POWER)
@@ -379,10 +379,6 @@ static uint32_t kb_wait_us(uint32_t wait)
 static void kb_links(void)
 {
 	kb_config_sync_poll(); /* §5.5: adopt a config the node bus pulled */
-	/* Re-drive a report no host took (all links down or refusing) so a
-	 * dropped release cannot stay held on the host. No-op when idle. */
-	node_engine_report_retry();
-
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	/* A `link` status LED (if the board declares one) shows the 2.4 GHz
 	 * link: solid while up, blinking while down. */

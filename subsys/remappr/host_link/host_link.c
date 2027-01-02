@@ -673,6 +673,23 @@ bool remappr_host_link_replay_due(void)
 #endif
 }
 
+bool remappr_host_link_replay_pending(void)
+{
+#if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
+	for (uint8_t i = 0; i < sink_count; i++) {
+		if (sink_owed[i] != 0U) {
+			return true;
+		}
+	}
+#endif
+#if CONFIG_REMAPPR_HOST_LINK_REPLAY_MS > 0
+	if (replay_stale) {
+		return true;
+	}
+#endif
+	return aux_retry_kinds != 0U;
+}
+
 static void host_link_consumer_locked(uint16_t usage)
 {
 	const struct remappr_hid_sink *link = host_link_pick();
