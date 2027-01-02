@@ -1,0 +1,3 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception */
+/* A mouse or joystick with every interface of the mouse preset. */
+#include <remappr/mouse-hid.dtsi>

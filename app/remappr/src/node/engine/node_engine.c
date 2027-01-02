@@ -18,6 +18,9 @@
 #if defined(CONFIG_REMAPPR_CLUSTER_COORD)
 #include <remappr/cluster_coord.h>
 #endif
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/host_link.h>
 #endif
@@ -222,6 +225,17 @@ void node_engine_report_retry(void)
 	}
 #endif
 	node_engine_report_redrive();
+}
+
+uint32_t node_engine_retry_wait_us(uint32_t wait_us)
+{
+#if defined(CONFIG_REMAPPR_POWER)
+	if (remappr_power_svc_level() >= REMAPPR_POWER_SLEEP) {
+		return wait_us; /* the input that ends the sleep retries */
+	}
+#endif
+	/* As often as a keyboard's idle poll (CONFIG_REMAPPR_KB_IDLE_POLL_MS). */
+	return remappr_host_link_replay_pending() ? MIN(wait_us, 50000U) : wait_us;
 }
 
 void node_engine_report_redrive(void)

@@ -131,9 +131,12 @@ bool node_engine_poll(void);
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 /** Re-drive the engine's current settled report once the host-link arbiter says
  *  a report no host took left the host stale (remappr_host_link_replay_due()): a
- *  dropped release must not stay held on the host until the next key event. Call it
- *  every loop pass (cheap when idle); so far only a keyboard does. */
+ *  dropped release must not stay held on the host until the next key event. This
+ *  also pays owed media and pointer releases. Once per loop pass (main.c), cheap
+ *  when idle. */
 void node_engine_report_retry(void);
+/** @p wait_us, at most 50 ms while a retry is pending and the node is not asleep. */
+uint32_t node_engine_retry_wait_us(uint32_t wait_us);
 /** Re-drive it through the arbiter now (a link switch). */
 void node_engine_report_redrive(void);
 #endif

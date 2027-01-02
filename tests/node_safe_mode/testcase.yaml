@@ -53,6 +53,17 @@ tests:
     extra_dtc_overlay_files: [app.overlay, joystick.overlay, media.overlay]
     extra_configs:
       - CONFIG_REMAPPR_NODE_JOYSTICK=y
+  # The same with the keyboard interface, on a node that falls asleep.
+  remappr.node_safe_mode.keys.mouse:
+    extra_conf_files: [media.conf, keys.conf]
+    extra_dtc_overlay_files: [app.overlay, keys.overlay]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_MOUSE=y
+  remappr.node_safe_mode.keys.joystick:
+    extra_conf_files: [media.conf, keys.conf]
+    extra_dtc_overlay_files: [app.overlay, joystick.overlay, keys.overlay]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_JOYSTICK=y
   # A joystick as a member of a cluster: on its coordinator's gamepad, or alone.
   remappr.node_safe_mode.member.joystick:
     tags: cluster

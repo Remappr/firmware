@@ -97,6 +97,17 @@ const struct remappr_hid_sink *remappr_host_link_active(void)
 	return NULL;
 }
 
+/* This host takes every report. */
+bool remappr_host_link_replay_due(void)
+{
+	return false;
+}
+
+bool remappr_host_link_replay_pending(void)
+{
+	return false;
+}
+
 /* k: the keys held, by usage. */
 int remappr_host_link_submit(const struct remappr_kbd_state *s)
 {
