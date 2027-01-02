@@ -111,6 +111,27 @@ __maybe_unused static bool tx_get_control(uint8_t type, uint8_t *out,
 	return false;
 }
 
+/* Drain TX and return the first decoded INPUT_EVENT frame, if any. */
+__maybe_unused static bool tx_first_input(struct remappr_input_event *out)
+{
+	uint8_t raw[512];
+	uint32_t n = uart_emul_get_tx_data(NB_UART, raw, sizeof(raw));
+	size_t start = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		if (raw[i] != REMAPPR_FRAME_DELIMITER) {
+			continue;
+		}
+		if (i > start &&
+		    remappr_input_event_deframe(&raw[start], i - start, out) ==
+			    REMAPPR_NP_OK) {
+			return true;
+		}
+		start = i + 1;
+	}
+	return false;
+}
+
 /* ---- peer frame injection ------------------------------------------------ */
 
 static void inject_control(uint8_t type, uint16_t src, const uint8_t *pl,
@@ -535,6 +556,31 @@ static void cfg_drive_child_ready(uint16_t my_id)
 	inject_control(REMAPPR_PKT_TIME_SYNC, 0, srbuf, (uint16_t)sn);
 	k_sleep(K_MSEC(40));
 	zassert_true(remappr_node_bus_port_ready(0), "child not READY");
+}
+
+/* A parent that replicates no config, such as a mouse: its heartbeat has the 4-byte
+ * base alone, which names no config. The child joins, types and pulls nothing. */
+ZTEST(node_bus_config_sync, test_a_parent_without_configs)
+{
+	static const uint8_t base[4] = {1, 2, 3, 4};
+	const struct remappr_input_event ev = {
+		.kind = REMAPPR_INPUT_KEY, .pressed = true, .input_id = 0x04,
+	};
+	struct remappr_input_event sent;
+
+	cfg_drive_child_ready(3);
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain */
+	for (int i = 0; i < 4; i++) {
+		inject_control(REMAPPR_PKT_HEARTBEAT, 0, base, sizeof(base));
+		k_sleep(K_MSEC(40));
+	}
+	zassert_false(tx_has_control(REMAPPR_PKT_CONFIG_SYNC), "pulled from a parent with none");
+	zassert_true(remappr_node_bus_port_ready(0), "the child left");
+
+	zassert_ok(remappr_node_bus_submit_input(&ev));
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_first_input(&sent), "the key did not go out");
+	zassert_equal(sent.input_id, 0x04);
 }
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_RAM_STORE)
@@ -1476,27 +1522,6 @@ ZTEST_SUITE(node_bus_main, NULL, nb_setup, NULL, NULL, NULL);
 #endif /* CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH */
 
 #else /* child role */
-
-/* Drain TX and return the first decoded INPUT_EVENT frame, if any. */
-static bool tx_first_input(struct remappr_input_event *out)
-{
-	uint8_t raw[512];
-	uint32_t n = uart_emul_get_tx_data(NB_UART, raw, sizeof(raw));
-	size_t start = 0;
-
-	for (size_t i = 0; i < n; i++) {
-		if (raw[i] != REMAPPR_FRAME_DELIMITER) {
-			continue;
-		}
-		if (i > start &&
-		    remappr_input_event_deframe(&raw[start], i - start, out) ==
-			    REMAPPR_NP_OK) {
-			return true;
-		}
-		start = i + 1;
-	}
-	return false;
-}
 
 ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 {
