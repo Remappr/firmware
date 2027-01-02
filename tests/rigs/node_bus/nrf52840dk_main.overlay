@@ -1,0 +1,24 @@
+/*
+ * nRF52840 DK coordinator's downstream node-bus link, for a mouse that leads a
+ * cluster (snippet remappr-node-bus-main, docs/plans/universal-device-model.md §9.1).
+ * The same uart1 pins as nrf52840dk_member.overlay (D0 RX = P1.01, D1 TX = P1.02), so
+ * a wire between two boards stays as it is when their roles turn round. Wire TX<->RX
+ * crossover + common GND to the member's upstream port, 3.3 V logic on both ends.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH GPL-3.0-linking-exception
+ */
+
+&uart1 {
+	status = "okay";
+	current-speed = <1000000>;
+};
+
+/ {
+	nb_dn: nb_dn {
+		compatible = "remappr,node-bus-port";
+		uart = <&uart1>;
+		direction = "downstream";
+		label = "dn";
+		status = "okay";
+	};
+};

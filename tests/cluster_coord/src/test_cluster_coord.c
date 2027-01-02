@@ -65,6 +65,11 @@ void remappr_cluster_fwd_track_sysctrl(uint16_t usage)
 
 static struct remappr_kbd_state host_kbd;
 
+bool remappr_host_link_replay_pending(void)
+{
+	return false;
+}
+
 int remappr_host_link_submit(const struct remappr_kbd_state *state)
 {
 	host_kbd = *state;

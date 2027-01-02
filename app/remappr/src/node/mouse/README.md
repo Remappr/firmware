@@ -57,6 +57,19 @@ on a push, or a dim rainbow without any; `&light` keys and lighting actions chan
 them. With `CONFIG_REMAPPR_HAPTIC_SVC` a button may play a haptic effect
 (`&haptic`). In recovery the stored lights do not run.
 
+## A keyboard that types through the mouse
+
+Built with the snippet `remappr-node-bus-main` and a downstream `remappr,node-bus-port`
+in the devicetree (on the nRF52840 DK `tests/rigs/node_bus/nrf52840dk_main.overlay`),
+the mouse is the coordinator of a wired cluster: the keys, modifiers, media and system
+keys of a keyboard on that port go to the mouse's host, merged with the keys on the
+mouse's own buttons. It needs the `hid_kbd` interface and the behavior engine; without
+them the build stops. The role is fixed in the build, not in a config.
+
+What does not work: the keyboard's mouse keys and its trackball do nothing while it is
+joined to a mouse, a second mouse or a joystick on the port runs alone on its own host
+link, and the mouse gives its members no config.
+
 ## Safe mode
 
 On a board with a `safe-boot` button (devicetree alias) the mouse has

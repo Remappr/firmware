@@ -1863,7 +1863,19 @@ the host-link arbiter, sums members' motion (`CONFIG_REMAPPR_CLUSTER_MOTION`,
 §9.2), and lets go of all of it on a role change. The image hands it the node's
 own reports (`remappr_coord_kbd`, `_consumer`, `_sysctrl`) and provides the
 pointer: a queue to the run loop, the members' buttons and motion, and the held
-move and scroll directions (`kb_pointer.c`). Only the keyboard turns it on.
+move and scroll directions (`kb_pointer.c`). A keyboard on the node bus always
+has it.
+
+A **mouse** has it when the build pins it as the bus's main
+(`CONFIG_REMAPPR_NODE_BUS_MAIN`, snippet `remappr-node-bus-main`) and it has the
+USB keyboard interface and the behavior engine. A wired keyboard member's keys,
+modifiers, media and system keys then go out through the mouse, merged with the
+keys on its own buttons. The role is fixed in the build: a config's role is not
+read. The mouse offers neither MOTION (cap 13) nor POSITION, so a second mouse runs
+alone, and a keyboard's mouse keys and trackball do nothing while it is joined to a
+mouse. It serves no config to its members. A mouse without what the service needs,
+or a joystick, pinned as the main is a configure error: it would take its members'
+input and drop it.
 
 **Mode A** is the service's too (`subsys/remappr/cluster/cluster_place.c`): the
 cluster map from the config or from what members declare, their places in it

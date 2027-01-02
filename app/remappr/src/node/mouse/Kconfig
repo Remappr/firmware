@@ -23,6 +23,12 @@ config BT_DEVICE_APPEARANCE
 choice REMAPPR_RADIO_DEVICE_TYPE
 	default REMAPPR_RADIO_DEVICE_MOUSE
 endchoice
+
+# A mouse pinned as the cluster's main is its coordinator: its members type through
+# it. Without the USB keyboard interface or the engine it cannot be one, which is a
+# configure error (../CMakeLists.txt).
+config REMAPPR_CLUSTER_COORD
+	default y if REMAPPR_NODE_BUS_MAIN && REMAPPR_HID && REMAPPR_NODE_ENGINE && REMAPPR_CLUSTER
 endif # !REMAPPR_NODE_KEYBOARD
 
 # The pointer accumulator behind the USB pointer interface.

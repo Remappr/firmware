@@ -66,6 +66,23 @@ elseif(CONFIG_TEST_NODE_MEMBER)
 	# As the USB interface turns them on; the cluster service and the bus read them.
 	zephyr_compile_definitions(CONFIG_REMAPPR_CLUSTER_FWD_GAMEPAD=1
 		CONFIG_REMAPPR_CLUSTER_UPLINK=1)
+elseif(CONFIG_TEST_NODE_COORD)
+	# The real node bus, coordinator service and host-link arbiter. The members are
+	# those of tests/node_traces. The app's Kconfig turns the service on with the USB
+	# keyboard interface, which is stubbed here.
+	set(LINK_DIR ${FW_DIR}/subsys/remappr/host_link)
+	set(TRACES_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../node_traces/src)
+	target_sources(app PRIVATE src/test_node_coord.c ${TRACES_DIR}/member.c
+		${FW_DIR}/subsys/remappr/cluster/cluster_coord.c
+		${FW_DIR}/subsys/remappr/cluster/cluster_uplink.c
+		${LINK_DIR}/host_link.c ${LINK_DIR}/host_link_sinks.c)
+	target_compile_definitions(app PRIVATE CONFIG_REMAPPR_HID=1 CONFIG_REMAPPR_HOST_LINK=1
+		CONFIG_REMAPPR_HOST_LINK_REPLAY_MS=20 CONFIG_REMAPPR_HOST_LINK_LOG_LEVEL=2
+		CONFIG_REMAPPR_CLUSTER_COORD=1)
+	target_include_directories(app PRIVATE ${LINK_DIR}/include ${TRACES_DIR})
+	# The forwarder and the bus read them too.
+	zephyr_compile_definitions(CONFIG_REMAPPR_CLUSTER_UPLINK=1
+		CONFIG_REMAPPR_CLUSTER_FWD_MOUSE=1)
 else()
 	target_sources(app PRIVATE src/test_node_safe_mode.c)
 endif()

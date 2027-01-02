@@ -88,7 +88,9 @@ only are listed in a `remappr,side-parts` devicetree node; the other side
 keeps them off.
 
 **Coordinator election and failover.** By default the coordinator is fixed at
-build time (`remappr-node-bus-main` snippet). Two snippets change that:
+build time (`remappr-node-bus-main` snippet): a keyboard, or
+[a mouse](../../app/remappr/src/node/mouse/README.md#a-keyboard-that-types-through-the-mouse)
+that a wired keyboard types through. Two snippets change that:
 
 - `remappr-failover-degrade` keeps a roster of members; a follower whose
   coordinator goes silent becomes standalone and types on its own host link,
