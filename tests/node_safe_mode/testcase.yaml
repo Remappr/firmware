@@ -71,3 +71,10 @@ tests:
     extra_dtc_overlay_files: [app.overlay, joystick.overlay, member.overlay]
     extra_configs:
       - CONFIG_REMAPPR_NODE_JOYSTICK=y
+  # A mouse as the coordinator: its members' keys go out through it.
+  remappr.node_safe_mode.coordinator.mouse:
+    tags: cluster
+    extra_conf_files: [coord.conf]
+    extra_dtc_overlay_files: [app.overlay, keys.overlay, ../node_traces/cluster.overlay]
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_MOUSE=y

@@ -21,12 +21,18 @@ config TEST_NODE_KEYS
 config TEST_NODE_MEMBER
 	bool "Test the node as a member of a cluster (test_node_member.c)"
 
+config TEST_NODE_COORD
+	bool "Test the node as the coordinator of a cluster (test_node_coord.c)"
+
 config TEST_NODE_BLE
 	bool "The node has BLE (stubbed)"
 
 # The app turns it on with the function's USB interface, which is stubbed here.
 config REMAPPR_NODE_ENGINE
-	default y if TEST_NODE_SINKS || TEST_NODE_INPUTS || TEST_NODE_MEDIA || TEST_NODE_MEMBER
+	default y if TEST_NODE_SINKS || TEST_NODE_INPUTS || TEST_NODE_MEDIA || TEST_NODE_MEMBER || TEST_NODE_COORD
+
+config REMAPPR_CLUSTER_FWD_KBD
+	default y if TEST_NODE_COORD
 
 rsource "../../app/remappr/src/node/Kconfig"
 

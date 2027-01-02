@@ -222,6 +222,17 @@ tests:
       - REMAPPR_FLASHMAP=nrf52840dk
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
+  # The mouse as the cluster's coordinator (§9.1): a wired keyboard member types
+  # through it.
+  app.remappr.mouse.nrf52840dk.node_bus_main:
+    build_only: true
+    required_snippets: [remappr-node-bus-main]
+    extra_args:
+      - FILE_SUFFIX=mouse
+      - remappr_EXTRA_DTC_OVERLAY_FILE="../../tests/rigs/mouse/nrf52840dk.overlay;../../tests/rigs/node_bus/nrf52840dk_main.overlay"
+      - REMAPPR_FLASHMAP=nrf52840dk
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
   # D6: the mouse as a member over an ESB peer link (§8.4), not a wire: its
   # input rides the native radio packets to a keyboard DK's mini-hub.
   app.remappr.mouse.nrf52840dk.esb_peer:

@@ -22,6 +22,13 @@ if(CONFIG_REMAPPR_NODE_KEYBOARD AND CONFIG_REMAPPR_NODE_MOUSE AND
 	message(FATAL_ERROR "A keyboard with a pointer needs both USB interfaces, hid_kbd and "
 		"hid_mouse, in the devicetree (remappr/keyboard-hid.dtsi has them).")
 endif()
+if(CONFIG_REMAPPR_NODE_BUS_MAIN AND NOT CONFIG_REMAPPR_NODE_KEYBOARD AND
+   NOT CONFIG_REMAPPR_CLUSTER_COORD)
+	message(FATAL_ERROR "This node is the main of its node bus (CONFIG_REMAPPR_NODE_BUS_MAIN) "
+		"but cannot pass on what its members type: their keys would be lost. Only a "
+		"keyboard, or a mouse with the USB keyboard interface (hid_kbd) and the behavior "
+		"engine, can be a cluster's coordinator.")
+endif()
 
 # USB does not start with an interface enabled that nothing registers. hid_consumer
 # and hid_sysctrl work without hid_kbd on a mouse or joystick (REMAPPR_HID_AUX).

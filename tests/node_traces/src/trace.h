@@ -101,6 +101,9 @@ void member_join(unsigned int member);
 void member_unplug(unsigned int member);
 void member_silent(unsigned int member);
 
+/* What the node's greeting offers that member (REMAPPR_NODE_CAP_*). */
+uint32_t member_hears_caps(unsigned int member);
+
 /* What a member sends: resolved usages (0 = none held), a mouse key's edge. */
 void member_key(unsigned int member, uint8_t usage, bool pressed);
 void member_media(unsigned int member, uint16_t usage);

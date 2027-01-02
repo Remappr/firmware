@@ -27,6 +27,7 @@ static struct member {
 	uint16_t id; /* the short id the node gave it, 0 = none */
 	bool asked;  /* the node greeted it since it last answered */
 	bool alive;
+	uint32_t caps; /* what the node's greeting offers */
 #if defined(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
 	uint8_t pad[REMAPPR_FN_REPORT_GAMEPAD_LEN]; /* what its gamepad holds */
 	uint32_t repeat_ms;
@@ -59,13 +60,14 @@ static void put_control(struct member *m, uint8_t type, const uint8_t *payload, 
 	zassert_equal(uart_emul_put_rx_data(m->uart, frame, n), n);
 }
 
-/* The node's greeting says whether it takes a member's positions. */
+/* The node's greeting says what it takes from a member, such as its positions. */
 static void hear_mode(struct member *m, const uint8_t *payload, uint16_t len)
 {
-#if defined(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
 	struct remappr_hello hello;
 
 	zassert_equal(remappr_hello_decode(payload, len, &hello), REMAPPR_NP_OK);
+	m->caps = hello.caps;
+#if defined(CONFIG_REMAPPR_NODE_BUS_FN_REPORT)
 	m->knows = 0U;
 	if (hello.caps & REMAPPR_NODE_CAP_FN_REPORT) {
 		m->knows = REMAPPR_NODE_HB_FLAG_FN_REPORT |
@@ -74,21 +76,19 @@ static void hear_mode(struct member *m, const uint8_t *payload, uint16_t len)
 	}
 #endif
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-	struct remappr_hello h;
-
-	zassert_equal(remappr_hello_decode(payload, len, &h), REMAPPR_NP_OK);
-	const bool usages = (h.caps & REMAPPR_NODE_CAP_POSITION) == 0U;
+	const bool usages = (hello.caps & REMAPPR_NODE_CAP_POSITION) == 0U;
 
 	if (m->has.rows != 0U && usages != m->usages) {
 		trace_rec("node asks member %u for %s", (unsigned int)(m - members),
 			  usages ? "usages" : "positions");
 	}
 	m->usages = usages;
-#else
-	ARG_UNUSED(m);
-	ARG_UNUSED(payload);
-	ARG_UNUSED(len);
 #endif
+}
+
+uint32_t member_hears_caps(unsigned int member)
+{
+	return members[member].caps;
 }
 
 /* What the node sent it: only its greeting and the id it grants matter. */

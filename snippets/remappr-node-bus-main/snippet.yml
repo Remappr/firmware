@@ -1,9 +1,11 @@
 # Remappr node-bus MAIN snippet (P7 universal-node bring-up).
 #
-# Turns a keyboard_node build into the cluster main: it serves a downstream
-# follower over usart2 and merges the follower's forwarded HID into its local
-# USB host report. Composes with the board's shield (e.g. remappr_bench14 for the
-# 14-key matrix + RGB), the way remappr-radio-spi does:
+# Turns a keyboard or mouse build into the cluster main (a joystick is a build error):
+# it serves a downstream follower and merges the follower's forwarded HID into its
+# own host report. The snippet has the port of the U5A5 (usart2) and composes with the
+# board's shield (e.g. remappr_bench14 for the 14-key matrix + RGB), the way
+# remappr-radio-spi does; another board brings its port in an overlay
+# (tests/rigs/node_bus/nrf52840dk_main.overlay for a mouse on the DK):
 #   west build -b nucleo_u5a5zj_q app/remappr -S remappr-node-bus-main \
 #     -- -DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_bench14
 #

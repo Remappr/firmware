@@ -360,6 +360,11 @@ static void on_input(const struct remappr_input_event *ev, void *user)
 	default:
 		break; /* AXIS (D5 defers the joystick), unknown kinds, no pointer here */
 	}
+#if !defined(CONFIG_REMAPPR_NODE_KEYBOARD) /* its idle poll finds a retry */
+	if (remappr_host_link_replay_pending()) {
+		remappr_app_loop_wake(); /* asleep with no deadline, it would not retry */
+	}
+#endif
 }
 
 /* Role observer (§N5a), on the node-bus thread: the new role starts from a clean

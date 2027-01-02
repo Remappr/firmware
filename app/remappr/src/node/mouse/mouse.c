@@ -516,9 +516,9 @@ static int boot_transports(const struct remappr_role_output *role)
 	ARG_UNUSED(role);
 
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-	/* D5: a cluster member. It joins its parent over the upstream port, and
-	 * types through it only while the parent advertises cap 13 (MOTION, D5
-	 * ruling 6). */
+	/* D5: a cluster member joins its parent over the upstream port, and types
+	 * through it only while the parent advertises cap 13 (MOTION, D5 ruling 6).
+	 * The bus's main (REMAPPR_NODE_BUS_MAIN) is the coordinator instead (§9.1). */
 	node_links_start(remappr_node_bus_init);
 #else
 	node_links_start(NULL);
