@@ -362,14 +362,46 @@ static bool host_link_defer_release(const struct remappr_hid_sink *s, uint8_t ki
 #endif
 }
 
-/* Send the media / system-control releases in @p kinds on @p s. */
+/* A media / system-control / pointer RELEASE a link failed to take (a paused host, a
+ * full radio queue, a USB credit timeout). Only the keyboard bitmap is replayed
+ * by state, so without this a lost release left Volume-Up or a mouse button held
+ * on the host until the next press of that kind. Retried on every entry until
+ * the link takes it, the link goes away, or a newer report of that kind
+ * replaces it. */
+static const struct remappr_hid_sink *aux_retry_link;
+static uint8_t aux_retry_kinds;
+
+static void host_link_note_failed_release(const struct remappr_hid_sink *link, uint8_t kind,
+					  int err)
+{
+	/* Owe only what a retry can fix. -ENODEV / -ENOTSUP (no such interface on
+	 * this board) never clear, and owing them would keep the replay due and
+	 * re-send the keyboard report every tick forever. */
+	const bool transient = err == -EAGAIN || err == -EBUSY || err == -ENOMEM;
+
+	if (!transient) {
+		aux_retry_kinds &= (uint8_t)~kind;
+		return;
+	}
+	if (aux_retry_link != link) {
+		aux_retry_kinds = 0U; /* releases owed to a link we left are moot */
+	}
+	aux_retry_link = link;
+	aux_retry_kinds |= kind;
+}
+
+/* Send the media / system-control / pointer releases in @p kinds on @p s; one it
+ * refuses for now is owed. */
 static void host_link_send_aux_release(const struct remappr_hid_sink *s, uint8_t kinds)
 {
 	if ((kinds & HOST_LINK_REL_CONSUMER) != 0U) {
-		(void)s->consumer(0);
+		host_link_note_failed_release(s, HOST_LINK_REL_CONSUMER, s->consumer(0));
 	}
 	if ((kinds & HOST_LINK_REL_SYSCTRL) != 0U) {
-		(void)s->sysctrl(0);
+		host_link_note_failed_release(s, HOST_LINK_REL_SYSCTRL, s->sysctrl(0));
+	}
+	if ((kinds & HOST_LINK_REL_MOUSE) != 0U) {
+		host_link_note_failed_release(s, HOST_LINK_REL_MOUSE, s->mouse(&mouse_released));
 	}
 }
 
@@ -404,7 +436,7 @@ static void host_link_release_aux(const struct remappr_hid_sink *keep)
 	if (held_sysctrl != 0U && aux_link->sysctrl != NULL) {
 		kinds |= HOST_LINK_REL_SYSCTRL;
 	}
-	if (kinds != 0U && !host_link_defer_release(aux_link, kinds)) {
+	if (!host_link_defer_release(aux_link, kinds)) {
 		host_link_send_aux_release(aux_link, kinds);
 	}
 	held_consumer = 0U;
@@ -434,34 +466,6 @@ static void host_link_release_gamepad(const struct remappr_hid_sink *s)
 	(void)s->gamepad(gamepad_released);
 }
 
-/* A media / system-control / pointer RELEASE a ready link failed to take (a
- * full radio queue, a USB credit timeout). Only the keyboard bitmap is replayed
- * by state, so without this a lost release left Volume-Up or a mouse button held
- * on the host until the next press of that kind. Retried on every entry until
- * the link takes it, the link goes away, or a newer report of that kind
- * replaces it. */
-static const struct remappr_hid_sink *aux_retry_link;
-static uint8_t aux_retry_kinds;
-
-static void host_link_note_failed_release(const struct remappr_hid_sink *link, uint8_t kind,
-					  int err)
-{
-	/* Owe only what a retry can fix. -ENODEV / -ENOTSUP (no such interface on
-	 * this board) never clear, and owing them would keep the replay due and
-	 * re-send the keyboard report every tick forever. */
-	const bool transient = err == -EAGAIN || err == -EBUSY || err == -ENOMEM;
-
-	if (!transient) {
-		aux_retry_kinds &= (uint8_t)~kind;
-		return;
-	}
-	if (aux_retry_link != link) {
-		aux_retry_kinds = 0U; /* releases owed to a link we left are moot */
-	}
-	aux_retry_link = link;
-	aux_retry_kinds |= kind;
-}
-
 static bool host_link_aux_retry_due(void)
 {
 	return aux_retry_kinds != 0U && aux_retry_link != NULL && aux_retry_link->ready();
@@ -469,19 +473,8 @@ static bool host_link_aux_retry_due(void)
 
 static void host_link_retry_aux(void)
 {
-	if (!host_link_aux_retry_due()) {
-		return;
-	}
-	const struct remappr_hid_sink *s = aux_retry_link;
-
-	if ((aux_retry_kinds & HOST_LINK_REL_CONSUMER) != 0U && s->consumer != NULL) {
-		host_link_note_failed_release(s, HOST_LINK_REL_CONSUMER, s->consumer(0));
-	}
-	if ((aux_retry_kinds & HOST_LINK_REL_SYSCTRL) != 0U && s->sysctrl != NULL) {
-		host_link_note_failed_release(s, HOST_LINK_REL_SYSCTRL, s->sysctrl(0));
-	}
-	if ((aux_retry_kinds & HOST_LINK_REL_MOUSE) != 0U && s->mouse != NULL) {
-		host_link_note_failed_release(s, HOST_LINK_REL_MOUSE, s->mouse(&mouse_released));
+	if (host_link_aux_retry_due()) {
+		host_link_send_aux_release(aux_retry_link, aux_retry_kinds);
 	}
 }
 
@@ -511,9 +504,6 @@ static void host_link_flush_owed(void)
 		sink_stall_until[i] = 0U;
 		sink_owed[i] = 0U;
 		LOG_INF("Host link %s: owed release delivered", s->name);
-		if ((owed & HOST_LINK_REL_MOUSE) != 0U) {
-			(void)s->mouse(&mouse_released);
-		}
 		if ((owed & HOST_LINK_REL_GAMEPAD) != 0U) {
 			(void)s->gamepad(gamepad_released);
 		}
@@ -694,7 +684,11 @@ static void host_link_consumer_locked(uint16_t usage)
 {
 	const struct remappr_hid_sink *link = host_link_pick();
 
-	if (link == NULL || link->consumer == NULL) {
+	if (link == NULL) {
+		host_link_release_aux(NULL); /* a paused host still shows what is held */
+		return;
+	}
+	if (link->consumer == NULL) {
 		return;
 	}
 	int err = link->consumer(usage);
@@ -719,7 +713,11 @@ static void host_link_sysctrl_locked(uint16_t usage)
 {
 	const struct remappr_hid_sink *link = host_link_pick();
 
-	if (link == NULL || link->sysctrl == NULL) {
+	if (link == NULL) {
+		host_link_release_aux(NULL); /* a paused host still shows what is held */
+		return;
+	}
+	if (link->sysctrl == NULL) {
 		return;
 	}
 	int err = link->sysctrl(usage);

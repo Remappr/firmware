@@ -58,6 +58,7 @@ int hid_device_register(const struct device *dev, const uint8_t *const rdesc, co
 }
 
 static bool suspended;
+static bool reachable = true;
 static unsigned int wakeups;
 static bool reading = true; /* the host polls the interfaces */
 
@@ -95,7 +96,7 @@ bool remappr_usbd_suspended(void)
 
 bool remappr_usbd_reachable(void)
 {
-	return true;
+	return reachable;
 }
 
 int remappr_usbd_wakeup(void)
@@ -266,6 +267,74 @@ ZTEST(hid_interfaces, test_release_waits_for_resume)
 	zassert_false(remappr_host_link_replay_due());
 }
 
+/* A key let go while no link is ready, and the host only paused: it still shows the
+ * key, so the release goes out once it is back. With @p moved another report finds
+ * the link gone first. A key pressed meanwhile never reached it. */
+static void aux_release_away(void (*send)(uint16_t usage), uint16_t usage, const char *iface,
+			     bool moved)
+{
+	static const struct remappr_kbd_state none;
+
+	send(usage);
+	suspended = true;
+	reachable = false;
+	if (moved) {
+		(void)remappr_host_link_submit(&none);
+	}
+	send(0U);
+	send(usage);
+	send(0U);
+	zassert_equal(sent_count, 1U);
+	zassert_false(remappr_host_link_replay_due(), "no link to send it on");
+	suspended = false;
+	reachable = true;
+	zassert_true(remappr_host_link_replay_due(), "the key stays down on the host");
+	(void)remappr_host_link_submit(&none);
+	expect(1, iface, (const uint8_t[2]){0}, 2);
+	zassert_false(remappr_host_link_replay_due());
+
+	/* A whole tap it never saw leaves nothing to send. */
+	suspended = true;
+	reachable = false;
+	send(usage);
+	send(0U);
+	suspended = false;
+	reachable = true;
+	zassert_false(remappr_host_link_replay_due());
+}
+
+ZTEST(hid_interfaces, test_media_release_while_the_host_is_away)
+{
+	if (!HAVE_CONSUMER) {
+		ztest_test_skip();
+	}
+	aux_release_away(remappr_host_link_consumer, 0xE9, "Remappr Consumer", false);
+}
+
+ZTEST(hid_interfaces, test_media_release_after_the_link_was_left)
+{
+	if (!HAVE_CONSUMER) {
+		ztest_test_skip();
+	}
+	aux_release_away(remappr_host_link_consumer, 0xE9, "Remappr Consumer", true);
+}
+
+ZTEST(hid_interfaces, test_system_release_while_the_host_is_away)
+{
+	if (!HAVE_SYSCTRL) {
+		ztest_test_skip();
+	}
+	aux_release_away(remappr_host_link_sysctrl, 0x82, "Remappr System Control", false);
+}
+
+ZTEST(hid_interfaces, test_system_release_after_the_link_was_left)
+{
+	if (!HAVE_SYSCTRL) {
+		ztest_test_skip();
+	}
+	aux_release_away(remappr_host_link_sysctrl, 0x82, "Remappr System Control", true);
+}
+
 #if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
 /* A host that stops reading never blocks a key; the release waits for it. */
 ZTEST(hid_interfaces, test_host_that_stops_reading)
@@ -308,6 +377,8 @@ static void before_each(void *fixture)
 #if defined(CONFIG_REMAPPR_HID)
 	remappr_hid_set_nkro(false);
 #endif
+	suspended = false;
+	reachable = true;
 	(void)remappr_host_link_submit(&none);
 	sent_count = 0U;
 }
